@@ -19,6 +19,7 @@ use crate::core::ascii::AsciiManager;
 use crate::core::bomb::BombController;
 use crate::core::bullet::{BulletEvent, BulletManager};
 use crate::core::item::{ItemEvent, ItemManager};
+use crate::core::message::Dialogue;
 use crate::core::laser::{
     LaserEvent, LaserManager, StraightLaserRequest, TimedLaserRequest,
 };
@@ -81,6 +82,7 @@ struct Running {
     title_v_loaded: Option<LoadedId>,
     ascii_loaded: Option<LoadedId>,
     front_loaded: Option<LoadedId>,
+    text_loaded: Option<LoadedId>,
     bullet_loaded: Option<LoadedId>,
     popups: PopupManager,
     sound_queue: SoundQueue,
@@ -101,6 +103,8 @@ struct GameSession {
     bomb: BombController,
     lasers: LaserManager,
     hud: Hud,
+    message_file: Option<Arc<Vec<u8>>>,
+    dialogue: Option<Dialogue>,
     pending_mode: Option<i32>,
     transitions: TransitionManager,
 }
@@ -114,6 +118,7 @@ struct GameRuntimeHost<'a> {
     bomb: &'a mut BombController,
     lasers: &'a mut LaserManager,
     hud: &'a mut Hud,
+    dialogue: &'a mut Option<Dialogue>,
     anm: &'a mut AnmManager,
     audio: &'a mut Audio,
     stats: &'a mut Statistics,
@@ -159,6 +164,9 @@ impl GameManagerHost for GameRuntimeHost<'_> {
     }
 
     fn reset_stage(&mut self, game_state: &mut crate::core::game_state::GameScoreState) {
+        if let Some(mut dialogue) = self.dialogue.take() {
+            dialogue.close(self.anm);
+        }
         self.bullets.reset_pool(self.anm);
         self.player
             .reset_for_stage(self.anm, self.power, self.character, self.shot_type);
@@ -357,6 +365,7 @@ impl Running {
         let mut title_v_loaded = None;
         let mut ascii_loaded = None;
         let mut front_loaded = None;
+        let mut text_loaded = None;
         let mut bullet_loaded = None;
         for (slot, name) in [
             (6usize, "front.anm"),
@@ -373,6 +382,7 @@ impl Running {
                 }) {
                     Ok(id) => {
                         match slot {
+                            0 => text_loaded = Some(id),
                             2 => ascii_loaded = Some(id),
                             6 => front_loaded = Some(id),
                             7 => bullet_loaded = Some(id),
@@ -431,6 +441,7 @@ impl Running {
             title_v_loaded,
             ascii_loaded,
             front_loaded,
+            text_loaded,
             bullet_loaded,
             popups,
             sound_queue,
@@ -600,6 +611,8 @@ impl Running {
             }
         }
         hud.stage_ui_anm = stage_ui_loaded;
+        let msg_path = descriptor.msg_paths[character.clamp(0, 1) as usize];
+        let message_file = self.source.read(msg_path).map(Arc::new);
         let mut manager = GameManager::new(0, stage_index);
         manager.finish_initialize(true);
         log::info!(
@@ -621,6 +634,8 @@ impl Running {
             bomb,
             lasers,
             hud,
+            message_file,
+            dialogue: None,
             pending_mode: None,
             transitions: TransitionManager::new(),
         });
@@ -643,6 +658,8 @@ impl Running {
                 quit,
                 popups,
                 sound_queue,
+                front_loaded,
+                text_loaded,
                 ..
             } = self;
             let session = game.as_mut().expect("game session");
@@ -663,6 +680,8 @@ impl Running {
                 bomb,
                 lasers,
                 hud,
+                message_file,
+                dialogue,
                 pending_mode,
                 transitions,
                 ..
@@ -676,6 +695,7 @@ impl Running {
                 bomb,
                 lasers,
                 hud,
+                dialogue,
                 anm,
                 audio,
                 stats,
@@ -958,6 +978,24 @@ impl Running {
                     EnemyEvent::Sound { cue, position_x } => {
                         sound_queue.queue_cue(cue, position_x);
                     }
+                    EnemyEvent::StartDialog { index } => {
+                        if let Some(file) = message_file.as_ref() {
+                            if let Some(old) = dialogue.as_mut() {
+                                old.close(anm);
+                            }
+                            *dialogue = Some(Dialogue::open(
+                                file.clone(),
+                                index,
+                                anm,
+                                *text_loaded,
+                                *front_loaded,
+                                player.resource,
+                                enemy.resources.get(2).copied().flatten(),
+                                hud.stage,
+                                character,
+                            ));
+                        }
+                    }
                     EnemyEvent::TransitionEffect {
                         param0,
                         param1,
@@ -1043,6 +1081,28 @@ impl Running {
                     ItemEvent::SoundSample(id) => sound_queue.queue_effect(id, 0),
                 }
             }
+            if let Some(active_dialogue) = dialogue.as_mut() {
+                let mut dialogue_sounds = Vec::new();
+                let finished = active_dialogue.update(
+                    anm,
+                    *front_loaded,
+                    player.resource,
+                    enemy.resources.get(2).copied().flatten(),
+                    hud.stage,
+                    character,
+                    input.current,
+                    input.pressed,
+                    &mut dialogue_sounds,
+                );
+                for sound in dialogue_sounds {
+                    sound_queue.queue_effect(sound, 0);
+                }
+                if finished {
+                    active_dialogue.close(anm);
+                    *dialogue = None;
+                }
+            }
+            enemy.globals.dialogue_waiting = dialogue.is_some();
             let spell_id = enemy.globals.spell_id;
             let (captures, attempts) = if let Some(record) = stats.records.get(record_index) {
                 record
@@ -1186,6 +1246,9 @@ impl Running {
                 .draw_gui_strings_queue(&mut self.anm, &mut self.recorder);
             self.ascii_manager
                 .draw_strings_queue(&mut self.anm, &mut self.recorder);
+            if let Some(active_dialogue) = session.dialogue.as_ref() {
+                active_dialogue.draw(&mut self.anm, &mut self.recorder);
+            }
             if let Some(descriptor) = stage_descriptor(session.stage_index) {
                 self.recorder.draw_text(
                     40.0,

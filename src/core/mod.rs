@@ -15,6 +15,7 @@ pub mod game_manager;
 pub mod game_state;
 pub mod input;
 pub mod item;
+pub mod message;
 pub mod laser;
 pub mod player;
 pub mod popup;

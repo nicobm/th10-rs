@@ -114,6 +114,11 @@ texture table entries and caches linear and point-filter bind groups.
   Spell starts also create the ascii panel frames, bullet panel/effect VMs,
   child duration values and stage-specific animation VMs; spell-panel effects
   smooth toward the boss position and stop on SpellEnd.
+- `Dialogue` owns the stage message VM: `.msg` text payloads decode through
+  the original XOR stream, portraits/name/text-box VMs live on layer 15 and
+  text lines are emitted as renderer text overlays. ECL ECL_STAGE_CLEAR_BONUS
+  events open the indexed message and set `EnemyGlobals.dialogue_waiting` so
+  ECL_WAIT_DIALOGUE blocks until the stream ends.
 - `AsciiManager` mirrors the ANM string queues (cleared each calc frame at
   priority 4) and draws regular/GUI strings with `ascii.anm` glyph sprites at
   the high/low draw priority points.

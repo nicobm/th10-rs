@@ -386,6 +386,9 @@ pub enum EnemyEvent {
         value: f32,
     },
     ScreenShakeMark,
+    StartDialog {
+        index: i32,
+    },
 }
 
 /// Process-wide enemy/chapter/spell state (`EnemyGameState.hpp`,
@@ -2632,7 +2635,8 @@ impl EclHost for EnemyEclHost<'_, '_> {
                 });
             }
             0x152 => {
-                let _dialog = self.arg_int(vm, db, ins, 0);
+                let dialog = self.arg_int(vm, db, ins, 0);
+                self.manager.events.push(EnemyEvent::StartDialog { index: dialog });
                 self.manager.events.push(EnemyEvent::ClearBullets { to_items: false });
                 self.kill_all_enemies();
             }

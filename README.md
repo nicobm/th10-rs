@@ -79,9 +79,14 @@ menu text. Spell panel graphics are wired as well: ascii panel frames, bullet
 panel/effect VMs, duration propagation to child VMs, stage-specific panel and
 stage VMs, and managed effect position smoothing accompany the numeric
 score/count panel. Stage logo/UI captions are loaded into ANM slot 28 and
-their reset/caption VMs are created with the HUD reset. Spell-name text
-drawing, GUI message/dialogue VMs, Ending and Result state machines, plus the
-remaining front-end screens
+their reset/caption VMs are created with the HUD reset. Stage dialogue is
+active: `.msg` files load per character, ECL stage-clear dialog events open
+the message VM, encrypted text payloads decode and render, text boxes and
+portrait/name VMs are created, wait/skip/cooldown/side/alternating-line
+opcodes run, and ECL dialogue-wait checks block until the message closes.
+Spell-name text drawing, remaining GUI message portrait-sprite/complete-stage
+side effects, Ending and Result state machines, plus the remaining front-end
+screens
 (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
 translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
@@ -115,7 +120,9 @@ Translated so far:
   rolling score/extends, life icons, power display, spell panel digits,
   countdown, bonus/miss notices, spell-timer bonus decay, boss gauge/marker
   states, bottom-left faith counter), `AsciiManager` (regular/GUI string
-  queues, small-font glyph banks, shadow/newline/scale drawing), `SoundQueue`
+  queues, small-font glyph banks, shadow/newline/scale drawing),
+  `Dialogue` (`.msg` index table/instruction stream, encrypted text
+  decoding, opcode runtime, wait/skip and text overlay), `SoundQueue`
   (12-slot pan batching, cue definitions and volume scaling),
   `TransitionManager` (fade/pulse/dim/shake effect kinds, priority draw
   ordering, shake RNG and app screen-shake publication), and
@@ -212,6 +219,7 @@ th10-rs/
 │   │   ├── item.rs             # Item pool/attraction/pickup/rewards
 │   │   ├── laser.rs            # Enemy laser manager/commands/cancellation
 │   │   ├── popup.rs            # Item value popup records + sprite digits
+│   │   ├── message.rs          # Stage dialogue .msg VM/interpreter
 │   │   ├── hud.rs              # Score/lives/power HUD embedded VMs
 │   │   ├── sound.rs            # Sound cue definitions + 12-slot SE queue
 │   │   ├── transition.rs       # Screen/stage fade/dim/pulse/shake effects
