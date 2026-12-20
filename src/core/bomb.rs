@@ -303,7 +303,10 @@ mod tests {
         assert_eq!(bomb.collision_radius, 24.0);
         assert_eq!(bomb.timer.current, 1);
         assert_eq!(bullets.bullets[0].state, 3);
-        assert_eq!(anm.vms[slot].vm.position, Float3::new(224.0, 115.0, 0.0));
+        assert_eq!(
+            anm.vms[slot].vm.position_offset,
+            Float3::new(224.0, 115.0, 0.0)
+        );
     }
 
     #[test]

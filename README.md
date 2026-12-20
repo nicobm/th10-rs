@@ -174,7 +174,9 @@ Translated so far:
   exact LZSS codec, `th10.cfg` (0x34 bytes), `scoreth10.dat` (7 CR records + ST
   tail, 110 spells), `.rpy` wire v5 replays, ANM v4/THTX, SCPT/ECL v1,
   `.std` stage data, `.sht` player option data, `thbgm.fmt` tracks.
-- **Core (`src/core`)** — TH10 supervisor mode graph (`Supervisor`/
+- **Core (`src/core`)** — exact ANM `SetVmPosition`/`SetVmWorldPosition`
+  positionOffset and root-child propagation semantics (direct shot/music-row
+  position writes kept separate), TH10 supervisor mode graph (`Supervisor`/
   `UpdateGameMode` transitions for startup, front-end, game, replay launch,
   next/continue/restart stage, ending/ending return and quit with exact owner
   actions), TH10 RNG, pinned x87-style fmath/interpolation,

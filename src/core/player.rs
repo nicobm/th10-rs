@@ -1112,7 +1112,7 @@ impl Player {
                     continue;
                 }
             }
-            mgr.set_vm_position(
+            mgr.set_vm_position_direct(
                 shot.primary_vm_id,
                 Float3::new(
                     shot.motion.position.x + 224.0,
@@ -1124,7 +1124,7 @@ impl Player {
                 if !mgr.vm_exists(shot.secondary_vm_id) {
                     shot.secondary_vm_id = 0;
                 } else {
-                    mgr.set_vm_position(
+                    mgr.set_vm_position_direct(
                         shot.secondary_vm_id,
                         Float3::new(
                             shot.motion.position.x + 224.0,

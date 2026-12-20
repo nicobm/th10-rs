@@ -1035,8 +1035,30 @@ impl AnmManager {
         true
     }
 
-    /// Direct assignment to a single VM's `position` used by player shot updates.
+    /// `AnmRenderManagerView::SetVmPosition` (0x4492B0): publish the position
+    /// as `positionOffset` on the VM and, for a root VM, all root children.
     pub fn set_vm_position(&mut self, id: u32, position: Float3) -> bool {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return false;
+        };
+        self.vms[slot].vm.position_offset = position;
+        if self.vms[slot].layer_prev.is_some() {
+            return true;
+        }
+        let mut node = self.vms[slot].layer_next;
+        while let Some(n) = node {
+            if n >= self.vms.len() {
+                break;
+            }
+            self.vms[n].vm.position_offset = position;
+            node = self.vms[n].layer_next;
+        }
+        true
+    }
+
+    /// Direct assignment to a single VM's `position` (player shot VMs and
+    /// music-room row layout write this field rather than `SetVmPosition`).
+    pub fn set_vm_position_direct(&mut self, id: u32, position: Float3) -> bool {
         let Some(slot) = self.find_vm_slot(id) else {
             return false;
         };
@@ -3227,6 +3249,27 @@ mod tests {
         mgr.set_pending_interrupt(parent, 5);
         assert_eq!(mgr.vms[parent_slot].vm.pending_interrupt, 5);
         assert_eq!(mgr.vms[child_slot].vm.pending_interrupt, 5);
+
+        // SetVmPosition publishes positionOffset to the root and children.
+        assert!(mgr.set_vm_position(parent, Float3::new(10.0, 20.0, 0.0)));
+        assert_eq!(
+            mgr.vms[parent_slot].vm.position_offset,
+            Float3::new(10.0, 20.0, 0.0)
+        );
+        assert_eq!(
+            mgr.vms[child_slot].vm.position_offset,
+            Float3::new(10.0, 20.0, 0.0)
+        );
+        // The direct setter only touches the VM's own position.
+        assert!(mgr.set_vm_position_direct(parent, Float3::new(1.0, 2.0, 0.0)));
+        assert_eq!(
+            mgr.vms[parent_slot].vm.position,
+            Float3::new(1.0, 2.0, 0.0)
+        );
+        assert_eq!(
+            mgr.vms[child_slot].vm.position,
+            Float3::new(0.0, 0.0, 0.0)
+        );
 
         mgr.update_primary();
         assert!(mgr.vm_exists(parent));

@@ -522,9 +522,7 @@ impl FrontEndHost for RuntimeHost<'_> {
     }
 
     fn set_vm_position(&mut self, vm_id: u32, position: crate::core::types::Float3) {
-        if let Some(slot) = self.anm.find_vm_slot(vm_id) {
-            self.anm.vms[slot].vm.position = position;
-        }
+        self.anm.set_vm_position_direct(vm_id, position);
     }
 
     fn music_file(&mut self) -> Option<Vec<u8>> {
