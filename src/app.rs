@@ -15,6 +15,7 @@ use std::time::Instant;
 
 use crate::audio::audio::Audio;
 use crate::core::anm::{AnmManager, F_DRAW_ENABLED, LoadedId};
+use crate::core::bullet::BulletManager;
 use crate::core::config::Config;
 use crate::core::frontend::{
     FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost,
@@ -22,7 +23,7 @@ use crate::core::frontend::{
 use crate::core::game_manager::{
     GameManager, GameManagerHost, STAGES, StageDescriptor, stage_descriptor,
 };
-use crate::core::enemy::{EnemyManager, EnemyWorld, load_ecl_database};
+use crate::core::enemy::{EnemyEvent, EnemyManager, EnemyWorld, load_ecl_database};
 use crate::core::input::{PAUSE, poll_input_frame};
 use crate::core::player::Player;
 use crate::core::rng::Rng;
@@ -81,6 +82,7 @@ struct GameSession {
     stage: Stage,
     player: Player,
     enemy: EnemyManager,
+    bullets: BulletManager,
     pending_mode: Option<i32>,
     transition_effects: Vec<(i32, i32)>,
 }
@@ -89,6 +91,7 @@ struct GameRuntimeHost<'a> {
     stage: &'a mut Stage,
     player: &'a mut Player,
     enemy: &'a mut EnemyManager,
+    bullets: &'a mut BulletManager,
     anm: &'a mut AnmManager,
     audio: &'a mut Audio,
     stats: &'a mut Statistics,
@@ -107,6 +110,7 @@ impl GameManagerHost for GameRuntimeHost<'_> {
     }
 
     fn reset_stage(&mut self, game_state: &mut crate::core::game_state::GameScoreState) {
+        self.bullets.reset_pool(self.anm);
         self.player
             .reset_for_stage(self.anm, self.power, self.character, self.shot_type);
         let camera = self.stage.camera;
@@ -484,6 +488,7 @@ impl Running {
             resources.push(id);
         }
         let enemy = EnemyManager::new(db, resources);
+        let bullets = BulletManager::new(self.bullet_loaded);
 
         let mut manager = GameManager::new(0, stage_index);
         manager.finish_initialize(true);
@@ -501,6 +506,7 @@ impl Running {
             stage,
             player,
             enemy,
+            bullets,
             pending_mode: None,
             transition_effects: Vec::new(),
         });
@@ -535,6 +541,7 @@ impl Running {
                 stage,
                 player,
                 enemy,
+                bullets,
                 pending_mode,
                 transition_effects,
                 ..
@@ -543,6 +550,7 @@ impl Running {
                 stage,
                 player,
                 enemy,
+                bullets,
                 anm,
                 audio,
                 stats,
@@ -569,14 +577,44 @@ impl Running {
                 shot_type,
             );
             let camera = stage.camera;
-            let mut enemy_world = EnemyWorld {
-                anm,
-                player,
-                score: &mut frontend.game_state,
-                camera: Some(camera),
-            };
-            enemy.update(&mut enemy_world);
-            enemy.events.clear();
+            {
+                let mut enemy_world = EnemyWorld {
+                    anm,
+                    player,
+                    score: &mut frontend.game_state,
+                    camera: Some(camera),
+                };
+                enemy.update(&mut enemy_world);
+            }
+            let events = std::mem::take(&mut enemy.events);
+            for event in events {
+                match event {
+                    EnemyEvent::FireBulletPattern { mut pattern, position } => {
+                        pattern.position = position;
+                        bullets.spawn_pattern(anm, player, &pattern);
+                    }
+                    EnemyEvent::ClearBullets { to_items } => {
+                        bullets.cancel_bullets_in_area(anm, i32::from(to_items));
+                    }
+                    EnemyEvent::ClearRadius {
+                        position,
+                        radius,
+                        to_items,
+                    } => {
+                        bullets.cancel_bullet_pattern(
+                            anm,
+                            player,
+                            position,
+                            radius,
+                            i32::from(to_items),
+                            0,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            bullets.update(anm, player);
+            bullets.events.clear();
             anm.update_primary();
             anm.update_secondary();
             if let Some(mode) = session.pending_mode.take() {
@@ -651,7 +689,13 @@ impl Running {
                 self.anm.draw_layer(layer, &mut self.recorder);
             }
             session.player.draw(&mut self.anm, &mut self.recorder);
-            for layer in 9..=14 {
+            for layer in 9..=12 {
+                self.anm.draw_layer(layer, &mut self.recorder);
+            }
+            session
+                .bullets
+                .draw(&mut self.anm, &mut self.recorder);
+            for layer in 13..=14 {
                 self.anm.draw_layer(layer, &mut self.recorder);
             }
             self.anm.draw_layer(15, &mut self.recorder);
@@ -663,13 +707,14 @@ impl Running {
                     40.0,
                     24.0,
                     format!(
-                        "Stage {}  {}  frame {}  active {}  draw {}  enemies {}",
+                        "Stage {}  {}  frame {}  active {}  draw {}  enemies {}  bullets {}",
                         session.stage_index,
                         descriptor.std_path,
                         session.manager.stage_timer.current,
                         session.stage.visible_object_count,
                         session.stage.draw_count,
-                        session.enemy.enemies.len()
+                        session.enemy.enemies.len(),
+                        session.bullets.active_bullet_count
                     ),
                     [255, 255, 0, 255],
                     0.7,

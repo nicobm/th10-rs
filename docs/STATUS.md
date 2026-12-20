@@ -30,7 +30,8 @@ the C++ files translated so far and the remaining subsystems.
 | `core/game_manager.rs` | `GameManager.cpp`, `GameManager.hpp`, `GameStageDescriptor.hpp`, `SupervisorModes.cpp` route table | Mode flags, stage timer, reset/menu-transition/fail paths, frame counters, faith-decay gate, stage descriptor table (`stage01`–`stage07`, music/ECL paths) via host trait |
 | `core/player.rs` | `Player.cpp`, `Player.hpp`, `PlayerShotTracking.cpp`, `PlayerCollision.cpp` | `PlayerInitialize` state, `.sht` speed table math, 8-way movement/focus mode/clamping, option history + offsets + focus interpolation, Reimu/Marisa option rebuild (primary/secondary VMs), `PlayerEmitShotRows`/`SpawnShot`/`PlayerUpdateShots`, shot motion snapping, input shot cadence, draw VM and option/shot VM placement, `CalculateDamageToTarget` shot hit transition/scoring, direct `CheckPlayerCollision`/`PlayerHandleCollisionHit` state-4 entry |
 | `core/enemy.rs` | `Enemy.cpp`, `EnemyEclDispatcher.cpp`, `EnemyMotion.cpp`, `EnemyCallback.cpp` | `EnemyManager` spawn/update/destruction/clear, enemy runtime motion + position/scalar interpolations, visibility culling/bounds/facing animation, damage/callback threshold resolution, death finalize + item scatter RNG/events, full 0x100–0x1B4 ECL dispatcher (create/animation/motion/shooters/drops/life/boss-spell/rank/difficulty/laser events), managed VM creation and drawing setup |
-| `app.rs` (`RuntimeHost`, `GameRuntimeHost`) | `Main.cpp` front-end/game wiring | Loads `title.anm` (slot 25) / `title_v.anm` (slot 26), runs front-end update before ANM update, handles mode 7 by loading `stageNN.std` + background ANM into slot 4, `pl00/01.anm` + `.sht` into slot 8 and enemy ECL/package ANMs into slots 9.., runs stage/player/enemy updates and ANM primary/secondary updates, draws stage early/late + gameplay ANM layers + player/shot layers with playfield scissor, persists config/score |
+| `core/bullet.rs` | `BulletManager.cpp`, `BulletRuntime.cpp`, `BulletTransform.cpp`, `BulletLifecycle.cpp`, `BulletCancelArea.cpp`, `BulletDraw.cpp` | 2000-bullet rotating pool + sentinel, `SpawnBulletPattern`/`SpawnSingleBullet` aim modes and RNG, 18-record transform program (decelerate/accelerate/direction changes/bounce/wrap/wait/homing/child patterns/despawn/jump), player collision, cull/wrap updates, cancel-record/area/pattern with palettes and item events, bucket drawing |
+| `app.rs` (`RuntimeHost`, `GameRuntimeHost`) | `Main.cpp` front-end/game wiring | Loads `title.anm` (slot 25) / `title_v.anm` (slot 26), runs front-end update before ANM update, handles mode 7 by loading `stageNN.std` + background ANM into slot 4, `pl00/01.anm` + `.sht` into slot 8 and enemy ECL/package ANMs into slots 9.., runs stage/player/enemy/bullet updates and ANM primary/secondary updates, routes enemy firing/cancel events into the bullet pool, draws stage early/late + gameplay ANM layers + player/bullet/shot layers with playfield scissor, persists config/score |
 | `platform/*`, `joystick.rs`, `pacer.rs`, `crashlog.rs` | platform equivalents | Wayland-only keyboard/CSD font, Linux js reader, 60 Hz pacer |
 | `installer.rs`, `startup.rs`, `sources.rs`, `settings.rs` | `Main.cpp` startup/config paths | `verify`/`install`, XDG paths, `th10.dat` resolution |
 | `render/gfx.rs`, `render/text.rs` | D3D9 renderer replacement | wgpu 30 Vulkan, 640×480 frame, textures, quads, text, capture |
@@ -61,13 +62,12 @@ Priority order for continuing the port:
 4. **Enemy + ECL dispatcher** (`Enemy.cpp`, `EnemyEclDispatcher.cpp`,
    `EnemyMotion.cpp`, `EnemyCallback.cpp`, `EnemyLaser*.cpp`): the manager,
    runtime, operands and 0x100..0x1B4 dispatcher are translated; bullet
-   patterns, drop scattering and laser requests are emitted as typed
-   `EnemyEvent`s. Still pending: the concrete bullet/laser consumers and
+   patterns are consumed by `core/bullet.rs`, while drop scattering and laser
+   requests remain typed events. Still pending: the concrete laser manager and
    dialogue/GUI side effects referenced by those events.
-5. **Bullet + item managers** (`BulletManager.cpp`, `Bullet*.cpp`,
-   `ItemManager*.cpp`): pools, transforms, cancellation, items, score state;
-   consume the enemy `FireBulletPattern`, `ItemSpawn`, `ClearBullets` and
-   `ClearRadius` events.
+5. **Item manager** (`ItemManager*.cpp`): consume `ItemSpawn` events from
+   enemies and bullets (donation/point/power items, delayed kind-8 items,
+   attraction, pickup, score/faith/power updates and item VM rendering).
 6. **GUI/HUD/text** (`Gui.cpp` 2.4k lines, `AsciiManager` in `AnmManager.cpp`,
    `TextRenderer.cpp`, `SpellPanel.cpp`, `Hint.cpp`, `GameUiVmInterrupts.cpp`).
 7. **Replay runtime** (`ReplayManager.cpp` full record/playback integration,

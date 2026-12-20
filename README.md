@@ -39,7 +39,10 @@ also live: `stageNN.ecl` packages load `enemy.anm`/`stgenmNN.anm`, the enemy
 ECL dispatcher (spawns, animation selection, motion/interpolation, life,
 callback thresholds, shooters, drops and boss/spell state) runs, enemy ANM VMs
 render on their gameplay layers, and player shots damage/kill enemies with
-faith/score/drop handling. Bullet pool streaming, item pickup, lasers, Gui,
+faith/score/drop handling. Enemy firing events now feed the translated
+2000-slot bullet manager: pattern spawning, aim modes, all transform-program
+opcodes, wrap/bounce/homing/cull updates, player collision, cancellation and
+bullet ANM rendering all run in the playfield. Item pickup, lasers, Gui,
 player death/bomb transitions, Ending and Result state machines, plus the
 remaining front-end screens (Replay, Practice, Music Room, Score Entry, Replay
 Save), are the next translation phase. Without title ANMs the app keeps a diagnostic
@@ -62,7 +65,8 @@ Translated so far:
   `Player` (movement/focus, option history, `.sht` shot emission/update and
   target damage/collision queries), `EnemyManager`/enemy ECL host (spawns,
   motion/interpolation, callbacks, patterns/drops/boss-spell dispatcher),
-  and `FrontEndController` (cursor, main menu, options, key config,
+  `BulletManager` (pool, spawn patterns, transform program, collisions,
+  cancellation and draw buckets), and `FrontEndController` (cursor, main menu, options, key config,
   difficulty/character/shot type/stage selection, score profile helpers).
 - **Platform** — Wayland-only `winit` window/input, `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
@@ -149,6 +153,7 @@ th10-rs/
 │   │   ├── game_state.rs       # GameScoreState (score/faith/power/rank)
 │   │   ├── player.rs           # Player movement/options/shots/damage
 │   │   ├── enemy.rs            # Enemy manager/runtime + ECL host
+│   │   ├── bullet.rs           # Enemy bullet pool/transforms/cancellation
 │   │   ├── input.rs            # PollInputFrame / InputBindingSet / repeat
 │   │   ├── rng.rs, fmath.rs, timer.rs, types.rs, chain.rs, config.rs
 │   ├── formats/                # pure parsers/writers, byte slices only
@@ -197,8 +202,8 @@ cargo clippy --all-targets -- -D warnings
 
 Unit tests cover cipher round-trips and archive building, LZSS round-trips, ANM
 container/THTX parsing, ANM VM execution and draw emission, ECL call/frame and
-host variable semantics, enemy spawn/ECL dispatch/motion/callback/scatter and
-shot-damage integration, score save/load, replay save/parse, stage parsing,
+host variable semantics, enemy spawn/ECL dispatch/motion/callback/scatter,
+bullet patterns/transforms/cancellation and shot-damage integration, score save/load, replay save/parse, stage parsing,
 SHT parsing, RNG sequence, input repeat/mapping, installer staging, and CLI
 integration (`verify`/`install`/help).
 

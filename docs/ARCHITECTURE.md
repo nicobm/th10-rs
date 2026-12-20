@@ -11,7 +11,7 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
           ├─► render/gfx (wgpu Vulkan) ◄── out/drawlist::Recorder
           ├─► audio/audio (oxisound-pulse)
           └─► core (no I/O, no GPU, no audio device)
-                 frontend  game_manager  game_state  player  enemy
+                 frontend  game_manager  game_state  player  enemy  bullet
                  anm  ecl  stage  input  rng  fmath  timer  chain  config
 ```
 
@@ -45,13 +45,15 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
    player ANM/`.sht` is loaded into slot 8, the stage BGM starts, and
    `GameManager` drives the stage timer/object VMs. Each gameplay frame runs
    `GameManager` → stage update → player update → enemy runtime/ECL update →
+   enemy firing/cancel event dispatch into the bullet pool → bullet update →
    ANM primary/secondary updates. Mode 3 exits cleanly; a failed stage load
    falls back to the mode-7 placeholder.
 3. The frame is emitted into a `Recorder` (`Clear`, `Quad`, `Text`) — the front
    end draws ANM layers 0..19 from `title.anm`/`title_v.anm`; in a stage the
    app calls `Stage::draw_early`, layer 0 effects, `Stage::draw_late`, enemy/
-   effect layers 1..8, the player main VM, layers 9..14, and layer 15/16/19
-   (shots/options/screen effects) over the active stage camera and renders
+   effect layers 1..8, the player main VM, layers 9..12, the six bullet draw
+   buckets, layers 13..14, and layer 15/16/19 (shots/options/screen effects)
+   over the active stage camera and renders
    ANM modes 4–8 as camera-facing/projected/3D quads; the stage drawing sets a
    `Scissor(PLAYFIELD)` draw command so the Vulkan renderer clips projected
    stage quads to the 384×448 playfield. Without title assets the app falls
@@ -85,3 +87,7 @@ texture table entries and caches linear and point-filter bind groups.
   per-enemy `EclHost` (operand selectors, variable slots, thread spawning,
   0x100–0x1B4 dispatcher). Effects owned by not-yet-translated pools are queued
   as ordered `EnemyEvent`s so RNG state and script order stay reproducible.
+- `BulletManager` shares the global RNG with ANM/enemy scripts for random aim
+  modes and stores its ANM VMs inline, executing/drawing them outside the
+  manager VM lists just like the original. Transform timers and culling restore
+  the exact D3D9 playfield bounds (`-192..192`, `-64..448`).

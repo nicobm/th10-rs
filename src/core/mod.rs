@@ -1,6 +1,7 @@
 //! Deterministic TH10 gameplay core (no windowing, GPU, audio device or filesystem).
 
 pub mod anm;
+pub mod bullet;
 pub mod chain;
 pub mod config;
 pub mod ecl;
