@@ -60,6 +60,10 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 /// Original Japanese window title.
 pub const WINDOW_TITLE: &str = "東方風神録　～ Mountain of Faith.";
+/// Default windowed-mode size. The game starts fullscreen; leaving fullscreen
+/// (F11 / Alt+Enter) restores this logical window size.
+pub const DEFAULT_WINDOW_WIDTH: f64 = 1024.0;
+pub const DEFAULT_WINDOW_HEIGHT: f64 = 768.0;
 
 struct Running {
     gfx: Gfx,
@@ -1520,8 +1524,16 @@ impl App {
 
     fn set_fullscreen(&mut self, on: bool) {
         self.display.fullscreen = on;
-        self.window()
-            .set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+        let window = self.window();
+        if on {
+            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        } else {
+            window.set_fullscreen(None);
+            let _ = window.request_inner_size(LogicalSize::new(
+                DEFAULT_WINDOW_WIDTH,
+                DEFAULT_WINDOW_HEIGHT,
+            ));
+        }
     }
 
     fn report_failure(&mut self, el: &ActiveEventLoop, msg: &str) {
@@ -1546,6 +1558,16 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         let window = Arc::new(el.create_window(window_attrs(self.display.fullscreen)).expect("window"));
+        if self.display.fullscreen {
+            // Re-assert borderless fullscreen once the window exists; some
+            // Wayland compositors only honor it after the initial map.
+            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        } else {
+            let _ = window.request_inner_size(LogicalSize::new(
+                DEFAULT_WINDOW_WIDTH,
+                DEFAULT_WINDOW_HEIGHT,
+            ));
+        }
         self.window = Some(window.clone());
         let display = el.owned_display_handle();
         let s = self.setup.clone();
@@ -1689,7 +1711,10 @@ fn window_attrs(fullscreen: bool) -> winit::window::WindowAttributes {
     let attrs = Window::default_attributes().with_title(WINDOW_TITLE);
     let attrs = crate::icon::attrs(attrs);
     attrs
-        .with_inner_size(LogicalSize::new(1024.0, 768.0))
+        .with_inner_size(LogicalSize::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
         .with_resizable(false)
         .with_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)))
 }
@@ -1708,4 +1733,20 @@ pub fn run(source: Source, s: Settings) {
 /// Original Japanese window title.
 pub fn title() -> &'static str {
     WINDOW_TITLE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_defaults_are_fullscreen_with_1024x768_windowed_size() {
+        assert_eq!(DEFAULT_WINDOW_WIDTH, 1024.0);
+        assert_eq!(DEFAULT_WINDOW_HEIGHT, 768.0);
+        let app = App::new(
+            Source::from_parts(std::path::PathBuf::new(), None),
+            Settings::default(),
+        );
+        assert!(app.display.fullscreen);
+    }
 }

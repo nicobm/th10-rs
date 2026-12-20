@@ -90,6 +90,12 @@ text VMs with scale-in interpolation, proximity alpha fading tracks the player,
 death cautions and automatic entries are recorded, and hint mode 2 exports the
 regenerated auto hint file on exit.
 
+The pause/result controller is translated: in-game pause menu
+(resume/return/quit and confirmation dialog), game-over/complete transitions,
+high-score insertion into the shot profile table, ranking name entry,
+replay-slot preview lists, replay naming/saving and the full score/name display
+row layout.
+
 The ending script VM is also translated: `ending/end*.txt` streams run through
 their instruction interpreter, text rows decode/color/wait/skip, animation
 banks and difficulty-specific commands load VMs, and music/transition/sound/
@@ -137,13 +143,16 @@ Translated so far:
   (ending script interpreter, text rows, wait/skip gates, animation/bank
   commands, music/transition events and ending unlock flags), `HintOwner`
   (hint script parser/exporter, consumed entry VMs, proximity alpha fade,
-  automatic/caution recording), `SoundQueue`
+  automatic/caution recording), `ResultMenu` (pause/confirm states, score
+  registration, ranking/keyboard name entry, replay slot/naming and row
+  layout), `SoundQueue`
   (12-slot pan batching, cue definitions and volume scaling),
   `TransitionManager` (fade/pulse/dim/shake effect kinds, priority draw
   ordering, shake RNG and app screen-shake publication), and
   `FrontEndController` (cursor, main menu, options, key config,
   difficulty/character/shot type/stage selection, score profile helpers).
-- **Platform** — Wayland-only `winit` window/input, `wgpu` 30 Vulkan 640×480
+- **Platform** — Wayland-only `winit` window/input (starts borderless
+  fullscreen; windowed mode restores 1024×768), `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
   streaming/looping, Linux joystick hot-plug, headless `verify`/`install` CLI.
 
@@ -238,6 +247,7 @@ th10-rs/
 │   │   ├── replay_runtime.rs   # Replay record/playback stage runtime
 │   │   ├── ending.rs           # Ending script VM / text / unlocks
 │   │   ├── hint.rs             # Hint overlay parser/runtime/exporter
+│   │   ├── result.rs           # Pause/result menu state machine
 │   │   ├── hud.rs              # Score/lives/power HUD embedded VMs
 │   │   ├── sound.rs            # Sound cue definitions + 12-slot SE queue
 │   │   ├── transition.rs       # Screen/stage fade/dim/pulse/shake effects

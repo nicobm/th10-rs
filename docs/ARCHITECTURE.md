@@ -24,6 +24,8 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
   touches wgpu.
 - `src/audio/audio.rs` owns all PulseAudio/PipeWire socket work and mixing.
 - `src/app.rs` owns the window, event loop, input snapshot and frame pacing;
+  the window starts borderless fullscreen and restores a 1024×768 logical size
+  when toggled to windowed mode;
   the FrontEnd state machine lives in `core::frontend` and consumes per-frame
   snapshots through a small `FrontEndHost` adapter (the future Game state
   machines will follow the same split).
@@ -119,6 +121,15 @@ texture table entries and caches linear and point-filter bind groups.
   score/RNG/timer/rank header values, playback mode restores those values and
   streams input records until exhaustion. Front-end replay selection/saving
   screens still need to be wired to it.
+- `ResultMenu` owns the calc-priority-9 pause/result controller. State 0
+  watches pause input (and config pause flag) while game manager timer/chain
+  gates pass; states 1..5 implement the pause and confirmation menus; states
+  6..13/21 implement result opening, score registration (`unknown00`/GUI
+  display sync, profile high-score insertion), ranking keyboard name entry,
+  replay slot previews/naming, and close transitions. VM/audio/replay/transition
+  effects go through `ResultHost`; profile score-table and last-name mutations
+  are applied directly to `Statistics`. `draw_rows` emits the shadowed ASCII
+  rows for app rendering.
 - `HintOwner` parses `hint/hint_auto.txt` (kept for export) and
   `hint/hint_user.txt` (transient), consumes stage entries at ECL section
   changes (`EnemyGlobals.chapter` updates), spawns text VMs on the effect
