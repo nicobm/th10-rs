@@ -61,6 +61,12 @@ pub struct Hud {
     pub spell_countdown_visible: bool,
     pub spell_notice_vm_id: u32,
     pub spell_notice_digit_ids: [u32; 8],
+    pub spell_panel_vm_ids: [u32; 2],
+    pub spell_managed_vm_id: u32,
+    pub spell_effect_vm_id: u32,
+    pub spell_stage_animation_ids: Vec<u32>,
+    pub spell_stage_vms: [AnmVm; 2],
+    pub spell_effect_position: Float3,
     pub boss_position_vm: AnmVm,
     pub boss_gauge_vm_id: u32,
     pub boss_gauge_segment_vm_ids: [u32; 10],
@@ -106,6 +112,12 @@ impl Hud {
             spell_countdown_visible: false,
             spell_notice_vm_id: 0,
             spell_notice_digit_ids: [0; 8],
+            spell_panel_vm_ids: [0; 2],
+            spell_managed_vm_id: 0,
+            spell_effect_vm_id: 0,
+            spell_stage_animation_ids: Vec::new(),
+            spell_stage_vms: std::array::from_fn(|_| AnmVm::default()),
+            spell_effect_position: Float3::ZERO,
             boss_position_vm: AnmVm::default(),
             boss_gauge_vm_id: 0,
             boss_gauge_segment_vm_ids: [0; 10],
@@ -158,6 +170,31 @@ impl Hud {
                 *id = 0;
             }
         }
+        for id in &mut self.spell_panel_vm_ids {
+            if *id != 0 {
+                anm.mark_for_deletion(*id);
+                *id = 0;
+            }
+        }
+        if self.spell_managed_vm_id != 0 {
+            anm.mark_for_deletion(self.spell_managed_vm_id);
+            self.spell_managed_vm_id = 0;
+        }
+        if self.spell_effect_vm_id != 0 {
+            anm.mark_for_deletion(self.spell_effect_vm_id);
+            self.spell_effect_vm_id = 0;
+        }
+        for id in &mut self.spell_stage_animation_ids {
+            if *id != 0 {
+                anm.mark_for_deletion(*id);
+                *id = 0;
+            }
+        }
+        self.spell_stage_animation_ids.clear();
+        for vm in &mut self.spell_stage_vms {
+            *vm = AnmVm::default();
+        }
+        self.spell_effect_position = Float3::ZERO;
         self.spell_panel_visible = false;
         self.spell_countdown_visible = false;
         if self.boss_gauge_vm_id != 0 {
@@ -264,8 +301,20 @@ impl Hud {
         }
     }
 
-    /// `PlayerHudStartSpell.cpp` StartSpell HUD embedded VM setup.
-    pub fn begin_spell(&mut self, anm: &mut AnmManager) {
+    /// `PlayerHudStartSpell.cpp` StartSpell panel setup (embedded score/count
+    /// VMs plus ascii panel frames, bullet panel/effect VMs and stage VMs;
+    /// spell-name text rendering is still pending the text renderer).
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_spell(
+        &mut self,
+        anm: &mut AnmManager,
+        stage_animation_anm: Option<usize>,
+        primary_anm: Option<usize>,
+        boss_position: Float3,
+        duration: i32,
+        spell_index: i32,
+        chapter: i32,
+    ) {
         if let Some(loaded) = self.front_anm {
             for (i, vm) in self.spell_score_vms.iter_mut().enumerate() {
                 *vm = AnmVm::default();
@@ -284,11 +333,93 @@ impl Hud {
                 );
             }
         }
+        for vm_id in &mut self.spell_panel_vm_ids {
+            if *vm_id != 0 {
+                anm.mark_for_deletion(*vm_id);
+                *vm_id = 0;
+            }
+        }
+        if self.spell_managed_vm_id != 0 {
+            anm.mark_for_deletion(self.spell_managed_vm_id);
+            self.spell_managed_vm_id = 0;
+        }
+        if self.spell_effect_vm_id != 0 {
+            anm.mark_for_deletion(self.spell_effect_vm_id);
+            self.spell_effect_vm_id = 0;
+        }
+        for id in &mut self.spell_stage_animation_ids {
+            if *id != 0 {
+                anm.mark_for_deletion(*id);
+                *id = 0;
+            }
+        }
+        self.spell_stage_animation_ids.clear();
+        if let Some(loaded) = self.ascii_anm {
+            self.spell_panel_vm_ids[0] = anm.create_vm_variant0(loaded, 1, 15);
+            self.spell_panel_vm_ids[1] = anm.create_vm_variant0(loaded, 2, 15);
+        }
+        if let Some(loaded) = primary_anm {
+            self.spell_managed_vm_id = anm.create_vm_variant0(loaded, 417, 15);
+            if self.spell_managed_vm_id != 0 {
+                anm.set_vm_world_position(self.spell_managed_vm_id, boss_position);
+                let child = anm.find_child_vm_id(self.spell_managed_vm_id, 415);
+                if child != 0
+                    && let Some(slot) = anm.find_vm_slot(child)
+                {
+                    anm.vms[slot].vm.int_var[2] = duration;
+                }
+                let child = anm.find_child_vm_id(self.spell_managed_vm_id, 416);
+                if child != 0
+                    && let Some(slot) = anm.find_vm_slot(child)
+                {
+                    anm.vms[slot].vm.int_var[2] = duration;
+                }
+            }
+            self.spell_effect_vm_id = anm.create_vm_variant0(loaded, 427, 15);
+        }
+        self.spell_effect_position = boss_position;
+        for vm in &mut self.spell_stage_vms {
+            *vm = AnmVm::default();
+        }
+        if let Some(loaded) = stage_animation_anm {
+            let (first, second, extra) = match self.stage {
+                1 => {
+                    if spell_index >= 2 {
+                        (12, 11, Some(14))
+                    } else {
+                        (12, 11, Some(15))
+                    }
+                }
+                2 => (14, 15, Some(17)),
+                3 => (18, 19, Some(21)),
+                4 => (19, 20, Some(22)),
+                5 => (12, 13, Some(15)),
+                6 => (33, 34, Some(36)),
+                7 => {
+                    if chapter < 24 {
+                        (38, 0, Some(40))
+                    } else {
+                        (27, 28, Some(30))
+                    }
+                }
+                _ => (12, 11, None),
+            };
+            anm.load_script_ref(&mut self.spell_stage_vms[0], loaded, first);
+            if second != 0 {
+                anm.load_script_ref(&mut self.spell_stage_vms[1], loaded, second);
+            }
+            if let Some(extra) = extra {
+                let id = anm.create_vm_variant0(loaded, extra, 15);
+                if id != 0 {
+                    self.spell_stage_animation_ids.push(id);
+                }
+            }
+        }
         self.spell_panel_visible = true;
     }
 
-    /// `EnemyEndSpell` panel VM interrupt/cleanup subset.
-    pub fn end_spell(&mut self) {
+    /// `EnemyEndSpell` panel VM interrupt/delete subset.
+    pub fn end_spell(&mut self, anm: &mut AnmManager) {
         for vm in &mut self.spell_score_vms {
             if vm.anm_file.is_some() {
                 vm.pending_interrupt = 1;
@@ -298,6 +429,15 @@ impl Hud {
             if vm.anm_file.is_some() {
                 vm.pending_interrupt = 1;
             }
+        }
+        for id in self.spell_panel_vm_ids {
+            if id != 0 {
+                anm.set_pending_interrupt(id, 1);
+            }
+        }
+        if self.spell_managed_vm_id != 0 {
+            anm.mark_for_deletion(self.spell_managed_vm_id);
+            self.spell_managed_vm_id = 0;
         }
         self.spell_panel_visible = false;
     }
@@ -357,10 +497,12 @@ impl Hud {
     /// timer decay, embedded score/count VMs, player-position panel visibility
     /// interrupts and statistics digit sprites. Managed effect/name VMs are a
     /// later text/panel slice.
+    #[allow(clippy::too_many_arguments)]
     pub fn update_spell_panel(
         &mut self,
         anm: &mut AnmManager,
         player_position: Float3,
+        boss_position: Option<Float3>,
         globals: &mut EnemyGlobals,
         captures: i32,
         attempts: i32,
@@ -370,6 +512,11 @@ impl Hud {
             return;
         }
         self.spell_panel_visible = true;
+        for vm in &mut self.spell_stage_vms {
+            if vm.anm_file.is_some() {
+                Self::execute_vm(anm, vm);
+            }
+        }
         if globals.spell_timer.current >= 300 && globals.flags_378c & 8 == 0 {
             let denominator = globals.spell_duration - 300;
             if denominator != 0 {
@@ -427,6 +574,11 @@ impl Hud {
                     for vm in &mut self.spell_count_vms {
                         vm.pending_interrupt = 3;
                     }
+                    for id in self.spell_panel_vm_ids {
+                        if id != 0 {
+                            anm.set_pending_interrupt(id, 3);
+                        }
+                    }
                     globals.flags_378c |= 4;
                 }
             } else if player_position.y > 128.0 {
@@ -436,8 +588,24 @@ impl Hud {
                 for vm in &mut self.spell_count_vms {
                     vm.pending_interrupt = 2;
                 }
+                for id in self.spell_panel_vm_ids {
+                    if id != 0 {
+                        anm.set_pending_interrupt(id, 2);
+                    }
+                }
                 globals.flags_378c &= !4;
             }
+        }
+        if let Some(target) = boss_position
+            && self.spell_managed_vm_id != 0
+        {
+            self.spell_effect_position.x +=
+                (target.x - self.spell_effect_position.x) * 0.05;
+            self.spell_effect_position.y +=
+                (target.y - self.spell_effect_position.y) * 0.05;
+            self.spell_effect_position.z +=
+                (target.z - self.spell_effect_position.z) * 0.05;
+            anm.set_vm_world_position(self.spell_managed_vm_id, self.spell_effect_position);
         }
     }
 
@@ -804,6 +972,11 @@ impl Hud {
     /// `GuiView::DrawStageElements` HUD VM drawing portion (0x415800).
     pub fn draw(&mut self, anm: &mut AnmManager, rec: &mut Recorder) {
         if self.spell_panel_visible {
+            for vm in &mut self.spell_stage_vms {
+                if vm.anm_file.is_some() {
+                    anm.draw_external_vm(vm, rec);
+                }
+            }
             for vm in &mut self.spell_score_vms {
                 anm.draw_external_vm(vm, rec);
             }
@@ -940,6 +1113,7 @@ mod tests {
         hud.update_spell_panel(
             &mut anm,
             Float3::new(0.0, 200.0, 0.0),
+            None,
             &mut globals,
             3,
             7,
@@ -956,6 +1130,7 @@ mod tests {
         hud.update_spell_panel(
             &mut anm,
             Float3::new(0.0, 200.0, 0.0),
+            None,
             &mut globals,
             3,
             7,
@@ -967,6 +1142,7 @@ mod tests {
         hud.update_spell_panel(
             &mut anm,
             Float3::new(0.0, 200.0, 0.0),
+            None,
             &mut globals,
             3,
             7,
@@ -989,6 +1165,7 @@ mod tests {
         hud.update_spell_panel(
             &mut anm,
             Float3::new(0.0, 90.0, 0.0),
+            None,
             &mut globals,
             0,
             0,
@@ -1000,6 +1177,7 @@ mod tests {
         hud.update_spell_panel(
             &mut anm,
             Float3::new(0.0, 100.0, 0.0),
+            None,
             &mut globals,
             0,
             0,
@@ -1008,6 +1186,7 @@ mod tests {
         hud.update_spell_panel(
             &mut anm,
             Float3::new(0.0, 140.0, 0.0),
+            None,
             &mut globals,
             0,
             0,

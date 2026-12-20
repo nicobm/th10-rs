@@ -75,9 +75,11 @@ phases and the warning marker VM driven by boss life thresholds. The
 bottom-left faith counter alt display (five digit sprites plus interrupt
 phases) is also wired, and the AsciiManager's 256-entry regular / 64-entry GUI
 text-string queues plus ascii.anm glyph rendering are available for HUD and
-menu text. Spell-name
-text/panel VFX animations, GUI message/caption VMs, Ending and Result state
-machines, plus the remaining front-end screens
+menu text. Spell panel graphics are wired as well: ascii panel frames, bullet
+panel/effect VMs, duration propagation to child VMs, stage-specific panel and
+stage VMs, and managed effect position smoothing accompany the numeric
+score/count panel. Spell-name text drawing, GUI message/caption VMs, Ending
+and Result state machines, plus the remaining front-end screens
 (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
 translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file

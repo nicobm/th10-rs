@@ -891,9 +891,20 @@ impl Running {
                     EnemyEvent::LaserSetScalar { id, field, value } => {
                         lasers.set_scalar(id, field, value);
                     }
-                    EnemyEvent::SpellStart { id, name, .. } => {
+                    EnemyEvent::SpellStart { id, name, duration } => {
                         stats.note_spell_attempt(record_index, id, &name);
-                        hud.begin_spell(anm);
+                        let boss_position = enemy.boss_position().unwrap_or(
+                            crate::core::types::Float3::ZERO,
+                        );
+                        hud.begin_spell(
+                            anm,
+                            enemy.resources.get(2).copied().flatten(),
+                            enemy.primary_resource(),
+                            boss_position,
+                            duration,
+                            id,
+                            enemy.globals.chapter,
+                        );
                         sound_queue.queue_effect(14, 0);
                     }
                     EnemyEvent::SpellBonus { score } => {
@@ -907,7 +918,7 @@ impl Running {
                             hud.show_spell_notice(anm, None);
                         }
                         spell_captured = false;
-                        hud.end_spell();
+                        hud.end_spell(anm);
                     }
                     EnemyEvent::ItemSpawn {
                         position,
@@ -1023,9 +1034,11 @@ impl Running {
             } else {
                 (0, 0)
             };
+            let boss_position = enemy.boss_position();
             hud.update_spell_panel(
                 anm,
                 player.draw_position,
+                boss_position,
                 &mut enemy.globals,
                 captures,
                 attempts,
