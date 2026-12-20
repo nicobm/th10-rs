@@ -382,6 +382,9 @@ pub trait FrontEndHost {
     fn score_entry_slowdown_rate(&mut self) -> f32 {
         0.0
     }
+    fn start_demo_replay(&mut self, _path: &str) -> bool {
+        false
+    }
 }
 
 /// Shared cursor/screen controller. The original owner is 0x5ACC bytes and
@@ -434,6 +437,8 @@ pub struct FrontEndController {
     pub score_entry_unavailable: i32,
     pub score_entry_keyboard_cursor: FrontEndCursor,
     pub supervisor_flags: u32,
+    pub idle_frames: i32,
+    pub next_demo: i32,
 }
 
 impl Default for FrontEndController {
@@ -491,6 +496,8 @@ impl FrontEndController {
             score_entry_unavailable: 0,
             score_entry_keyboard_cursor: FrontEndCursor::default(),
             supervisor_flags: 0,
+            idle_frames: 0,
+            next_demo: 0,
         }
     }
 
@@ -613,6 +620,7 @@ impl FrontEndController {
         cfg: &mut Config,
         host: &mut H,
     ) {
+        self.update_idle_demo(input, host);
         match self.screen {
             FrontEndScreen::Initialize => {
                 // The original marks VMs from ANM slots 6/7/2/3/0 for deletion
@@ -1649,6 +1657,60 @@ impl FrontEndController {
             }
             _ => {}
         }
+    }
+
+    pub const DEMO_PATHS: [&'static str; 4] = [
+        "demo/demo1.rpy",
+        "demo/demo2.rpy",
+        "demo/demo3.rpy",
+        "demo/demo0.rpy",
+    ];
+
+    /// `FrontEndUpdateIdleDemo`: after 900 idle frames on the main menu or
+    /// return menu, load the next attract replay and request mode 12.
+    fn update_idle_demo<H: FrontEndHost>(&mut self, input: &InputBinding, host: &mut H) {
+        if self.screen != FrontEndScreen::MainMenu
+            && self.screen != FrontEndScreen::MainMenuReturn
+        {
+            return;
+        }
+        self.idle_frames += 1;
+        if input.current & 0x160b != 0 {
+            self.idle_frames = 0;
+            return;
+        }
+        if self.idle_frames < 900 {
+            return;
+        }
+        self.idle_frames = 900;
+        let index = self.next_demo.rem_euclid(4) as usize;
+        let path = Self::DEMO_PATHS[index];
+        let Some(preview) = host.load_replay_preview(path) else {
+            self.next_demo = (self.next_demo + 1).rem_euclid(4);
+            return;
+        };
+        let mut stage = 0usize;
+        while stage < 8 && !preview.has_stage(stage) {
+            stage += 1;
+        }
+        if stage >= 8 {
+            self.next_demo = (self.next_demo + 1).rem_euclid(4);
+            return;
+        }
+        self.next_demo = (self.next_demo + 1).rem_euclid(4);
+        if !host.start_demo_replay(path) {
+            return;
+        }
+        self.selected_stage = stage as i32;
+        self.selected_stage_mirror = stage as i32;
+        self.game_state.selected_stage = stage as i32;
+        self.game_state.next_stage = stage as i32;
+        self.game_state.character = preview.header.character.clamp(0, 1);
+        self.game_state.shot_type = preview.header.shot_type.clamp(0, 2);
+        self.game_state.difficulty = preview.header.difficulty.clamp(0, 4);
+        self.front_end_flags |= FRONT_END_FLAG_DEMO_TRANSITION;
+        self.next_game_mode = Some(12);
+        self.idle_frames = 0;
     }
 
     /// `FrontEndControllerView::UpdateReplay` (0x4315C0).
@@ -3457,6 +3519,7 @@ mod tests {
         music_played: Vec<(i32, i32)>,
         vm_positions: std::collections::HashMap<u32, Float3>,
         flag2: Vec<(u32, bool)>,
+        started_demo: Option<String>,
     }
 
     impl MockHost {
@@ -3613,6 +3676,10 @@ mod tests {
         }
         fn score_entry_slowdown_rate(&mut self) -> f32 {
             88.5
+        }
+        fn start_demo_replay(&mut self, path: &str) -> bool {
+            self.started_demo = Some(path.to_owned());
+            true
         }
     }
 
@@ -4269,5 +4336,48 @@ mod tests {
             fe.update(&idle(), &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen, FrontEndScreen::ReplaySave);
+    }
+
+    #[test]
+    fn idle_demo_triggers_mode12_after_900_frames_and_loads_attract_replay() {
+        let mut host = MockHost::default();
+        let mut preview = ReplayPreview::from_header(crate::formats::replay::DataHeader {
+            character: 1,
+            shot_type: 2,
+            difficulty: 3,
+            completion_state: 8,
+            ..crate::formats::replay::DataHeader::default()
+        });
+        preview.path = "demo/demo1.rpy".to_owned();
+        preview.stage_headers[3] = Some(crate::core::result::ReplayStagePreview {
+            score: 1234,
+            unknown_1b4: 0,
+        });
+        host.replay_previews.insert("demo/demo1.rpy".to_owned(), preview);
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut cfg = Config::default();
+        let mut fe = FrontEndController::new();
+        fe.set_screen(FrontEndScreen::MainMenu);
+        fe.screen_state = 2;
+        for _ in 0..900 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.next_game_mode, Some(12));
+        assert_eq!(fe.selected_stage, 3);
+        assert_eq!(fe.game_state.character, 1);
+        assert_eq!(fe.game_state.shot_type, 2);
+        assert_eq!(fe.game_state.difficulty, 3);
+        assert_eq!(host.started_demo.as_deref(), Some("demo/demo1.rpy"));
+        assert_eq!(fe.next_demo, 1);
+        assert_eq!(fe.idle_frames, 0);
+        // Input activity resets the idle counter instead of triggering.
+        let mut fe2 = FrontEndController::new();
+        fe2.set_screen(FrontEndScreen::MainMenu);
+        fe2.screen_state = 2;
+        fe2.idle_frames = 100;
+        let mut active = idle();
+        active.current = 0x0001;
+        fe2.update(&active, &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe2.idle_frames, 0);
     }
 }

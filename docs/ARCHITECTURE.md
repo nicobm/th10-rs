@@ -139,6 +139,10 @@ texture table entries and caches linear and point-filter bind groups.
   title and 8 comment lines per track, animates row VMs with position
   interpolation, draws comment VMs (warning text for unseen tracks with the
   double-confirm gate), and persists track-seen bytes.
+- `FrontEndController::update_idle_demo` runs before screen dispatch: after
+  900 idle frames on either menu it loads the next `demo/demo*.rpy` preview,
+  picks the first recorded stage, fills score-state character/shot/difficulty
+  and asks the host to start demo playback, which sets mode 12.
 - `FrontEndController` now runs the replay menu and replay-save screens:
   `ReplayPreview` carries the parsed replay header plus per-stage
   `score`/`unknown1b4` summaries so stage availability, next-stage scores and

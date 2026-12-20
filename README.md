@@ -133,7 +133,12 @@ row layout.
 The ending script VM is also translated: `ending/end*.txt` streams run through
 their instruction interpreter, text rows decode/color/wait/skip, animation
 banks and difficulty-specific commands load VMs, and music/transition/sound/
-script-switch events are emitted. Replay playback/recording is wired into the game loop as well: normal runs
+script-switch events are emitted. The 900-frame idle attract loop is also wired: the main menu cycles through
+`demo/demo1..3.rpy`/`demo/demo0.rpy`, loads the preview to find the first
+recorded stage, sets character/shot/difficulty, starts playback mode 12 and
+resets the idle timer on any start input.
+
+Replay playback/recording is wired into the game loop as well: normal runs
 record per-frame input/FPS records and stage headers, the Replay and
 Replay-Save screens load/save `.rpy` files in `replay/`, and mode 12 replays a
 chosen stage with recorded input fed back into the input binding. Remaining
@@ -174,8 +179,8 @@ Translated so far:
   queues, small-font glyph banks, shadow/newline/scale drawing),
   `EndingRuntime` app wiring, `Dialogue` (`.msg` index table/instruction stream, encrypted text
   decoding, opcode runtime, wait/skip and text overlay), `ReplayRuntime`
-  (record/playback stage frame buffers, stage-header state snapshots and
-  input record streaming over the `.rpy` wire format), `EndingRuntime`
+  (record/playback stage frame buffers, stage-header state snapshots, input
+  record streaming and live app recording/playback/demo wiring), `EndingRuntime`
   (ending script interpreter, text rows, wait/skip gates, animation/bank
   commands, music/transition events and ending unlock flags), `HintOwner`
   (hint script parser/exporter, consumed entry VMs, proximity alpha fade,

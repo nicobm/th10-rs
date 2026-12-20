@@ -538,6 +538,27 @@ impl FrontEndHost for RuntimeHost<'_> {
     }
 
     fn queue_music_play(&mut self, _slot: i32, _track: i32) {}
+
+    fn start_demo_replay(&mut self, path: &str) -> bool {
+        let raw = self
+            .source
+            .read_disk(path)
+            .or_else(|| self.source.read(path));
+        let Some(raw) = raw else {
+            log::warn!("demo replay missing: {path}");
+            return false;
+        };
+        match ReplayRuntime::new_playback(&raw) {
+            Ok(runtime) => {
+                *self.replay = Some(runtime);
+                true
+            }
+            Err(e) => {
+                log::warn!("demo replay parse {path}: {e}");
+                false
+            }
+        }
+    }
 }
 
 
