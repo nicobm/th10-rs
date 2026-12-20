@@ -107,6 +107,12 @@ texture table entries and caches linear and point-filter bind groups.
   update the power display sprites. After the item update, the spell-panel
   slice ticks `EnemyGlobals.spell_timer`, decays the bonus, updates count/capture
   digits, and advances spell-countdown HUD state from enemy callback seconds.
+- `TransitionManager` owns the calc-priority-14 transition effect list and
+  draws priority-sorted fade/dim/pulse rectangles (stage playfield fades
+  below HUD/popups, screen fades above HUD); its shake offsets are published
+  to `AnmManager::screen_shake_x/y` each frame. ECL screen-effect events spawn
+  linear shake effects and the stage draw path spawns the 30-frame playfield
+  fade.
 - `SoundQueue` mirrors the global `SoundPlayerView` 12-slot queue: enemy,
   bullet, laser, item, player and HUD sound events are queued in event order
   with DirectSound-style pan samples, flushed at the end of the gameplay step

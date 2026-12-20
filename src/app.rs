@@ -36,6 +36,7 @@ use crate::core::popup::PopupManager;
 use crate::core::rng::Rng;
 use crate::core::sound::SoundQueue;
 use crate::core::stage::Stage;
+use crate::core::transition::TransitionManager;
 use crate::formats::ecl::EclFile;
 use crate::formats::score::Statistics;
 use crate::formats::sht::{PlayerOptionData, SHOT_DATA_FILENAMES};
@@ -99,7 +100,7 @@ struct GameSession {
     lasers: LaserManager,
     hud: Hud,
     pending_mode: Option<i32>,
-    transition_effects: Vec<(i32, i32)>,
+    transitions: TransitionManager,
 }
 
 struct GameRuntimeHost<'a> {
@@ -120,7 +121,7 @@ struct GameRuntimeHost<'a> {
     power: i16,
     descriptor: StageDescriptor,
     pending_mode: &'a mut Option<i32>,
-    transition_effects: &'a mut Vec<(i32, i32)>,
+    transitions: &'a mut TransitionManager,
 }
 
 fn route_laser_events(
@@ -210,8 +211,17 @@ impl GameManagerHost for GameRuntimeHost<'_> {
         *self.pending_mode = Some(mode);
     }
 
-    fn trigger_transition_effect(&mut self, kind: i32, frames: i32) {
-        self.transition_effects.push((kind, frames));
+    fn trigger_transition_effect(
+        &mut self,
+        priority: i32,
+        kind: i32,
+        frames: i32,
+        first: u32,
+        second: u32,
+        third: u32,
+    ) {
+        self.transitions
+            .spawn(priority, kind, frames, first, second, third);
     }
 
     fn stop_worker(&mut self) {}
@@ -589,7 +599,7 @@ impl Running {
             lasers,
             hud,
             pending_mode: None,
-            transition_effects: Vec::new(),
+            transitions: TransitionManager::new(),
         });
         self.game_requested = None;
         Ok(())
@@ -630,7 +640,7 @@ impl Running {
                 lasers,
                 hud,
                 pending_mode,
-                transition_effects,
+                transitions,
                 ..
             } = session;
             let mut host = GameRuntimeHost {
@@ -651,7 +661,7 @@ impl Running {
                 power,
                 descriptor,
                 pending_mode,
-                transition_effects,
+                transitions,
             };
             let _ = manager.update(
                 &mut host,
@@ -663,6 +673,9 @@ impl Running {
                 sound_queue.queue_effect(cue, 0);
             }
             stage.update(anm);
+            transitions.update(&mut anm.rng, 0, Some(manager.flags));
+            anm.screen_shake_x = transitions.shake_x;
+            anm.screen_shake_y = transitions.shake_y;
             popups.update();
             player.update_with_bomb(
                 anm,
@@ -910,6 +923,20 @@ impl Running {
                     EnemyEvent::Sound { cue, position_x } => {
                         sound_queue.queue_cue(cue, position_x);
                     }
+                    EnemyEvent::TransitionEffect {
+                        param0,
+                        param1,
+                        param2,
+                    } => {
+                        transitions.spawn(
+                            0x31,
+                            1,
+                            param0,
+                            param1 as u32,
+                            param2 as u32,
+                            0,
+                        );
+                    }
                     _ => {}
                 }
             }
@@ -1018,9 +1045,6 @@ impl Running {
                     *quit = true;
                 }
             }
-            if !session.transition_effects.is_empty() {
-                session.transition_effects.clear();
-            }
             if input.pressed & PAUSE != 0 {
                 *quit = true;
             }
@@ -1077,6 +1101,11 @@ impl Running {
         self.recorder.clear_color = [0, 0, 0, 255];
         if let Some(session) = self.game.as_mut() {
             self.recorder.clear(crate::out::drawlist::Rect::FULL, [0, 0, 0, 255]);
+            if session.stage.flags & 4 != 0 && session.stage.transition_timer.current < 30 {
+                session.transitions.spawn(15, 3, 30, 0, 0, 0);
+                session.stage.flags |= 1;
+                session.stage.transition_timer.set_current(1);
+            }
             session.stage.draw_early(&mut self.anm, &mut self.recorder);
             self.anm.draw_layer(0, &mut self.recorder);
             session.stage.draw_late(&mut self.anm, &mut self.recorder);
@@ -1101,11 +1130,13 @@ impl Running {
             self.anm.draw_layer(15, &mut self.recorder);
             self.anm.draw_layer(16, &mut self.recorder);
             self.anm.draw_layer(19, &mut self.recorder);
+            session.transitions.draw_below(&mut self.recorder, 40);
             let player_position = session.player.draw_position;
             self.popups
                 .draw(&mut self.anm, &mut self.recorder, player_position);
             self.recorder.set_scissor(None);
             session.hud.draw(&mut self.anm, &mut self.recorder);
+            session.transitions.draw_at_least(&mut self.recorder, 40);
             if let Some(descriptor) = stage_descriptor(session.stage_index) {
                 self.recorder.draw_text(
                     40.0,

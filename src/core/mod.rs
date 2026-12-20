@@ -21,4 +21,5 @@ pub mod rng;
 pub mod sound;
 pub mod stage;
 pub mod timer;
+pub mod transition;
 pub mod types;

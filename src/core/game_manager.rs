@@ -143,7 +143,15 @@ pub trait GameManagerHost {
     fn can_decay_faith(&self) -> bool;
     fn request_transition_state(&mut self, state: i32);
     fn request_mode(&mut self, mode: i32);
-    fn trigger_transition_effect(&mut self, kind: i32, frames: i32);
+    fn trigger_transition_effect(
+        &mut self,
+        priority: i32,
+        kind: i32,
+        frames: i32,
+        first: u32,
+        second: u32,
+        third: u32,
+    );
     fn stop_worker(&mut self);
     fn queue_dummy_music(&mut self, variant: i32);
 }
@@ -258,7 +266,7 @@ impl GameManager {
             }
             let elapsed = self.stage_timer.current;
             if elapsed == 2940 {
-                host.trigger_transition_effect(43, 60);
+                host.trigger_transition_effect(43, 5, 60, 0, 0, 0);
             } else if elapsed == 3000 {
                 host.request_mode(4);
             }
@@ -306,7 +314,7 @@ mod tests {
         can_decay: bool,
         transitions: Vec<i32>,
         modes: Vec<i32>,
-        effects: Vec<(i32, i32)>,
+        effects: Vec<(i32, i32, i32, u32, u32, u32)>,
         stopped: i32,
         dummy: Vec<i32>,
     }
@@ -339,8 +347,17 @@ mod tests {
         fn request_mode(&mut self, mode: i32) {
             self.modes.push(mode);
         }
-        fn trigger_transition_effect(&mut self, kind: i32, frames: i32) {
-            self.effects.push((kind, frames));
+        fn trigger_transition_effect(
+            &mut self,
+            priority: i32,
+            kind: i32,
+            frames: i32,
+            first: u32,
+            second: u32,
+            third: u32,
+        ) {
+            self.effects
+                .push((priority, kind, frames, first, second, third));
         }
         fn stop_worker(&mut self) {
             self.stopped += 1;
@@ -435,7 +452,7 @@ mod tests {
         manager.runtime_flags = 0x20;
         manager.stage_timer.set_current(2940);
         manager.update(&mut host, &mut state, 0x160b, false);
-        assert_eq!(host.effects, vec![(43, 60)]);
+        assert_eq!(host.effects, vec![(43, 5, 60, 0, 0, 0)]);
         assert_eq!(manager.transition_state, 4);
 
         let mut manager = GameManager::new(0, 1);
