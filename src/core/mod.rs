@@ -11,6 +11,7 @@ pub mod ending;
 pub mod enemy;
 pub mod fmath;
 pub mod frontend;
+pub mod hint;
 pub mod hud;
 pub mod game_manager;
 pub mod game_state;

@@ -19,6 +19,7 @@ use crate::core::ascii::AsciiManager;
 use crate::core::bomb::BombController;
 use crate::core::bullet::{BulletEvent, BulletManager};
 use crate::core::item::{ItemEvent, ItemManager};
+use crate::core::hint::{HintDate, HintOwner};
 use crate::core::message::Dialogue;
 use crate::core::laser::{
     LaserEvent, LaserManager, StraightLaserRequest, TimedLaserRequest,
@@ -87,6 +88,7 @@ struct Running {
     popups: PopupManager,
     sound_queue: SoundQueue,
     ascii_manager: AsciiManager,
+    hint: HintOwner,
     frontend: FrontEndController,
     game_requested: Option<i32>,
     game: Option<GameSession>,
@@ -335,6 +337,33 @@ impl FrontEndHost for RuntimeHost<'_> {
     fn unlock_practice_records(&mut self) {}
 }
 
+
+fn current_hint_date() -> HintDate {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    HintDate {
+        year: year as i32,
+        month: m as i32,
+        day: d as i32,
+        hour: (rem / 3600) as i32,
+        minute: ((rem % 3600) / 60) as i32,
+    }
+}
+
 impl Running {
     fn new(gfx: Gfx, source: Source, settings: Settings) -> anyhow::Result<Self> {
         let settings_turbo = settings.turbo;
@@ -418,6 +447,15 @@ impl Running {
         let popups = PopupManager::new(ascii_loaded);
         let sound_queue = SoundQueue::new();
         let ascii_manager = AsciiManager::new(ascii_loaded);
+        let mut hint = HintOwner::new();
+        if cfg.hint_mode != 0 {
+            if let Some(raw) = source.read_disk("hint/hint_auto.txt") {
+                hint.load_hint_bytes(&raw, 0);
+            }
+            if let Some(raw) = source.read_disk("hint/hint_user.txt") {
+                hint.load_hint_bytes(&raw, 1);
+            }
+        }
 
         Ok(Self {
             gfx,
@@ -446,6 +484,7 @@ impl Running {
             popups,
             sound_queue,
             ascii_manager,
+            hint,
             frontend: FrontEndController::new(),
             game_requested: None,
             game: None,
@@ -660,6 +699,8 @@ impl Running {
                 sound_queue,
                 front_loaded,
                 text_loaded,
+                ascii_loaded,
+                hint,
                 ..
             } = self;
             let session = game.as_mut().expect("game session");
@@ -780,6 +821,21 @@ impl Running {
                     PlayerEvent::SoundSample(id) => sound_queue.queue_effect(id, 0),
                     PlayerEvent::SoundCue { cue, position_x } => {
                         sound_queue.queue_cue(cue, position_x);
+                    }
+                    PlayerEvent::Caution { position } => {
+                        let section = enemy.globals.chapter;
+                        let counter = if section != 0 {
+                            manager.frame_counter1
+                        } else {
+                            manager.frame_counter0
+                        };
+                        hint.add_caution(
+                            "Caution!",
+                            position,
+                            hud.stage.max(0) as usize,
+                            section,
+                            counter,
+                        );
                     }
                 }
             }
@@ -1103,6 +1159,14 @@ impl Running {
                 }
             }
             enemy.globals.dialogue_waiting = dialogue.is_some();
+            hint.update(
+                anm,
+                *ascii_loaded,
+                hud.stage.max(0) as usize,
+                enemy.globals.chapter,
+                player.draw_position.x,
+                player.draw_position.y,
+            );
             let spell_id = enemy.globals.spell_id;
             let (captures, attempts) = if let Some(record) = stats.records.get(record_index) {
                 record
@@ -1249,6 +1313,7 @@ impl Running {
             if let Some(active_dialogue) = session.dialogue.as_ref() {
                 active_dialogue.draw(&mut self.anm, &mut self.recorder);
             }
+            self.hint.draw(&self.anm, &mut self.recorder);
             if let Some(descriptor) = stage_descriptor(session.stage_index) {
                 self.recorder.draw_text(
                     40.0,
@@ -1354,6 +1419,19 @@ impl Running {
         }
         if let Err(e) = std::fs::write(dir.join("th10.cfg"), self.cfg.to_bytes()) {
             log::warn!("th10.cfg: {e}");
+        }
+        if self.cfg.hint_mode == 2 {
+            let hint_dir = dir.join("hint");
+            if let Err(e) = std::fs::create_dir_all(&hint_dir) {
+                log::warn!("hint dir: {e}");
+            } else {
+                let exported = self
+                    .hint
+                    .export_automatic_hints(current_hint_date());
+                if let Err(e) = std::fs::write(hint_dir.join("hint_auto.txt"), exported) {
+                    log::warn!("hint_auto.txt: {e}");
+                }
+            }
         }
         match self.stats.save() {
             Ok(bytes) => {

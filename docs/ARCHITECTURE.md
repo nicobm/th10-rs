@@ -119,6 +119,12 @@ texture table entries and caches linear and point-filter bind groups.
   score/RNG/timer/rank header values, playback mode restores those values and
   streams input records until exhaustion. Front-end replay selection/saving
   screens still need to be wired to it.
+- `HintOwner` parses `hint/hint_auto.txt` (kept for export) and
+  `hint/hint_user.txt` (transient), consumes stage entries at ECL section
+  changes (`EnemyGlobals.chapter` updates), spawns text VMs on the effect
+  resource, and computes the proximity alpha fade around the player. Automatic
+  and caution entries record into the export lists; hint mode 2 writes the
+  regenerated auto file at exit.
 - `EndingRuntime` executes `ending/end*.txt` streams: five text-row VMs on
   layer 15 receive decoded Shift-JIS rows, waits/skips follow the original
   frame gates, opcodes 7/8/15..17 preload ANM banks and spawn animation VMs,

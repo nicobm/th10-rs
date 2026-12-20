@@ -84,6 +84,12 @@ active: `.msg` files load per character, ECL stage-clear dialog events open
 the message VM, encrypted text payloads decode and render, text boxes and
 portrait/name VMs are created, wait/skip/cooldown/side/alternating-line
 opcodes run, and ECL dialogue-wait checks block until the message closes.
+Stage hints are active too: `hint/hint_auto.txt` and `hint/hint_user.txt`
+parse with the original line/comment/quoting rules, consumed entries spawn
+text VMs with scale-in interpolation, proximity alpha fading tracks the player,
+death cautions and automatic entries are recorded, and hint mode 2 exports the
+regenerated auto hint file on exit.
+
 The ending script VM is also translated: `ending/end*.txt` streams run through
 their instruction interpreter, text rows decode/color/wait/skip, animation
 banks and difficulty-specific commands load VMs, and music/transition/sound/
@@ -129,7 +135,9 @@ Translated so far:
   (record/playback stage frame buffers, stage-header state snapshots and
   input record streaming over the `.rpy` wire format), `EndingRuntime`
   (ending script interpreter, text rows, wait/skip gates, animation/bank
-  commands, music/transition events and ending unlock flags), `SoundQueue`
+  commands, music/transition events and ending unlock flags), `HintOwner`
+  (hint script parser/exporter, consumed entry VMs, proximity alpha fade,
+  automatic/caution recording), `SoundQueue`
   (12-slot pan batching, cue definitions and volume scaling),
   `TransitionManager` (fade/pulse/dim/shake effect kinds, priority draw
   ordering, shake RNG and app screen-shake publication), and
@@ -229,6 +237,7 @@ th10-rs/
 │   │   ├── message.rs          # Stage dialogue .msg VM/interpreter
 │   │   ├── replay_runtime.rs   # Replay record/playback stage runtime
 │   │   ├── ending.rs           # Ending script VM / text / unlocks
+│   │   ├── hint.rs             # Hint overlay parser/runtime/exporter
 │   │   ├── hud.rs              # Score/lives/power HUD embedded VMs
 │   │   ├── sound.rs            # Sound cue definitions + 12-slot SE queue
 │   │   ├── transition.rs       # Screen/stage fade/dim/pulse/shake effects

@@ -305,6 +305,9 @@ pub enum PlayerEvent {
     PowerDisplay { value: i32, percent: i32 },
     InvalidateSpellBonus,
     GameOver,
+    Caution {
+        position: Float3,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -1380,6 +1383,11 @@ impl Player {
         self.option_count = 0;
         game_state.add_rank(-0x400);
         self.events.push(PlayerEvent::InvalidateSpellBonus);
+        if self.runtime_gate_value != 1 {
+            self.events.push(PlayerEvent::Caution {
+                position: self.draw_position,
+            });
+        }
         let _ = lives;
     }
 
