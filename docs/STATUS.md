@@ -52,44 +52,27 @@ the C++ files translated so far and the remaining subsystems.
 
 ## Next translation phases
 
-Priority order for continuing the port:
+Most gameplay and all menu screens are translated and wired. Remaining
+high-value work:
 
-1. **World/game supervisor** (`GameManager.cpp`, `Main.cpp`, `Startup.cpp`,
-   `GameManagerLifecycle.cpp`, `GameStartupRuntime.cpp`): the core
-   `GameManager` state machine, stage descriptor table, stage timer, stage
-   loading/drawing and enemy ECL spawning are translated. Remaining: full
-   `SupervisorModes` mode graph, `GameManagerInitialize`/cleanup pool ownership,
-   Gui/Result/Ending transitions.
-2. **FrontEnd remaining screens** (`FrontEnd.cpp`): the title/main menu,
-   options, key config and difficulty → character → shot type (→ stage) flow
-   are translated and wired to real `title.anm` assets. Still pending from
-   `FrontEnd.cpp`: Replay, Practice, Music Room, Score Entry, Replay Save,
-   AsciiManager stage score drawing, idle demo playback, controller-button
-   capture for key config, and the full supervisor mode counter paths.
-3. **Player remaining** (`Player.cpp`, `PlayerCollision.cpp`,
-   `PlayerShotTracking.cpp`, `PlayerHudStartSpell.cpp`,
-   `ScriptViewerBomb*.cpp`): movement, focus, option placement, `.sht` shot
-   emission/update, shot callbacks, field-effect rows, hit/death/respawn
-   states, target-damage/collision queries and the bomb/power-transition
-   controller are translated. Still pending: auxiliary draw/update gates tied
-   to GUI state, HUD power/option animations and spell declarations.
-4. **Enemy + ECL dispatcher** (`Enemy.cpp`, `EnemyEclDispatcher.cpp`,
-   `EnemyMotion.cpp`, `EnemyCallback.cpp`, `EnemyLaser*.cpp`): the manager,
-   runtime, operands and 0x100..0x1B4 dispatcher are translated; bullet
-   patterns, lasers, items and drops are consumed by `core/bullet.rs`,
-   `core/laser.rs` and `core/item.rs`. Still pending: dialogue/GUI side
-   effects referenced by the typed events.
-5. **Item manager remaining** (`ItemManager*.cpp`, `ItemPowerDisplay.hpp`):
-   the item pool, delayed kind-8 ring, attraction/pickup logic, reward
-   updates and item VM rendering are translated; HUD value popups, power
-   display sprites and the FPS/update gates remain to be wired to Gui.
-6. **GUI/HUD/text** (`Gui.cpp` 2.4k lines, `AsciiManager` in `AnmManager.cpp`,
-   `TextRenderer.cpp`, `SpellPanel.cpp`, `Hint.cpp`, `GameUiVmInterrupts.cpp`).
-7. **Replay runtime** (`ReplayManager.cpp` full record/playback integration,
-   `ReplayStage*.cpp`), **Result/Ending** (`ResultMenu*.cpp`, `Ending.cpp`),
-   **Transition effects** (`TransitionEffect.cpp`).
-8. **Remaining ANM render modes** (4..8 3D/camera-facing/photo blend paths,
-   texture capture regions) against `AnmDrawCallbacks.cpp`/`StageDraw.cpp`.
+1. **Supervisor/startup polish** (`SupervisorModes.cpp`, `Main.cpp`,
+   `Startup.cpp`): complete the full mode graph/counter paths, score-entry and
+   replay-return menu entry transitions, and remaining game cleanup/resource
+   lifecycle details.
+2. **GUI/text fidelity** (`Gui.cpp`, `TextRenderer.cpp`, `SpellPanel.cpp`):
+   TH10 rasterizes text into VM textures through its own font/atlas path; the
+   port currently overlays rasterized glyphs on the matching text VMs and
+   approximates GUI message portraits/sprites. Remaining work includes exact
+   text texture rendering, menu effect VM animations, and any remaining UI
+   VM interrupt/viewport nuances.
+3. **Player/enemy auxiliary gates** (`Player.cpp`, `GameUiVmInterrupts.cpp`,
+   `Enemy*.cpp`): auxiliary damage/draw gates, HUD power/option animation
+   hooks, and remaining ECL/GUI side-effect bindings.
+4. **Replay fidelity** (`ReplayStage*.cpp`, `ReplayManager.cpp`): finalize
+   playback state restoration (player position/options/runtime snapshot),
+   replay end-of-stage transitions, and replay FPS display/interpolation.
+5. **Rendering** (`AnmManager.cpp`, `StageDraw.cpp`): texture capture regions
+   used by result/pause backgrounds and remaining 3D/photo blend details.
 
 The reference decomposition's `DecomphelpLeafAccessors.cpp` (~7k lines of
 generated x86 register-ABI leaf functions) has no direct semantic equivalent in

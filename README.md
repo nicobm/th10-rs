@@ -188,23 +188,22 @@ Translated so far:
   countdown, bonus/miss notices, spell-timer bonus decay, boss gauge/marker
   states, bottom-left faith counter), `AsciiManager` (regular/GUI string
   queues, small-font glyph banks, shadow/newline/scale drawing),
-  `EndingRuntime` app wiring, `Dialogue` (`.msg` index table/instruction stream, encrypted text
-  decoding, opcode runtime, wait/skip and text overlay), `ReplayRuntime`
-  (record/playback stage frame buffers, stage-header state snapshots, input
-  record streaming and live app recording/playback/demo wiring), `EndingRuntime`
-  (ending script interpreter, text rows, wait/skip gates, animation/bank
-  commands, music/transition events and ending unlock flags), `HintOwner`
-  (hint script parser/exporter, consumed entry VMs, proximity alpha fade,
-  automatic/caution recording), `ResultMenu` (pause/confirm states, score
-  registration, ranking/keyboard name entry, replay slot/naming and row
-  layout), `SoundQueue`
-  (12-slot pan batching, cue definitions and volume scaling),
-  `TransitionManager` (fade/pulse/dim/shake effect kinds, priority draw
-  ordering, shake RNG and app screen-shake publication), and
-  `FrontEndController` (cursor, main menu, options, key config,
-  difficulty/character/shot type/stage selection, score profile helpers, practice mode/pagination/spell rows, music room
-  track parsing/rows/comments/locked warning/unlock hook, score-entry screen
-  with run-score insertion and name editing)..
+  `Dialogue` (`.msg` index table/instruction stream, encrypted text
+  decoding, all 24 opcode side effects, wait/skip and text overlay),
+  `ReplayRuntime` (record/playback stage frame buffers, stage-header state
+  snapshots, input record streaming and live app recording/playback/demo
+  wiring), `EndingRuntime` (ending script interpreter, text rows, wait/skip
+  gates, animation/bank commands, music/transition events and ending unlock
+  flags), `HintOwner` (hint script parser/exporter, consumed entry VMs,
+  proximity alpha fade, automatic/caution recording), `ResultMenu`
+  (pause/confirm states, score registration, ranking/keyboard name entry,
+  replay slot/naming and row layout), `SoundQueue` (12-slot pan batching, cue
+  definitions and volume scaling), `TransitionManager` (fade/pulse/dim/shake
+  effect kinds, priority draw ordering, shake RNG and app screen-shake
+  publication), and `FrontEndController` (cursor, main menu/attract demo,
+  options, key config with controller capture, difficulty/character/shot
+  type/stage selection, replay/replay-save/practice/music-room/score-entry
+  screens, score profile helpers).
 - **Platform** — Wayland-only `winit` window/input (starts borderless
   fullscreen; windowed mode restores 1024×768), `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
