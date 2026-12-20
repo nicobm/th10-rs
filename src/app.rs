@@ -15,6 +15,7 @@ use std::time::Instant;
 
 use crate::audio::audio::Audio;
 use crate::core::anm::{AnmManager, F_DRAW_ENABLED, LoadedId};
+use crate::core::ascii::AsciiManager;
 use crate::core::bomb::BombController;
 use crate::core::bullet::{BulletEvent, BulletManager};
 use crate::core::item::{ItemEvent, ItemManager};
@@ -83,6 +84,7 @@ struct Running {
     bullet_loaded: Option<LoadedId>,
     popups: PopupManager,
     sound_queue: SoundQueue,
+    ascii_manager: AsciiManager,
     frontend: FrontEndController,
     game_requested: Option<i32>,
     game: Option<GameSession>,
@@ -405,6 +407,7 @@ impl Running {
             .map(|v| (v, 0usize));
         let popups = PopupManager::new(ascii_loaded);
         let sound_queue = SoundQueue::new();
+        let ascii_manager = AsciiManager::new(ascii_loaded);
 
         Ok(Self {
             gfx,
@@ -431,6 +434,7 @@ impl Running {
             bullet_loaded,
             popups,
             sound_queue,
+            ascii_manager,
             frontend: FrontEndController::new(),
             game_requested: None,
             game: None,
@@ -608,6 +612,7 @@ impl Running {
 
     fn step(&mut self) {
         self.poll_input();
+        self.ascii_manager.update();
         let mut start_stage_request = None;
         if self.game.is_some() {
             let Running {
@@ -1146,6 +1151,10 @@ impl Running {
             self.recorder.set_scissor(None);
             session.hud.draw(&mut self.anm, &mut self.recorder);
             session.transitions.draw_at_least(&mut self.recorder, 40);
+            self.ascii_manager
+                .draw_gui_strings_queue(&mut self.anm, &mut self.recorder);
+            self.ascii_manager
+                .draw_strings_queue(&mut self.anm, &mut self.recorder);
             if let Some(descriptor) = stage_descriptor(session.stage_index) {
                 self.recorder.draw_text(
                     40.0,

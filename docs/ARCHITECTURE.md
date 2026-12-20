@@ -109,6 +109,9 @@ texture table entries and caches linear and point-filter bind groups.
   digits, advances spell-countdown HUD state from enemy callback seconds and
   updates the boss gauge/marker from `EnemyManager::boss_state` and ECL gauge
   markers (gauge segments and bar are manager VMs/draw rectangles on layer 15).
+- `AsciiManager` mirrors the ANM string queues (cleared each calc frame at
+  priority 4) and draws regular/GUI strings with `ascii.anm` glyph sprites at
+  the high/low draw priority points.
 - `TransitionManager` owns the calc-priority-14 transition effect list and
   draws priority-sorted fade/dim/pulse rectangles (stage playfield fades
   below HUD/popups, screen fades above HUD); its shake offsets are published

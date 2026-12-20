@@ -73,7 +73,9 @@ and boss-position marker are live as well: target/displayed life bar
 smoothing, gauge marker colors from ECL, segment VMs, player-position hide
 phases and the warning marker VM driven by boss life thresholds. The
 bottom-left faith counter alt display (five digit sprites plus interrupt
-phases) is also wired. Spell-name
+phases) is also wired, and the AsciiManager's 256-entry regular / 64-entry GUI
+text-string queues plus ascii.anm glyph rendering are available for HUD and
+menu text. Spell-name
 text/panel VFX animations, GUI message/caption VMs, Ending and Result state
 machines, plus the remaining front-end screens
 (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
@@ -108,7 +110,8 @@ Translated so far:
   drift/expiry, digit sprite/alpha drawing), `Hud` (score/high-score digit VMs,
   rolling score/extends, life icons, power display, spell panel digits,
   countdown, bonus/miss notices, spell-timer bonus decay, boss gauge/marker
-  states, bottom-left faith counter), `SoundQueue`
+  states, bottom-left faith counter), `AsciiManager` (regular/GUI string
+  queues, small-font glyph banks, shadow/newline/scale drawing), `SoundQueue`
   (12-slot pan batching, cue definitions and volume scaling),
   `TransitionManager` (fade/pulse/dim/shake effect kinds, priority draw
   ordering, shake RNG and app screen-shake publication), and
@@ -192,6 +195,7 @@ th10-rs/
 │   ├── app.rs                  # winit event loop, pacing, debug input/screenshot
 │   ├── core/                   # deterministic game core (no IO/GPU/audio device)
 │   │   ├── anm.rs              # ANM VM + render manager
+│   │   ├── ascii.rs            # AsciiManager text-string queues/glyphs
 │   │   ├── ecl.rs              # ECL interpreter + host trait
 │   │   ├── stage.rs            # .std stage runtime, camera/fog, script
 │   │   ├── frontend.rs         # FrontEnd cursor/screens/menu/options/select
