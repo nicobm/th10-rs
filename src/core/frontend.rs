@@ -15,6 +15,11 @@ use crate::core::input::{
 use crate::core::timer::Timer;
 use crate::formats::cfg::Config;
 use crate::formats::score::Statistics;
+use crate::core::result::{
+    FRONT_END_STAGE_NAMES, REPLAY_CHARACTER_NAMES, REPLAY_COMPLETION_NAMES, RESULT_ALPHABET,
+    ReplayPreview,
+};
+use crate::core::types::Float3;
 
 pub const FRONT_END_ROOT_VM: usize = 1;
 pub const FRONT_END_KEY_CONFIG_ROOT_VM: usize = 2;
@@ -126,6 +131,18 @@ pub enum FrontEndKeyConfigState {
 pub enum FrontEndEvent {
     Sound(i32),
     AddFaith(i32),
+}
+
+pub const REPLAY_DIFFICULTY_NAMES: [&str; 5] = [
+    "Easy   ", "Normal ", "Hard   ", "Lunatic", "Extra  ",
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrontEndTextRow {
+    pub position: Float3,
+    pub color: u32,
+    pub text: String,
+    pub shadow: bool,
 }
 
 /// Complete 0xD8-byte `FrontEndCursorView`.
@@ -294,6 +311,49 @@ pub trait FrontEndHost {
     fn pressed_controller_button(&mut self) -> Option<i32>;
     fn selection_transition_started(&mut self);
     fn unlock_practice_records(&mut self);
+    fn load_replay_preview(&mut self, _filename: &str) -> Option<ReplayPreview> {
+        None
+    }
+    fn list_extra_replays(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    fn ensure_selection_vm(&mut self) {}
+    fn trigger_stage_transition(&mut self, _kind: i32, _frames: i32) {}
+    fn start_replay_playback(&mut self, _filename: &str, _header: &crate::formats::replay::DataHeader, _stage: i32) {}
+    fn queue_music_load(&mut self, _path: &str, _slot: i32) {}
+    fn queue_music_play(&mut self, _slot: i32, _track: i32) {}
+    fn music_comment_file(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+    fn create_text_vm(&mut self, _script_index: i32, _layer: u32) -> u32 {
+        0
+    }
+    fn create_front_resource_vm(&mut self, _script_index: i32) -> u32 {
+        0
+    }
+    fn draw_text_left(&mut self, _vm_id: u32, _color: u32, _text: &str) {}
+    fn set_vm_draw_flag2(&mut self, _vm_id: u32, _enabled: bool) {}
+    fn start_position_interpolation(
+        &mut self,
+        _vm_id: u32,
+        _duration: i32,
+        _initial: Float3,
+        _final: Float3,
+        _mode: i32,
+    ) {}
+    fn timestamp_now(&mut self) -> i32 {
+        0
+    }
+    fn stamp_active_replay(&mut self, _timestamp: i32, _completion_state: i32) {}
+    fn save_active_replay(
+        &mut self,
+        _filename: &str,
+        _name: &str,
+        _header: &crate::formats::replay::DataHeader,
+    ) -> Option<ReplayPreview> {
+        None
+    }
+    fn destroy_active_replay(&mut self) {}
 }
 
 /// Shared cursor/screen controller. The original owner is 0x5ACC bytes and
@@ -327,6 +387,24 @@ pub struct FrontEndController {
     pub sfx_attenuation: i32,
     pub score_entry_name: [u8; 9],
     pub score_entry_name_cursor: i32,
+    pub replay_files: Vec<Option<ReplayPreview>>,
+    pub replay_list_offset: i32,
+    pub selected_replay: i32,
+    pub selected_replay_stage: i32,
+    pub replay_cursor: i32,
+    pub replay_save_header: Option<crate::formats::replay::DataHeader>,
+    pub music_track_count: i32,
+    pub music_comment_line: i32,
+    pub music_selected_track: i32,
+    pub music_warning: i32,
+    pub music_list_offset: i32,
+    pub music_paths: Vec<String>,
+    pub music_titles: Vec<String>,
+    pub music_comments: Vec<[String; 8]>,
+    pub music_row_vm_ids: [u32; 20],
+    pub music_comment_vm_ids: [u32; 8],
+    pub score_entry_unavailable: i32,
+    pub score_entry_keyboard_cursor: FrontEndCursor,
 }
 
 impl Default for FrontEndController {
@@ -365,6 +443,24 @@ impl FrontEndController {
             sfx_attenuation: 0,
             score_entry_name: *b"        \0",
             score_entry_name_cursor: 0,
+            replay_files: (0..50).map(|_| None).collect(),
+            replay_list_offset: 0,
+            selected_replay: 0,
+            selected_replay_stage: 0,
+            replay_cursor: 0,
+            replay_save_header: None,
+            music_track_count: 0,
+            music_comment_line: 0,
+            music_selected_track: 0,
+            music_warning: 0,
+            music_list_offset: 0,
+            music_paths: Vec::new(),
+            music_titles: Vec::new(),
+            music_comments: Vec::new(),
+            music_row_vm_ids: [0; 20],
+            music_comment_vm_ids: [0; 8],
+            score_entry_unavailable: 0,
+            score_entry_keyboard_cursor: FrontEndCursor::default(),
         }
     }
 
@@ -483,7 +579,7 @@ impl FrontEndController {
     pub fn update<H: FrontEndHost>(
         &mut self,
         input: &InputBinding,
-        stats: &Statistics,
+        stats: &mut Statistics,
         cfg: &mut Config,
         host: &mut H,
     ) {
@@ -534,11 +630,11 @@ impl FrontEndController {
             FrontEndScreen::Character => self.update_character(input, stats, host),
             FrontEndScreen::ShotType => self.update_shot_type(input, stats, host),
             FrontEndScreen::Stage => self.update_stage(input, stats, host),
-            FrontEndScreen::Replay
-            | FrontEndScreen::Practice
+            FrontEndScreen::Replay => self.update_replay(input, host),
+            FrontEndScreen::ReplaySave => self.update_replay_save(input, stats, host),
+            FrontEndScreen::Practice
             | FrontEndScreen::MusicRoom
-            | FrontEndScreen::ScoreEntry
-            | FrontEndScreen::ReplaySave => {
+            | FrontEndScreen::ScoreEntry => {
                 // These screens are scheduled for a later translation slice;
                 // leave the frame stable instead of inventing behavior.
             }
@@ -1528,6 +1624,637 @@ impl FrontEndController {
         }
     }
 
+    /// `FrontEndControllerView::UpdateReplay` (0x4315C0).
+    fn update_replay<H: FrontEndHost>(&mut self, input: &InputBinding, host: &mut H) {
+        match self.screen_state {
+            0 => {
+                self.cursor.count = 25;
+                let saved = self.replay_cursor;
+                self.replay_cursor = 0;
+                self.cursor.set_current(saved);
+                let existing = self.vm_ids.get(0x5e).copied().unwrap_or(0);
+                if existing == 0 || !host.vm_exists(existing) {
+                    self.create_vm(0x5e, host);
+                    let aux = host.create_ascii_vm(8, FRONT_END_RENDER_LAYER);
+                    self.difficulty_aux_vm_id = aux;
+                }
+                self.create_vm(0x65, host);
+                self.set_screen_state(1);
+                self.replay_files.fill(None);
+                for replay_number in 1..=25 {
+                    let filename = format!("th10_{replay_number:02}.rpy");
+                    self.replay_files[replay_number - 1] =
+                        host.load_replay_preview(&filename);
+                }
+                let extras = host.list_extra_replays();
+                for (index, filename) in extras.into_iter().take(25).enumerate() {
+                    self.replay_files[25 + index] = host.load_replay_preview(&filename);
+                }
+                self.replay_list_offset = 0;
+                // Fall through to the opening timer check (timer is 0).
+                if self.state_timer.current > 6 {
+                    self.screen_state = 2;
+                    self.state_timer.set_current(0);
+                }
+            }
+            1 => {
+                if self.state_timer.current > 6 {
+                    self.screen_state = 2;
+                    self.state_timer.set_current(0);
+                }
+            }
+            2 => {
+                self.cursor.previous = self.cursor.current;
+                if input.pressed & FRONT_END_INPUT_UP != 0
+                    || input.repeated & FRONT_END_INPUT_UP != 0
+                {
+                    self.cursor.move_by(-1);
+                }
+                if input.pressed & FRONT_END_INPUT_DOWN != 0
+                    || input.repeated & FRONT_END_INPUT_DOWN != 0
+                {
+                    self.cursor.move_by(1);
+                }
+                if self.cursor.previous != self.cursor.current {
+                    host.play_se(FRONT_END_SOUND_MOVE);
+                }
+                if input.pressed & FRONT_END_INPUT_CANCEL != 0 {
+                    self.set_screen_state(5);
+                    host.play_se(FRONT_END_SOUND_CANCEL);
+                } else if input.pressed & FRONT_END_INPUT_CONFIRM != 0 {
+                    let current = self.cursor.current.max(0) as usize;
+                    if self.replay_files.get(current).and_then(|f| f.as_ref()).is_some() {
+                        self.set_screen_state(4);
+                        self.selected_replay = self.cursor.current;
+                        self.cursor.push();
+                        host.play_se(FRONT_END_SOUND_SELECT);
+                        self.cursor.count = 7;
+                        self.cursor.select(0);
+                        for stage in 0..7usize {
+                            let missing = self
+                                .replay_files
+                                .get(self.selected_replay.max(0) as usize)
+                                .and_then(|f| f.as_ref())
+                                .is_none_or(|preview| !preview.has_stage(stage + 1));
+                            if missing {
+                                self.cursor.disable_entry(stage as i32);
+                            }
+                        }
+                        self.cursor.move_by(-1);
+                        self.cursor.move_by(1);
+                    }
+                }
+            }
+            4 => {
+                if self.state_timer.current < 15 {
+                    return;
+                }
+                self.cursor.previous = self.cursor.current;
+                if input.is_repeated(FRONT_END_INPUT_UP) {
+                    self.cursor.move_by(-1);
+                }
+                if input.is_repeated(FRONT_END_INPUT_DOWN) {
+                    self.cursor.move_by(1);
+                }
+                if self.cursor.previous != self.cursor.current {
+                    host.play_se(FRONT_END_SOUND_MOVE);
+                }
+                if input.pressed & FRONT_END_INPUT_CANCEL != 0 {
+                    self.cursor.pop();
+                    self.cursor.count = 25;
+                    self.cursor.disabled_entry_count = 0;
+                    self.set_screen_state(2);
+                    host.play_se(FRONT_END_SOUND_CANCEL);
+                } else if input.pressed & FRONT_END_INPUT_CONFIRM != 0 {
+                    self.selected_replay_stage = self.cursor.current;
+                    self.set_screen_state(3);
+                }
+            }
+            3 => {
+                if self.state_timer.current == 2 {
+                    host.trigger_stage_transition(0x2b, 5);
+                    host.ensure_selection_vm();
+                }
+                if self.state_timer.current >= 32 {
+                    self.set_screen(FrontEndScreen::StartGame);
+                    let stage = self.selected_replay_stage + 1;
+                    self.selected_stage = stage;
+                    self.selected_stage_mirror = stage;
+                    self.game_state.selected_stage = stage;
+                    self.game_state.next_stage = stage;
+                    host.queue_sound_command("", 5, 6);
+                    self.next_game_mode = Some(12);
+                    let replay_index = self.selected_replay.max(0) as usize;
+                    if let Some(preview) = self
+                        .replay_files
+                        .get(replay_index)
+                        .and_then(|f| f.as_ref())
+                        .cloned()
+                    {
+                        self.game_state.character = preview.header.character;
+                        self.game_state.shot_type = preview.header.shot_type;
+                        self.game_state.difficulty = preview.header.difficulty;
+                        host.start_replay_playback(&preview.path, &preview.header, stage);
+                    }
+                    self.replay_cursor = self.selected_replay;
+                }
+            }
+            5 => {
+                if self.state_timer.current >= 6 {
+                    self.replay_files.fill(None);
+                    self.delete_vm(0x65, host);
+                    self.mark_vm_interrupt(0x5a, 8, host);
+                    self.mark_vm_interrupt(0x5b, 8, host);
+                    self.delete_vm(0x5e, host);
+                    if self.difficulty_aux_vm_id != 0 {
+                        host.mark_interrupt(self.difficulty_aux_vm_id, 1);
+                    }
+                    self.set_screen(FrontEndScreen::MainMenuReturn);
+                    self.cursor.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `DrawReplay` (0x431BA0): row layout for the replay file/stage screens.
+    pub fn draw_replay_rows(&self) -> Vec<FrontEndTextRow> {
+        let mut rows = Vec::new();
+        match self.screen_state {
+            4 => {
+                let Some(preview) = self
+                    .replay_files
+                    .get(self.selected_replay.max(0) as usize)
+                    .and_then(|f| f.as_ref())
+                else {
+                    return rows;
+                };
+                let data = &preview.header;
+                let mut position = Float3::new(80.0, 80.0, 0.0);
+                if self.state_timer.current < 10 {
+                    position.y = (10.0 - self.state_timer.subframe)
+                        * (self.selected_replay * 15) as f32
+                        * 0.1
+                        + 80.0;
+                }
+                let time = timestamp_parts(data.timestamp);
+                rows.push(FrontEndTextRow {
+                    position,
+                    color: 0xffff_ffff,
+                    shadow: true,
+                    text: format!(
+                        "No.{:02} {} {:02}/{:02}/{:02} {:02}:{:02} {} {} {} {:.1}%",
+                        self.selected_replay + 1,
+                        data.name_string(),
+                        time.0.rem_euclid(100),
+                        time.1,
+                        time.2,
+                        time.3,
+                        time.4,
+                        REPLAY_CHARACTER_NAMES[(data.character.clamp(0, 1) * 3
+                            + data.shot_type.clamp(0, 2)) as usize],
+                        REPLAY_DIFFICULTY_NAMES[data.difficulty.clamp(0, 4) as usize],
+                        REPLAY_COMPLETION_NAMES[data.completion_state.clamp(0, 9) as usize],
+                        data.slow_rate
+                    ),
+                });
+                if self.state_timer.current >= 10 {
+                    position.x = 220.0;
+                    position.y = 128.0;
+                    for stage in 1..8usize {
+                        let color = if self.cursor.current == stage as i32 - 1 {
+                            0xffff_ff00
+                        } else {
+                            0xff80_8080
+                        };
+                        let text = if !preview.has_stage(stage) {
+                            format!("{}  ---------", FRONT_END_STAGE_NAMES[stage])
+                        } else if stage < 6 && preview.has_stage(stage + 1) {
+                            let next = preview.stage_headers[stage + 1].unwrap();
+                            format!(
+                                "{}  {:08}{}",
+                                FRONT_END_STAGE_NAMES[stage],
+                                next.score,
+                                next.unknown_1b4 as i32
+                            )
+                        } else {
+                            format!(
+                                "{}  {:08}{}",
+                                FRONT_END_STAGE_NAMES[stage],
+                                data.score,
+                                data.unknown_060 as i32
+                            )
+                        };
+                        rows.push(FrontEndTextRow {
+                            position,
+                            color,
+                            shadow: true,
+                            text,
+                        });
+                        position.y += 18.0;
+                    }
+                }
+            }
+            2 => {
+                let mut position = Float3::new(58.0, 80.0, 0.0);
+                for replay_index in 0..25usize {
+                    let color = if self.cursor.current == replay_index as i32 {
+                        0xffff_ff00
+                    } else {
+                        0xff80_8080
+                    };
+                    let text = if let Some(preview) =
+                        self.replay_files.get(replay_index).and_then(|f| f.as_ref())
+                    {
+                        let data = &preview.header;
+                        let time = timestamp_parts(data.timestamp);
+                        format!(
+                            "No.{:02} {} {:02}/{:02}/{:02} {:02}:{:02} {} {} {} {:.1}%",
+                            replay_index + 1,
+                            data.name_string(),
+                            time.0.rem_euclid(100),
+                            time.1,
+                            time.2,
+                            time.3,
+                            time.4,
+                            REPLAY_CHARACTER_NAMES[(data.character.clamp(0, 1) * 3
+                                + data.shot_type.clamp(0, 2)) as usize],
+                            REPLAY_DIFFICULTY_NAMES[data.difficulty.clamp(0, 4) as usize],
+                            REPLAY_COMPLETION_NAMES
+                                [data.completion_state.clamp(0, 9) as usize],
+                            data.slow_rate
+                        )
+                    } else {
+                        format!(
+                            "No.{:02} -------- --/--/-- --:-- ------- ------- --- ---%",
+                            replay_index + 1
+                        )
+                    };
+                    rows.push(FrontEndTextRow {
+                        position,
+                        color,
+                        shadow: true,
+                        text,
+                    });
+                    position.y += 15.0;
+                }
+            }
+            _ => {}
+        }
+        rows
+    }
+
+    fn replay_save_write_char(&mut self, value: u8) {
+        let alphabet_len = RESULT_ALPHABET.len() as i32;
+        if self.score_entry_name_cursor < 8 {
+            self.score_entry_name[self.score_entry_name_cursor as usize] = value;
+            self.score_entry_name_cursor += 1;
+            if self.score_entry_name_cursor >= 8 {
+                self.score_entry_keyboard_cursor.set_current(alphabet_len - 1);
+            }
+        } else {
+            self.score_entry_name[(self.score_entry_name_cursor - 1) as usize] = value;
+        }
+    }
+
+    /// `FrontEndControllerView::UpdateReplaySave` (0x433570).
+    fn update_replay_save<H: FrontEndHost>(
+        &mut self,
+        input: &InputBinding,
+        stats: &mut Statistics,
+        host: &mut H,
+    ) {
+        match self.screen_state {
+            0 => {
+                self.cursor.count = 25;
+                self.cursor.wraps = 1;
+                self.cursor.select(0);
+                self.selected_stage = 8;
+                self.selected_stage_mirror = 8;
+                self.game_state.selected_stage = 8;
+                self.game_state.next_stage = 8;
+                self.replay_files.fill(None);
+                for replay_number in 1..=25 {
+                    let filename = format!("th10_{replay_number:02}.rpy");
+                    self.replay_files[replay_number - 1] =
+                        host.load_replay_preview(&filename);
+                }
+                self.create_vm(0x69, host);
+                self.set_screen_state(1);
+                // Fall through to opening timer check.
+                if self.state_timer.current > 6 {
+                    self.set_screen_state(2);
+                }
+            }
+            1 => {
+                if self.state_timer.current > 6 {
+                    self.set_screen_state(2);
+                }
+            }
+            2 => {
+                self.cursor.previous = self.cursor.current;
+                if input.pressed & FRONT_END_INPUT_UP != 0
+                    || input.repeated & FRONT_END_INPUT_UP != 0
+                {
+                    self.cursor.move_by(-1);
+                }
+                if input.pressed & FRONT_END_INPUT_DOWN != 0
+                    || input.repeated & FRONT_END_INPUT_DOWN != 0
+                {
+                    self.cursor.move_by(1);
+                }
+                if self.cursor.previous != self.cursor.current {
+                    host.play_se(FRONT_END_SOUND_MOVE);
+                }
+                if input.pressed & FRONT_END_INPUT_CANCEL != 0 {
+                    self.set_screen_state(4);
+                    host.play_se(FRONT_END_SOUND_CANCEL);
+                } else if input.pressed & FRONT_END_INPUT_CONFIRM != 0 {
+                    self.selected_replay = self.cursor.current;
+                    self.score_entry_keyboard_cursor.select(0);
+                    self.score_entry_keyboard_cursor.count = RESULT_ALPHABET.len() as i32;
+                    self.score_entry_keyboard_cursor.wraps = 1;
+                    let timestamp = host.timestamp_now();
+                    host.stamp_active_replay(timestamp, 8);
+                    let mut header = self
+                        .replay_files
+                        .get(self.cursor.current.max(0) as usize)
+                        .and_then(|f| f.as_ref())
+                        .map(|preview| preview.header.clone())
+                        .unwrap_or_default();
+                    header.timestamp = timestamp;
+                    header.completion_state = 8;
+                    self.replay_save_header = Some(header);
+                    for (i, slot) in self.score_entry_name.iter_mut().enumerate() {
+                        *slot = stats.profile_byte(0x1d878 + i);
+                    }
+                    self.score_entry_name[8] = 0;
+                    self.score_entry_name_cursor = 0;
+                    let current_name = self.score_entry_name_string();
+                    if current_name != "        " {
+                        self.score_entry_keyboard_cursor.move_by(-1);
+                    }
+                    let mut length = 8i32;
+                    while length > 0 && self.score_entry_name[(length - 1) as usize] == b' ' {
+                        length -= 1;
+                    }
+                    self.score_entry_name_cursor = length;
+                    host.play_se(FRONT_END_SOUND_SELECT);
+                    self.set_screen_state(3);
+                }
+            }
+            3 => {
+                self.score_entry_keyboard_cursor.previous =
+                    self.score_entry_keyboard_cursor.current;
+                if input.is_repeated(FRONT_END_INPUT_UP) {
+                    self.score_entry_keyboard_cursor.move_by(-13);
+                }
+                if input.is_repeated(FRONT_END_INPUT_DOWN) {
+                    self.score_entry_keyboard_cursor.move_by(13);
+                }
+                if input.is_repeated(FRONT_END_INPUT_LEFT) {
+                    if self.score_entry_keyboard_cursor.current % 13 != 0 {
+                        self.score_entry_keyboard_cursor.move_by(-1);
+                    } else {
+                        self.score_entry_keyboard_cursor.move_by(12);
+                    }
+                }
+                if input.is_repeated(FRONT_END_INPUT_RIGHT) {
+                    if self.score_entry_keyboard_cursor.current % 13 != 12 {
+                        self.score_entry_keyboard_cursor.move_by(1);
+                    } else {
+                        self.score_entry_keyboard_cursor.move_by(-12);
+                    }
+                }
+                if self.score_entry_keyboard_cursor.previous
+                    != self.score_entry_keyboard_cursor.current
+                {
+                    host.play_se(FRONT_END_SOUND_MOVE);
+                }
+                if input.pressed & FRONT_END_INPUT_CONFIRM != 0 {
+                    let length = RESULT_ALPHABET.len() as i32;
+                    let key = self.score_entry_keyboard_cursor.current;
+                    if key < length - 3 {
+                        let ch = RESULT_ALPHABET.as_bytes()[key as usize];
+                        self.replay_save_write_char(ch);
+                    } else if key == length - 3 {
+                        self.replay_save_write_char(b' ');
+                    } else if key == length - 2 {
+                        if self.score_entry_name_cursor == 0 {
+                            self.score_entry_keyboard_cursor.previous =
+                                self.score_entry_keyboard_cursor.current;
+                            // Reference breaks out of the switch before sounds/cancel.
+                            return;
+                        }
+                        self.score_entry_name_cursor -= 1;
+                        self.score_entry_name[self.score_entry_name_cursor as usize] = b' ';
+                    } else if key == length - 1 {
+                        host.play_se(FRONT_END_SOUND_UNLOCK);
+                        let filename = format!("th10_{:02}.rpy", self.cursor.current + 1);
+                        let slot = self.cursor.current.clamp(0, 24) as usize;
+                        self.replay_files[slot] = None;
+                        let name = self.score_entry_name_string();
+                        let header = self
+                            .replay_save_header
+                            .clone()
+                            .unwrap_or_default();
+                        let preview = host.save_active_replay(&filename, &name, &header);
+                        self.replay_files[slot] = preview.or_else(|| {
+                            let mut saved = header.clone();
+                            let copy_len = name.len().min(8);
+                            saved.replay_name = [0; 9];
+                            saved.replay_name[..copy_len]
+                                .copy_from_slice(&name.as_bytes()[..copy_len]);
+                            for byte in saved.replay_name.iter_mut().skip(copy_len).take(8 - copy_len) {
+                                *byte = b' ';
+                            }
+                            Some(ReplayPreview::from_header(saved))
+                        });
+                        let mut i = 0;
+                        while i < 9 {
+                            let byte = self.score_entry_name[i];
+                            stats.set_profile_byte(0x1d878 + i, byte);
+                            if byte == 0 {
+                                break;
+                            }
+                            i += 1;
+                        }
+                        self.set_screen_state(2);
+                    }
+                    host.play_se(FRONT_END_SOUND_SELECT);
+                }
+                if input.pressed & FRONT_END_INPUT_CANCEL != 0 {
+                    if self.score_entry_name_cursor == 0 {
+                        self.set_screen_state(2);
+                    } else {
+                        host.play_se(FRONT_END_SOUND_CANCEL);
+                        self.score_entry_name_cursor -= 1;
+                        self.score_entry_name[self.score_entry_name_cursor as usize] = b' ';
+                    }
+                }
+            }
+            4 => {
+                if self.state_timer.current >= 6 {
+                    self.delete_vm(0x69, host);
+                    self.mark_vm_interrupt(0x5a, 8, host);
+                    self.mark_vm_interrupt(0x5b, 8, host);
+                    self.delete_vm(0x5e, host);
+                    if self.difficulty_aux_vm_id != 0 {
+                        host.mark_interrupt(self.difficulty_aux_vm_id, 1);
+                    }
+                    self.set_screen(FrontEndScreen::MainMenuReturn);
+                    self.cursor.pop();
+                    host.destroy_active_replay();
+                    host.queue_sound_command("bgm/th10_02.wav", 1, 0);
+                    host.queue_sound_command("", 2, 0);
+                    self.replay_files.fill(None);
+                    self.replay_save_header = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn score_entry_name_string(&self) -> String {
+        let end = self
+            .score_entry_name
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.score_entry_name.len());
+        String::from_utf8_lossy(&self.score_entry_name[..end]).into_owned()
+    }
+
+    /// `DrawReplaySave` (0x433B30): file list and name-entry keyboard rows.
+    pub fn draw_replay_save_rows(&self) -> Vec<FrontEndTextRow> {
+        let mut rows = Vec::new();
+        match self.screen_state {
+            2 => {
+                let mut position = Float3::new(58.0, 80.0, 0.0);
+                for slot in 0..25usize {
+                    let color = if self.cursor.current == slot as i32 {
+                        0xffff_ff00
+                    } else {
+                        0xff80_8080
+                    };
+                    let text = if let Some(preview) =
+                        self.replay_files.get(slot).and_then(|f| f.as_ref())
+                    {
+                        let data = &preview.header;
+                        let (year, month, day, hour, minute) = timestamp_parts(data.timestamp);
+                        format!(
+                            "No.{:02} {} {:02}/{:02}/{:02} {:02}:{:02} {} {} {} {:.1}%",
+                            slot + 1,
+                            data.name_string(),
+                            year.rem_euclid(100),
+                            month,
+                            day,
+                            hour,
+                            minute,
+                            REPLAY_CHARACTER_NAMES[(data.character.clamp(0, 1) * 3
+                                + data.shot_type.clamp(0, 2)) as usize],
+                            REPLAY_DIFFICULTY_NAMES[data.difficulty.clamp(0, 4) as usize],
+                            REPLAY_COMPLETION_NAMES[data.completion_state.clamp(0, 9) as usize],
+                            data.slow_rate
+                        )
+                    } else {
+                        format!(
+                            "No.{:02} -------- --/--/-- --:-- ------- ------- --- ---%",
+                            slot + 1
+                        )
+                    };
+                    rows.push(FrontEndTextRow {
+                        position,
+                        color,
+                        text,
+                        shadow: true,
+                    });
+                    position.y += 15.0;
+                }
+            }
+            3 => {
+                let slot = self.selected_replay;
+                let mut position = Float3::new(58.0, 240.0, 0.0);
+                if self.state_timer.current < 10 {
+                    position.y = (10.0 - self.state_timer.subframe)
+                        * ((slot * 15 + 80) as f32 - 240.0)
+                        * 0.1
+                        + 240.0;
+                }
+                let data = self.replay_save_header.clone().unwrap_or_default();
+                let (year, month, day, hour, minute) = timestamp_parts(data.timestamp);
+                rows.push(FrontEndTextRow {
+                    position,
+                    color: 0xffff_ffff,
+                    shadow: false,
+                    text: format!(
+                        "No.{:02}         {:02}/{:02}/{:02} {:02}:{:02} {} {} {} {:.1}%",
+                        slot + 1,
+                        year.rem_euclid(100),
+                        month,
+                        day,
+                        hour,
+                        minute,
+                        REPLAY_CHARACTER_NAMES[(data.character.clamp(0, 1) * 3
+                            + data.shot_type.clamp(0, 2)) as usize],
+                        REPLAY_DIFFICULTY_NAMES[data.difficulty.clamp(0, 4) as usize],
+                        REPLAY_COMPLETION_NAMES[8],
+                        data.slow_rate
+                    ),
+                });
+                if self.state_timer.current >= 10 {
+                    rows.push(FrontEndTextRow {
+                        position: Float3::new(112.0, 240.0, 0.0),
+                        color: 0xffff_ffff,
+                        text: self.score_entry_name_string(),
+                        shadow: false,
+                    });
+                    let mut cursor_x = self.score_entry_name_cursor as f32 * 9.0 + 112.0;
+                    if self.score_entry_name_cursor == 8 {
+                        cursor_x -= 9.0;
+                    }
+                    rows.push(FrontEndTextRow {
+                        position: Float3::new(cursor_x, 240.0, 0.0),
+                        color: 0xffff_ff00,
+                        text: "_".to_owned(),
+                        shadow: false,
+                    });
+                    let alphabet_len = RESULT_ALPHABET.len();
+                    let mut key_pos = Float3::new(212.0, 360.0, 0.0);
+                    for key in 0..alphabet_len {
+                        let color = if self.score_entry_keyboard_cursor.current == key as i32 {
+                            0xffff_ff00
+                        } else {
+                            0xff80_8080
+                        };
+                        let glyph = if key < alphabet_len - 3 {
+                            RESULT_ALPHABET.as_bytes()[key] as char
+                        } else if key == alphabet_len - 3 {
+                            ' '
+                        } else if key == alphabet_len - 2 {
+                            '<'
+                        } else {
+                            '>'
+                        };
+                        rows.push(FrontEndTextRow {
+                            position: key_pos,
+                            color,
+                            text: glyph.to_string(),
+                            shadow: false,
+                        });
+                        if key % 13 == 12 {
+                            key_pos.x = 212.0;
+                            key_pos.y += 16.0;
+                        } else {
+                            key_pos.x += 18.0;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        rows
+    }
+
     fn select_practice_stage_cursor(cursor: &mut FrontEndCursor, index: i32) {
         if cursor.count != 0 {
             cursor.current = if index >= cursor.count {
@@ -1628,6 +2355,29 @@ impl FrontEndController {
     }
 }
 
+fn timestamp_parts(timestamp: i32) -> (i32, i32, i32, i32, i32) {
+    let secs = i64::from(timestamp);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (
+        year as i32,
+        m as i32,
+        d as i32,
+        (rem / 3600) as i32,
+        ((rem % 3600) / 60) as i32,
+    )
+}
+
 /// Returns the six input bits that count as "confirm" on the title menu.
 /// Kept here as a compile-time reminder that `0x1001` is `SHOT | ENTER`.
 pub const fn front_end_confirm_mask() -> u16 {
@@ -1667,6 +2417,12 @@ mod tests {
         transitions: i32,
         controller_button: Option<i32>,
         unlocked: i32,
+        replay_previews: std::collections::HashMap<String, ReplayPreview>,
+        extra_replays: Vec<String>,
+        started_replay: Option<(String, i32)>,
+        timestamp: i32,
+        saved_replay: Option<(String, String)>,
+        destroyed_replay: i32,
     }
 
     impl MockHost {
@@ -1737,6 +2493,42 @@ mod tests {
         fn unlock_practice_records(&mut self) {
             self.unlocked += 1;
         }
+        fn load_replay_preview(&mut self, filename: &str) -> Option<ReplayPreview> {
+            self.replay_previews.get(filename).cloned()
+        }
+        fn list_extra_replays(&mut self) -> Vec<String> {
+            self.extra_replays.clone()
+        }
+        fn start_replay_playback(
+            &mut self,
+            filename: &str,
+            _header: &crate::formats::replay::DataHeader,
+            stage: i32,
+        ) {
+            self.started_replay = Some((filename.to_owned(), stage));
+        }
+        fn timestamp_now(&mut self) -> i32 {
+            self.timestamp
+        }
+        fn save_active_replay(
+            &mut self,
+            filename: &str,
+            name: &str,
+            header: &crate::formats::replay::DataHeader,
+        ) -> Option<ReplayPreview> {
+            self.saved_replay = Some((filename.to_owned(), name.to_owned()));
+            let mut saved = header.clone();
+            let len = name.len().min(8);
+            saved.replay_name = [0; 9];
+            saved.replay_name[..len].copy_from_slice(&name.as_bytes()[..len]);
+            for byte in saved.replay_name.iter_mut().take(8).skip(len) {
+                *byte = b' ';
+            }
+            Some(ReplayPreview::from_header(saved))
+        }
+        fn destroy_active_replay(&mut self) {
+            self.destroyed_replay += 1;
+        }
     }
 
     fn press(word: u16) -> InputBinding {
@@ -1786,11 +2578,11 @@ mod tests {
     fn main_menu_opens_and_enters_options() {
         let mut host = MockHost::default();
         let mut fe = FrontEndController::new();
-        let stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
         let mut cfg = Config::default();
         let input = idle();
 
-        fe.update(&input, &stats, &mut cfg, &mut host);
+        fe.update(&input, &mut stats, &mut cfg, &mut host);
         assert!(host.bgm_started);
         assert_eq!(fe.screen, FrontEndScreen::MainMenu);
         assert_eq!(fe.screen_state, 1);
@@ -1799,22 +2591,22 @@ mod tests {
         assert!(fe.title_aux_vm_id != 0);
 
         for _ in 0..11 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen_state, 2);
 
-        fe.update(&press(FRONT_END_INPUT_CONFIRM), &stats, &mut cfg, &mut host);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.screen_state, 4);
         assert!(host.sounds.contains(&0x20));
 
         for _ in 0..31 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen, FrontEndScreen::MainMenuReturn);
         assert_eq!(fe.screen_state, 1);
 
         for _ in 0..11 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen_state, 2);
         assert_eq!(fe.cursor.count, 8);
@@ -1826,25 +2618,25 @@ mod tests {
             current: FRONT_END_INPUT_DOWN,
             ..InputBinding::default()
         };
-        fe.update(&down, &stats, &mut cfg, &mut host);
+        fe.update(&down, &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.cursor.current, 2);
 
         // Select item 6 (Options).
         fe.cursor.select(6);
-        fe.update(&press(FRONT_END_INPUT_CONFIRM), &stats, &mut cfg, &mut host);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.screen_state, 4);
         for _ in 0..20 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen, FrontEndScreen::Options);
         assert_eq!(fe.screen_state, 0);
         assert_eq!(fe.cursor.save_depth, 1);
 
         // Options initialize -> opening -> active.
-        fe.update(&input, &stats, &mut cfg, &mut host);
+        fe.update(&input, &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.screen_state, 1);
         for _ in 0..8 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen_state, 2);
 
@@ -1856,7 +2648,7 @@ mod tests {
             current: FRONT_END_INPUT_RIGHT,
             ..InputBinding::default()
         };
-        fe.update(&right, &stats, &mut cfg, &mut host);
+        fe.update(&right, &mut stats, &mut cfg, &mut host);
         assert_eq!(cfg.bgm_volume, 55);
         assert_eq!(host.volumes, Some((55, 80)));
         let left = InputBinding {
@@ -1864,22 +2656,22 @@ mod tests {
             current: FRONT_END_INPUT_LEFT,
             ..InputBinding::default()
         };
-        fe.update(&left, &stats, &mut cfg, &mut host);
+        fe.update(&left, &mut stats, &mut cfg, &mut host);
         assert_eq!(cfg.bgm_volume, 50);
 
         // Reset item (4) restores defaults.
         fe.cursor.select(4);
-        fe.update(&press(FRONT_END_INPUT_CONFIRM), &stats, &mut cfg, &mut host);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
         assert_eq!(cfg.bgm_volume, 100);
         assert_eq!(cfg.sfx_volume, 80);
         assert_eq!(cfg.hint_mode, 0);
 
         // Close options via cancel -> key? target cursor 5 back to main menu.
         fe.cursor.select(5);
-        fe.update(&press(FRONT_END_INPUT_CANCEL), &stats, &mut cfg, &mut host);
+        fe.update(&press(FRONT_END_INPUT_CANCEL), &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.screen_state, 4);
         for _ in 0..12 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen, FrontEndScreen::MainMenuReturn);
         assert_eq!(fe.cursor.save_depth, 0);
@@ -1889,14 +2681,14 @@ mod tests {
     fn key_config_swaps_bindings_and_commits() {
         let mut host = MockHost::default();
         let mut fe = FrontEndController::new();
-        let stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
         let mut cfg = Config::default();
         let input = idle();
 
         fe.set_screen(FrontEndScreen::KeyConfig);
-        fe.update(&input, &stats, &mut cfg, &mut host);
+        fe.update(&input, &mut stats, &mut cfg, &mut host);
         for _ in 0..8 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen_state, 2);
         assert_eq!(fe.key_config_bindings, [0, 1, 2, 3, 4]);
@@ -1904,18 +2696,18 @@ mod tests {
         // Bind shot to controller button 1 (already bomb) -> swap.
         fe.cursor.select(FRONT_END_KEY_CONFIG_SHOT as i32);
         host.controller_button = Some(1);
-        fe.update(&input, &stats, &mut cfg, &mut host);
+        fe.update(&input, &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.key_config_bindings[0], 1);
         assert_eq!(fe.key_config_bindings[1], 0);
 
         // Confirm on Exit commits to configuration.
         fe.cursor.select(FRONT_END_KEY_CONFIG_EXIT);
-        fe.update(&press(FRONT_END_INPUT_CONFIRM), &stats, &mut cfg, &mut host);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.screen_state, 4);
         assert_eq!(cfg.key_bindings[0], 1);
         assert_eq!(cfg.key_bindings[1], 0);
         for _ in 0..12 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen, FrontEndScreen::Options);
     }
@@ -1924,7 +2716,7 @@ mod tests {
     fn selection_flow_reaches_start_game() {
         let mut host = MockHost::default();
         let mut fe = FrontEndController::new();
-        let stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
         let mut cfg = Config::default();
         let input = idle();
         fe.game_state.difficulty = 2;
@@ -1935,44 +2727,44 @@ mod tests {
 
         // Difficulty: init -> opening -> active.
         fe.set_screen(FrontEndScreen::Difficulty);
-        fe.update(&input, &stats, &mut cfg, &mut host);
+        fe.update(&input, &mut stats, &mut cfg, &mut host);
         for _ in 0..8 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen_state, 2);
-        fe.update(&press(FRONT_END_INPUT_CONFIRM), &stats, &mut cfg, &mut host);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.screen_state, 3);
         for _ in 0..16 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen, FrontEndScreen::Character);
         assert_eq!(fe.game_state.difficulty, 2);
         assert_eq!(fe.game_state.character, 0);
 
         // Character: init -> active -> confirm -> confirmed -> ShotType.
-        fe.update(&input, &stats, &mut cfg, &mut host);
+        fe.update(&input, &mut stats, &mut cfg, &mut host);
         for _ in 0..8 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen_state, 2);
-        fe.update(&press(FRONT_END_INPUT_CONFIRM), &stats, &mut cfg, &mut host);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.screen_state, 3);
         for _ in 0..16 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen, FrontEndScreen::ShotType);
         assert_eq!(fe.game_state.character, 0);
 
         // ShotType: init -> active -> confirm -> confirmed -> StartGame/mode 7.
-        fe.update(&input, &stats, &mut cfg, &mut host);
+        fe.update(&input, &mut stats, &mut cfg, &mut host);
         for _ in 0..8 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen_state, 2);
-        fe.update(&press(FRONT_END_INPUT_CONFIRM), &stats, &mut cfg, &mut host);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.screen_state, 3);
         for _ in 0..40 {
-            fe.update(&input, &stats, &mut cfg, &mut host);
+            fe.update(&input, &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe.screen, FrontEndScreen::StartGame);
         assert_eq!(fe.next_game_mode, Some(7));
@@ -1989,7 +2781,7 @@ mod tests {
         let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
         let mut cfg = Config::default();
         fe.set_screen(FrontEndScreen::MainMenuReturn);
-        fe.update(&idle(), &stats, &mut cfg, &mut host);
+        fe.update(&idle(), &mut stats, &mut cfg, &mut host);
         fe.cursor.count = 8;
         assert_eq!(fe.cursor.disabled_entries[0], 1);
 
@@ -1999,7 +2791,7 @@ mod tests {
         fe.cursor.current = 0;
         fe.cursor.disabled_entry_count = 0;
         fe.set_screen(FrontEndScreen::Character);
-        fe.update(&idle(), &stats, &mut cfg, &mut host);
+        fe.update(&idle(), &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.cursor.current, 0);
         assert_eq!(fe.cursor.disabled_entry_count, 2);
 
@@ -2013,16 +2805,16 @@ mod tests {
         fe2.stage_cursor = 2;
         fe2.set_screen(FrontEndScreen::Stage);
         // init/open/active -> confirm
-        fe2.update(&idle(), &stats, &mut cfg, &mut host);
+        fe2.update(&idle(), &mut stats, &mut cfg, &mut host);
         for _ in 0..12 {
-            fe2.update(&idle(), &stats, &mut cfg, &mut host);
+            fe2.update(&idle(), &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe2.screen_state, 2);
         assert_eq!(fe2.cursor.current, 2);
-        fe2.update(&press(FRONT_END_INPUT_CONFIRM), &stats, &mut cfg, &mut host);
+        fe2.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
         assert_eq!(fe2.screen_state, 3);
         for _ in 0..40 {
-            fe2.update(&idle(), &stats, &mut cfg, &mut host);
+            fe2.update(&idle(), &mut stats, &mut cfg, &mut host);
         }
         assert_eq!(fe2.next_game_mode, Some(7));
         assert_eq!(fe2.selected_stage, 3);
@@ -2034,7 +2826,154 @@ mod tests {
         fe3.game_state.shot_type = 0;
         fe3.game_state.difficulty = 0;
         fe3.set_screen(FrontEndScreen::ShotType);
-        fe3.update(&idle(), &stats, &mut cfg, &mut host);
+        fe3.update(&idle(), &mut stats, &mut cfg, &mut host);
         assert!(!host.cleared.is_empty());
+    }
+
+    #[test]
+    fn replay_screen_loads_slots_selects_stage_and_starts_mode12() {
+        let mut host = MockHost::default();
+        let mut preview = ReplayPreview::from_header(crate::formats::replay::DataHeader {
+            replay_name: *b"TEST\0\0\0\0\0",
+            timestamp: 1_700_000_000,
+            score: 123_456,
+            character: 1,
+            shot_type: 2,
+            difficulty: 2,
+            completion_state: 3,
+            slow_rate: 98.5,
+            ..crate::formats::replay::DataHeader::default()
+        });
+        preview.path = "th10_01.rpy".to_owned();
+        preview.stage_headers[1] = Some(crate::core::result::ReplayStagePreview {
+            score: 10_000,
+            unknown_1b4: 7,
+        });
+        preview.stage_headers[2] = Some(crate::core::result::ReplayStagePreview {
+            score: 20_000,
+            unknown_1b4: 8,
+        });
+        host.replay_previews.insert("th10_01.rpy".to_owned(), preview);
+        host.extra_replays.push("th10_ud0001.rpy".to_owned());
+        host.replay_previews.insert(
+            "th10_ud0001.rpy".to_owned(),
+            ReplayPreview::from_header(crate::formats::replay::DataHeader {
+                replay_name: *b"USER\0\0\0\0\0",
+                ..crate::formats::replay::DataHeader::default()
+            }),
+        );
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut cfg = Config::default();
+        let mut fe = FrontEndController::new();
+        fe.set_screen(FrontEndScreen::Replay);
+        fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 1);
+        assert!(fe.replay_files[0].is_some());
+        assert!(fe.replay_files[24].is_none());
+        assert!(fe.replay_files[25].is_some());
+        for _ in 0..8 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen_state, 2);
+        let rows = fe.draw_replay_rows();
+        assert_eq!(rows.len(), 25);
+        assert!(rows[0].text.contains("No.01 TEST"));
+        assert!(rows[1].text.contains("No.02 --------"));
+        assert!(rows[0].shadow);
+        // Confirm the first replay and verify stage availability marks.
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 4);
+        assert_eq!(fe.selected_replay, 0);
+        assert_eq!(fe.cursor.count, 7);
+        assert_eq!(fe.cursor.current, 0);
+        for _ in 0..15 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        let rows = fe.draw_replay_rows();
+        assert!(rows.iter().any(|r| r.text.contains("Stage 1  000200008")));
+        assert!(rows.iter().any(|r| r.text.contains("Stage 2  001234560")));
+        assert!(rows.iter().any(|r| r.text.contains("Stage 3  ---------")));
+        // Move to stage 2 and confirm; timer >= 15 gate is already satisfied.
+        fe.update(&press(FRONT_END_INPUT_DOWN), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.cursor.current, 1);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 3);
+        for _ in 0..32 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen, FrontEndScreen::StartGame);
+        assert_eq!(fe.next_game_mode, Some(12));
+        assert_eq!(fe.game_state.selected_stage, 2);
+        assert_eq!(fe.game_state.character, 1);
+        assert_eq!(fe.game_state.shot_type, 2);
+        assert_eq!(fe.game_state.difficulty, 2);
+        assert_eq!(host.started_replay, Some(("th10_01.rpy".to_owned(), 2)));
+    }
+
+    #[test]
+    fn replay_save_screen_renames_slot_and_returns_to_main_menu() {
+        let mut host = MockHost {
+            timestamp: 1_700_000_000,
+            ..MockHost::default()
+        };
+        let mut preview = ReplayPreview::from_header(crate::formats::replay::DataHeader {
+            replay_name: *b"OLD\0\0\0\0\0\0",
+            timestamp: 1_600_000_000,
+            character: 0,
+            shot_type: 1,
+            difficulty: 1,
+            completion_state: 5,
+            ..crate::formats::replay::DataHeader::default()
+        });
+        preview.path = "th10_01.rpy".to_owned();
+        host.replay_previews.insert("th10_01.rpy".to_owned(), preview);
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut cfg = Config::default();
+        let mut fe = FrontEndController::new();
+        fe.set_screen(FrontEndScreen::ReplaySave);
+        fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 1);
+        assert_eq!(fe.game_state.selected_stage, 8);
+        assert!(fe.replay_files[0].is_some());
+        for _ in 0..8 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen_state, 2);
+        let rows = fe.draw_replay_save_rows();
+        assert_eq!(rows.len(), 25);
+        assert!(rows[0].shadow);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 3);
+        assert_eq!(fe.selected_replay, 0);
+        assert_eq!(fe.score_entry_keyboard_cursor.count, 91);
+        assert_eq!(fe.replay_save_header.as_ref().unwrap().timestamp, 1_700_000_000);
+        assert_eq!(fe.replay_save_header.as_ref().unwrap().completion_state, 8);
+        // The name entry gate is 10 frames.
+        for _ in 0..10 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        let rows = fe.draw_replay_save_rows();
+        assert!(rows.iter().any(|r| r.text.starts_with("No.01")));
+        assert!(rows.iter().any(|r| r.text == "_"));
+        assert_eq!(rows.iter().filter(|r| r.color == 0xff80_8080).count(), 90);
+        fe.score_entry_keyboard_cursor.select(25); // 'Z'
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.score_entry_name_string(), "Z       ");
+        let alphabet_len = RESULT_ALPHABET.len() as i32;
+        fe.score_entry_keyboard_cursor.select(alphabet_len - 1);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 2);
+        assert_eq!(host.saved_replay, Some(("th10_01.rpy".to_owned(), "Z       ".to_owned())));
+        assert_eq!(host.sounds.last(), Some(&FRONT_END_SOUND_SELECT));
+        assert_eq!(stats.profile_byte(0x1d878), b'Z');
+        assert!(fe.replay_files[0].is_some());
+        // Cancel in slot select closes the screen after 6 frames.
+        fe.update(&press(FRONT_END_INPUT_CANCEL), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 4);
+        for _ in 0..6 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen, FrontEndScreen::MainMenuReturn);
+        assert_eq!(host.destroyed_replay, 1);
     }
 }

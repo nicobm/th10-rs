@@ -121,6 +121,12 @@ texture table entries and caches linear and point-filter bind groups.
   score/RNG/timer/rank header values, playback mode restores those values and
   streams input records until exhaustion. Front-end replay selection/saving
   screens still need to be wired to it.
+- `FrontEndController` now runs the replay menu and replay-save screens:
+  `ReplayPreview` carries the parsed replay header plus per-stage
+  `score`/`unknown1b4` summaries so stage availability, next-stage scores and
+  save-slot rows render without reloading files. Host callbacks abstract replay
+  directory IO, stamping/saving the active replay and mode-12 launch. The
+  replay playback mode itself still needs the game runtime wiring.
 - `ResultMenu` owns the calc-priority-9 pause/result controller. State 0
   watches pause input (and config pause flag) while game manager timer/chain
   gates pass; states 1..5 implement the pause and confirmation menus; states

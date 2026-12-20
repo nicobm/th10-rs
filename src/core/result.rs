@@ -46,22 +46,49 @@ pub enum ResultVmResource {
     Front,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplayStagePreview {
+    pub score: u32,
+    pub unknown_1b4: u32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReplayPreview {
     pub header: DataHeader,
+    pub path: String,
+    pub stage_headers: [Option<ReplayStagePreview>; 8],
 }
 
 impl ReplayPreview {
-    pub fn from_archive(raw: &[u8]) -> Option<Self> {
-        crate::formats::replay::Replay::parse(raw)
-            .ok()
-            .map(|replay| Self {
-                header: replay.data,
-            })
+    pub fn from_archive(path: &str, raw: &[u8]) -> Option<Self> {
+        let replay = crate::formats::replay::Replay::parse(raw).ok()?;
+        let mut stage_headers: [Option<ReplayStagePreview>; 8] = [None; 8];
+        for stage in &replay.stages {
+            let index = stage.header.stage_index;
+            if (0..8).contains(&index) {
+                stage_headers[index as usize] = Some(ReplayStagePreview {
+                    score: stage.header.score,
+                    unknown_1b4: stage.header.unknown_1b4,
+                });
+            }
+        }
+        Some(Self {
+            header: replay.data,
+            path: path.to_owned(),
+            stage_headers,
+        })
     }
 
     pub fn from_header(header: DataHeader) -> Self {
-        Self { header }
+        Self {
+            header,
+            path: String::new(),
+            stage_headers: [None; 8],
+        }
+    }
+
+    pub fn has_stage(&self, stage: usize) -> bool {
+        stage < 8 && self.stage_headers[stage].is_some()
     }
 }
 

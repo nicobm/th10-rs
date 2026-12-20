@@ -90,6 +90,12 @@ text VMs with scale-in interpolation, proximity alpha fading tracks the player,
 death cautions and automatic entries are recorded, and hint mode 2 exports the
 regenerated auto hint file on exit.
 
+Front-end replay and replay-save screens are translated: replay slot loading
+(25 slots plus `replay/th10_ud????.rpy` extras), file selection with header
+metadata rows, stage selection with availability masking and per-stage score
+display, mode-12 replay launch state, replay slot previews, name-grid entry,
+replay saving/renaming and export of rounded row layouts.
+
 The pause/result controller is translated: in-game pause menu
 (resume/return/quit and confirmation dialog), game-over/complete transitions,
 high-score insertion into the shot profile table, ranking name entry,

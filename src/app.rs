@@ -250,6 +250,7 @@ impl GameManagerHost for GameRuntimeHost<'_> {
 struct RuntimeHost<'a> {
     anm: &'a mut AnmManager,
     audio: &'a mut Audio,
+    source: &'a Source,
     title_loaded: Option<LoadedId>,
     title_v_loaded: Option<LoadedId>,
     ascii_loaded: Option<LoadedId>,
@@ -339,6 +340,57 @@ impl FrontEndHost for RuntimeHost<'_> {
     fn selection_transition_started(&mut self) {}
 
     fn unlock_practice_records(&mut self) {}
+
+    fn load_replay_preview(
+        &mut self,
+        filename: &str,
+    ) -> Option<crate::core::result::ReplayPreview> {
+        let path = format!("replay/{filename}");
+        let raw = self
+            .source
+            .read_disk(&path)
+            .or_else(|| self.source.read(filename))?;
+        crate::core::result::ReplayPreview::from_archive(filename, &raw)
+    }
+
+    fn list_extra_replays(&mut self) -> Vec<String> {
+        let dir = self.source.dir.join("replay");
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.len() == 15 && name.starts_with("th10_ud") && name.ends_with(".rpy") {
+                    Some(name)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn ensure_selection_vm(&mut self) {}
+
+    fn trigger_stage_transition(&mut self, kind: i32, frames: i32) {
+        log::info!("front-end transition kind {kind} frames {frames}");
+    }
+
+    fn start_replay_playback(
+        &mut self,
+        filename: &str,
+        header: &crate::formats::replay::DataHeader,
+        stage: i32,
+    ) {
+        log::info!(
+            "replay selected: {filename} stage {stage} char {} shot {} diff {}",
+            header.character,
+            header.shot_type,
+            header.difficulty
+        );
+    }
 }
 
 
@@ -1227,6 +1279,7 @@ impl Running {
                     frontend,
                     anm,
                     audio,
+                    source,
                     input,
                     stats,
                     cfg,
@@ -1240,6 +1293,7 @@ impl Running {
                 let mut host = RuntimeHost {
                     anm,
                     audio,
+                    source,
                     title_loaded: *title_loaded,
                     title_v_loaded: *title_v_loaded,
                     ascii_loaded: *ascii_loaded,
@@ -1342,6 +1396,27 @@ impl Running {
             self.recorder.clear(crate::out::drawlist::Rect::FULL, [0, 0, 0, 255]);
             for layer in 0..20 {
                 self.anm.draw_layer(layer, &mut self.recorder);
+            }
+            if matches!(
+                self.frontend.screen,
+                crate::core::frontend::FrontEndScreen::Replay
+                    | crate::core::frontend::FrontEndScreen::ReplaySave
+            ) {
+                let rows = if self.frontend.screen
+                    == crate::core::frontend::FrontEndScreen::Replay
+                {
+                    self.frontend.draw_replay_rows()
+                } else {
+                    self.frontend.draw_replay_save_rows()
+                };
+                for row in rows {
+                    self.ascii_manager.color = row.color;
+                    self.ascii_manager.draw_shadow = row.shadow;
+                    self.ascii_manager.add_string(row.position, row.text);
+                }
+                self.ascii_manager.draw_strings_queue(&mut self.anm, &mut self.recorder);
+                self.ascii_manager.draw_shadow = false;
+                self.ascii_manager.color = 0xffff_ffff;
             }
             if let Some(mode) = self.game_requested {
                 self.recorder.draw_text(
