@@ -18,6 +18,7 @@ pub const HUD_HIGH_SCORE_SCRIPT_BASE: i32 = 10;
 pub const HUD_SCORE_SCRIPT_BASE: i32 = 20;
 pub const HUD_LIFE_SCRIPT_BASE: i32 = 30;
 pub const HUD_POWER_SCRIPT_BASE: i32 = 47;
+pub const HUD_FAITH_COUNTER_SCRIPT_BASE: i32 = 51;
 pub const HUD_BOSS_GAUGE_SEGMENT_SCRIPT_BASE: i32 = 0x5b;
 pub const HUD_BOSS_GAUGE_SCRIPT_BASE: i32 = 0x85;
 pub const HUD_SPELL_SCORE_SCRIPT_BASE: i32 = 58;
@@ -52,6 +53,7 @@ pub struct Hud {
     pub score_vms: [AnmVm; 10],
     pub life_vms: [AnmVm; 9],
     pub power_vms: [AnmVm; 4],
+    pub faith_vms: [AnmVm; 7],
     pub spell_score_vms: [AnmVm; 8],
     pub spell_count_vms: [AnmVm; 5],
     pub spell_countdown_vms: [AnmVm; 2],
@@ -96,6 +98,7 @@ impl Hud {
             score_vms: std::array::from_fn(|_| AnmVm::default()),
             life_vms: std::array::from_fn(|_| AnmVm::default()),
             power_vms: std::array::from_fn(|_| AnmVm::default()),
+            faith_vms: std::array::from_fn(|_| AnmVm::default()),
             spell_score_vms: std::array::from_fn(|_| AnmVm::default()),
             spell_count_vms: std::array::from_fn(|_| AnmVm::default()),
             spell_countdown_vms: std::array::from_fn(|_| AnmVm::default()),
@@ -207,6 +210,14 @@ impl Hud {
             for (i, vm) in self.power_vms.iter_mut().enumerate() {
                 *vm = AnmVm::default();
                 anm.load_script_ref(vm, loaded, HUD_POWER_SCRIPT_BASE + i as i32);
+            }
+            for (i, vm) in self.faith_vms.iter_mut().enumerate() {
+                *vm = AnmVm::default();
+                anm.load_script_ref(
+                    vm,
+                    loaded,
+                    HUD_FAITH_COUNTER_SCRIPT_BASE + i as i32,
+                );
             }
         }
         self.set_lives_display_count(game_state.lives);
@@ -718,6 +729,7 @@ impl Hud {
         game_state: &GameScoreState,
         globals: &EnemyGlobals,
         boss_present: bool,
+        player_position: Float3,
     ) {
         self.set_lives_display_count(game_state.lives);
         for vm in &mut self.life_vms {
@@ -726,6 +738,31 @@ impl Hud {
         for vm in &mut self.power_vms {
             Self::execute_vm(anm, vm);
         }
+        // `displayVms5` faith counter alt-state and five-digit sprites.
+        if self.gui_flags & 1 == 0 {
+            if player_position.y > 416.0 && player_position.x < -128.0 {
+                for vm in &mut self.faith_vms {
+                    vm.pending_interrupt = 3;
+                }
+                self.gui_flags |= 1;
+            }
+        } else if player_position.y < 400.0 || player_position.x > -112.0 {
+            for vm in &mut self.faith_vms {
+                vm.pending_interrupt = 2;
+            }
+            self.gui_flags &= !1;
+        }
+        let mut value = game_state.faith;
+        let mut divisor = 10000i32;
+        Self::execute_vm(anm, &mut self.faith_vms[0]);
+        for vm in self.faith_vms.iter_mut().take(6).skip(1) {
+            let digit = if divisor != 0 { value / divisor } else { 0 };
+            value %= divisor.max(1);
+            divisor /= 10;
+            let _ = anm.set_sprite(vm, digit + 0x1e);
+            Self::execute_vm(anm, vm);
+        }
+        Self::execute_vm(anm, &mut self.faith_vms[6]);
         for vm in &mut self.spell_countdown_vms {
             Self::execute_vm(anm, vm);
         }
@@ -782,6 +819,9 @@ impl Hud {
             anm.draw_external_vm(vm, rec);
         }
         for vm in &mut self.power_vms {
+            anm.draw_external_vm(vm, rec);
+        }
+        for vm in &mut self.faith_vms {
             anm.draw_external_vm(vm, rec);
         }
         if self.boss_gauge_displayed > 0.0 {
@@ -984,18 +1024,18 @@ mod tests {
             spell_seconds: 12,
             ..EnemyGlobals::default()
         };
-        hud.update_stage_elements(&mut anm, &state, &globals, true);
+        hud.update_stage_elements(&mut anm, &state, &globals, true, Float3::ZERO);
         assert!(hud.spell_countdown_visible);
         assert_eq!(hud.previous_spell_seconds, 12);
         assert_eq!(hud.spell_countdown_vms[0].pending_interrupt, 7);
         globals.spell_seconds = 10;
-        hud.update_stage_elements(&mut anm, &state, &globals, true);
+        hud.update_stage_elements(&mut anm, &state, &globals, true, Float3::ZERO);
         assert_eq!(hud.spell_countdown_vms[0].pending_interrupt, 8);
         globals.spell_seconds = 5;
-        hud.update_stage_elements(&mut anm, &state, &globals, true);
+        hud.update_stage_elements(&mut anm, &state, &globals, true, Float3::ZERO);
         assert_eq!(hud.spell_countdown_vms[1].pending_interrupt, 9);
         // No boss hides the countdown without updating previous.
-        hud.update_stage_elements(&mut anm, &state, &globals, false);
+        hud.update_stage_elements(&mut anm, &state, &globals, false, Float3::ZERO);
         assert!(!hud.spell_countdown_visible);
     }
 
@@ -1074,6 +1114,44 @@ mod tests {
         let boss = (Float3::ZERO, 100, 100, 2000, 0x10);
         hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss));
         assert!(!hud.boss_marker_visible);
+    }
+
+    #[test]
+    fn faith_counter_alt_state_follows_bottom_left_player_position() {
+        let mut anm = AnmManager::new();
+        let mut hud = Hud::new(None, None);
+        let mut state = GameScoreState::default();
+        state.faith = 12345;
+        hud.reset(&mut anm, &state);
+        let globals = EnemyGlobals::default();
+        // Inside the bottom-left corner -> show alt VMs and interrupt 3.
+        let player = Float3::new(-150.0, 430.0, 0.0);
+        hud.update_stage_elements(&mut anm, &state, &globals, false, player);
+        assert_ne!(hud.gui_flags & 1, 0);
+        assert!(hud.faith_vms.iter().all(|vm| vm.pending_interrupt == 3));
+        // Move out of the corner -> interrupt 2 and clear alt state.
+        let player = Float3::new(-100.0, 390.0, 0.0);
+        hud.update_stage_elements(&mut anm, &state, &globals, false, player);
+        assert_eq!(hud.gui_flags & 1, 0);
+        assert!(hud.faith_vms.iter().all(|vm| vm.pending_interrupt == 2));
+        // Edge conditions: y == 416 does not enter; y >416 and x < -128 does.
+        hud.gui_flags &= !1;
+        hud.update_stage_elements(
+            &mut anm,
+            &state,
+            &globals,
+            false,
+            Float3::new(-129.0, 416.0, 0.0),
+        );
+        assert_eq!(hud.gui_flags & 1, 0);
+        hud.update_stage_elements(
+            &mut anm,
+            &state,
+            &globals,
+            false,
+            Float3::new(-129.0, 416.5, 0.0),
+        );
+        assert_ne!(hud.gui_flags & 1, 0);
     }
 
 }

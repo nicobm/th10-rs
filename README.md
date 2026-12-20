@@ -71,7 +71,9 @@ dim/pulse overlays, linear/envelope screen shake driven by the shared RNG,
 stage fade-out spawning and ECL screen-effect shake events. The boss gauge
 and boss-position marker are live as well: target/displayed life bar
 smoothing, gauge marker colors from ECL, segment VMs, player-position hide
-phases and the warning marker VM driven by boss life thresholds. Spell-name
+phases and the warning marker VM driven by boss life thresholds. The
+bottom-left faith counter alt display (five digit sprites plus interrupt
+phases) is also wired. Spell-name
 text/panel VFX animations, GUI message/caption VMs, Ending and Result state
 machines, plus the remaining front-end screens
 (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
@@ -106,7 +108,7 @@ Translated so far:
   drift/expiry, digit sprite/alpha drawing), `Hud` (score/high-score digit VMs,
   rolling score/extends, life icons, power display, spell panel digits,
   countdown, bonus/miss notices, spell-timer bonus decay, boss gauge/marker
-  states), `SoundQueue`
+  states, bottom-left faith counter), `SoundQueue`
   (12-slot pan batching, cue definitions and volume scaling),
   `TransitionManager` (fade/pulse/dim/shake effect kinds, priority draw
   ordering, shake RNG and app screen-shake publication), and

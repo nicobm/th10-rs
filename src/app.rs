@@ -1038,6 +1038,7 @@ impl Running {
                 &frontend.game_state,
                 &enemy.globals,
                 boss_present,
+                player.draw_position,
             );
             for cue in std::mem::take(&mut hud.pending_sounds) {
                 sound_queue.queue_effect(cue, 0);
