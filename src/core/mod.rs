@@ -15,6 +15,7 @@ pub mod input;
 pub mod item;
 pub mod laser;
 pub mod player;
+pub mod popup;
 pub mod rng;
 pub mod stage;
 pub mod timer;

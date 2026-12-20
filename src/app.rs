@@ -17,7 +17,7 @@ use crate::audio::audio::Audio;
 use crate::core::anm::{AnmManager, F_DRAW_ENABLED, LoadedId};
 use crate::core::bomb::BombController;
 use crate::core::bullet::{BulletEvent, BulletManager};
-use crate::core::item::ItemManager;
+use crate::core::item::{ItemEvent, ItemManager};
 use crate::core::laser::{
     LaserEvent, LaserManager, StraightLaserRequest, TimedLaserRequest,
 };
@@ -31,6 +31,7 @@ use crate::core::game_manager::{
 use crate::core::enemy::{EnemyEvent, EnemyManager, EnemyWorld, load_ecl_database};
 use crate::core::input::{PAUSE, poll_input_frame};
 use crate::core::player::{Player, PlayerEvent};
+use crate::core::popup::PopupManager;
 use crate::core::rng::Rng;
 use crate::core::stage::Stage;
 use crate::formats::ecl::EclFile;
@@ -76,6 +77,7 @@ struct Running {
     title_v_loaded: Option<LoadedId>,
     ascii_loaded: Option<LoadedId>,
     bullet_loaded: Option<LoadedId>,
+    popups: PopupManager,
     frontend: FrontEndController,
     game_requested: Option<i32>,
     game: Option<GameSession>,
@@ -372,6 +374,7 @@ impl Running {
             .as_deref()
             .and_then(crate::core::input::parse_script)
             .map(|v| (v, 0usize));
+        let popups = PopupManager::new(ascii_loaded);
 
         Ok(Self {
             gfx,
@@ -395,6 +398,7 @@ impl Running {
             title_v_loaded,
             ascii_loaded,
             bullet_loaded,
+            popups,
             frontend: FrontEndController::new(),
             game_requested: None,
             game: None,
@@ -579,6 +583,7 @@ impl Running {
                 input,
                 stats,
                 quit,
+                popups,
                 ..
             } = self;
             let session = game.as_mut().expect("game session");
@@ -628,6 +633,7 @@ impl Running {
                 false,
             );
             stage.update(anm);
+            popups.update();
             player.update_with_bomb(
                 anm,
                 Some(&*enemy),
@@ -875,7 +881,17 @@ impl Running {
                 difficulty,
                 false,
             );
-            items.events.clear();
+            let item_events = std::mem::take(&mut items.events);
+            for event in item_events {
+                if let ItemEvent::ValuePopup {
+                    position,
+                    value,
+                    color,
+                } = event
+                {
+                    popups.emit_value_popup(position, value, color);
+                }
+            }
             anm.update_primary();
             anm.update_secondary();
             if let Some(mode) = session.pending_mode.take() {
@@ -967,6 +983,9 @@ impl Running {
             self.anm.draw_layer(15, &mut self.recorder);
             self.anm.draw_layer(16, &mut self.recorder);
             self.anm.draw_layer(19, &mut self.recorder);
+            let player_position = session.player.draw_position;
+            self.popups
+                .draw(&mut self.anm, &mut self.recorder, player_position);
             self.recorder.set_scissor(None);
             if let Some(descriptor) = stage_descriptor(session.stage_index) {
                 self.recorder.draw_text(

@@ -97,7 +97,9 @@ texture table entries and caches linear and point-filter bind groups.
   the exact D3D9 playfield bounds (`-192..192`, `-64..448`).
 - `ItemManager` keeps the original 150 normal + 2048 delayed ring layout and
   emits ordered HUD/sound events for popups, power display and pickups while
-  the GUI layer is still being translated.
+  the GUI layer is still being translated. `PopupManager` consumes the
+  `ValuePopup` events, maintains the 723-record/720-wrap pool and renders
+  drifting digit sprites from `ascii.anm` after the gameplay layers.
 - Player death/respawn, bomb input and shot/field-effect interactions publish
   ordered `PlayerEvent`s (item bursts, bullet/laser cancellation requests,
   spell-bonus invalidation, sound cues, power display updates, game-over); the
