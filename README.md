@@ -174,7 +174,10 @@ Translated so far:
   exact LZSS codec, `th10.cfg` (0x34 bytes), `scoreth10.dat` (7 CR records + ST
   tail, 110 spells), `.rpy` wire v5 replays, ANM v4/THTX, SCPT/ECL v1,
   `.std` stage data, `.sht` player option data, `thbgm.fmt` tracks.
-- **Core (`src/core`)** — TH10 RNG, pinned x87-style fmath/interpolation,
+- **Core (`src/core`)** — TH10 supervisor mode graph (`Supervisor`/
+  `UpdateGameMode` transitions for startup, front-end, game, replay launch,
+  next/continue/restart stage, ending/ending return and quit with exact owner
+  actions), TH10 RNG, pinned x87-style fmath/interpolation,
   input binding sets and `PollInputFrame` repeat/edge rules, configuration,
   priority chain scheduler, ANM VM + render manager (all opcodes, 2D draw paths,
   interpolation objects, child VMs, draw layers), ECL VM (tagged stack, frames,
@@ -308,6 +311,7 @@ th10-rs/
 │   │   ├── message.rs          # Stage dialogue .msg VM/interpreter
 │   │   ├── replay_runtime.rs   # Replay record/playback stage runtime
 │   │   ├── ending.rs           # Ending script VM / text / unlocks
+│   │   ├── supervisor.rs       # Main supervisor mode transition graph
 │   │   ├── hint.rs             # Hint overlay parser/runtime/exporter
 │   │   ├── result.rs           # Pause/result menu state machine
 │   │   ├── hud.rs              # Score/lives/power HUD embedded VMs

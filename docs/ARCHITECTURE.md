@@ -116,6 +116,11 @@ texture table entries and caches linear and point-filter bind groups.
   Spell starts also create the ascii panel frames, bullet panel/effect VMs,
   child duration values and stage-specific animation VMs; spell-panel effects
   smooth toward the boss position and stop on SpellEnd.
+- `Supervisor` models `MainSupervisorView::UpdateGameMode`: numeric modes and
+  owner actions are emitted as a `SupervisorStep` so the shell can apply
+  create/delete/select-stage/release operations in order; mode 12 rewrites to
+  mode 7 with initialization mode 1 and mode 15's unknown-previous path keeps
+  the native goto-finish behavior.
 - `ReplayRuntime` wraps the wire-format `Replay` with the original stage
   lifecycle: record mode allocates stage frame buffers and snapshots
   score/RNG/timer/rank/lives/rank-reset header values plus player position,
