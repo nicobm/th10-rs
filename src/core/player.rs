@@ -8,9 +8,10 @@ use crate::core::anm::{
     AnmVm, AnmManager, LoadedId, F_DRAW_ENABLED, F_USE_SECONDARY_COLOR, F_VISIBLE,
 };
 use crate::core::fmath;
-use crate::core::enemy::EnemyManager;
+use crate::core::bomb::BombController;
+use crate::core::enemy::{EnemyGlobals, EnemyManager};
 use crate::core::game_state::GameScoreState;
-use crate::core::input::{FOCUS, SHOT};
+use crate::core::input::{BOMB, FOCUS, SHOT};
 use crate::core::timer::{Timer, anm_game_speed, set_anm_game_speed};
 use crate::core::types::{Color, Float3};
 use crate::formats::sht::{PlayerOptionData, ShotDescriptor};
@@ -295,6 +296,7 @@ pub enum PlayerEvent {
         mode: i32,
     },
     SoundSample(i32),
+    SoundCue { cue: i32, position_x: f32 },
     PowerDisplay { value: i32, percent: i32 },
     InvalidateSpellBonus,
     GameOver,
@@ -1303,6 +1305,11 @@ impl Player {
     fn update_state2(&mut self, mgr: &mut AnmManager, game_state: &mut GameScoreState) {
         if self.update_timer1.current == 3 {
             game_state.power = (i32::from(game_state.power) - 64).max(0) as i16;
+            let power = i32::from(game_state.power);
+            self.events.push(PlayerEvent::PowerDisplay {
+                value: power / 20,
+                percent: ((power % 20) * 100) / 20,
+            });
             let angle_to_target = {
                 let target = Float3::new(0.0, self.draw_position.y - 224.0, 0.0);
                 angle_between(self.draw_position, target)
@@ -1420,32 +1427,100 @@ impl Player {
         character: i32,
         shot_type: i32,
     ) -> i32 {
-        let mut run_state1 = false;
+        self.update_with_bomb(
+            mgr,
+            enemy_manager,
+            None,
+            None,
+            input,
+            game_state,
+            character,
+            shot_type,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_bomb(
+        &mut self,
+        mgr: &mut AnmManager,
+        enemy_manager: Option<&EnemyManager>,
+        mut bomb: Option<&mut BombController>,
+        globals: Option<&EnemyGlobals>,
+        input: u16,
+        game_state: &mut GameScoreState,
+        character: i32,
+        shot_type: i32,
+    ) -> i32 {
+        // Lexical case order matches the original jump table: 0, 1, 4, 2, 3.
+        let mut state1_frame = false;
         match self.runtime_state {
             0 => {
                 self.update_state0();
                 if self.update_timer1.current >= 60 {
                     self.runtime_state = 1;
                     self.update_timer1.set_current(0);
-                    run_state1 = true;
+                    state1_frame = true;
                 }
             }
-            1 => run_state1 = true,
+            1 => state1_frame = true,
             4 => {
                 if self.update_timer1.current >= 8 {
                     self.transition_to_state2(mgr, game_state);
                     self.update_state2(mgr, game_state);
+                } else if let Some(bomb_ref) = bomb.as_mut()
+                    && bomb_ref.mode == 0
+                    && (i32::from(game_state.power) / 20) != 0
+                    && input & BOMB != 0
+                {
+                    self.update_timer1.set_current(0x3c);
+                    self.highlight_timer.set_current(200);
+                    bomb_ref.start_power_transition(
+                        mgr,
+                        self.draw_position,
+                        game_state,
+                        globals,
+                        &mut self.events,
+                    );
+                    game_state.power = i16::from(game_state.power).wrapping_sub(20);
+                    self.rebuild_options(mgr, game_state.power);
+                    self.runtime_state = 1;
                 }
             }
             2 => self.update_state2(mgr, game_state),
             3 => {
-                if self.update_timer1.current == 15 {
+                if self.update_timer1.current != 4 && self.update_timer1.current == 15 {
                     self.events.push(PlayerEvent::CancelAllBullets { mode: 1 });
                 }
             }
             _ => {}
         }
-        if self.runtime_state == 1 && run_state1 {
+
+        if state1_frame {
+            if let Some(bomb_ref) = bomb.as_mut()
+                && bomb_ref.mode == 0
+                && (i32::from(game_state.power) / 20) != 0
+                && input & BOMB != 0
+            {
+                self.highlight_timer.set_current(0x10e);
+                bomb_ref.start_power_transition(
+                    mgr,
+                    self.draw_position,
+                    game_state,
+                    globals,
+                    &mut self.events,
+                );
+                game_state.power = i16::from(game_state.power).wrapping_sub(20);
+                self.rebuild_options(mgr, game_state.power);
+                let power = i32::from(game_state.power);
+                self.events.push(PlayerEvent::PowerDisplay {
+                    value: power / 20,
+                    percent: ((power % 20) * 100) / 20,
+                });
+                game_state.decay_faith(3000);
+            }
+            if self.update_timer1.current < 30 {
+                self.events.push(PlayerEvent::CancelAllBullets { mode: 0 });
+            }
             self.update_movement_and_options(mgr, input, character, shot_type);
         }
         self.update_player_effects();
@@ -1486,14 +1561,34 @@ impl Player {
 
     /// `Player::DamageTargetView::CalculateDamageToTarget` (0x428630).
     /// Tests active shots against the target's planar box, switches ordinary
-    /// shots to their impact animation and accumulates damage. Field-effect
-    /// rows and auxiliary gates are not translated yet.
+    /// shots to their impact animation, spawns type-2 effect rows and adds
+    /// field-effect row damage. The auxiliary gate contribution is pending its
+    /// owning subsystem.
     pub fn calculate_damage_to_target(
         &mut self,
         mgr: &mut AnmManager,
         game_state: &mut GameScoreState,
         target_position: Float3,
         target_size: crate::core::types::Float2,
+    ) -> i32 {
+        self.calculate_damage_to_target_with_bomb(
+            mgr,
+            game_state,
+            target_position,
+            target_size,
+            None,
+            None,
+        )
+    }
+
+    pub fn calculate_damage_to_target_with_bomb(
+        &mut self,
+        mgr: &mut AnmManager,
+        game_state: &mut GameScoreState,
+        target_position: Float3,
+        target_size: crate::core::types::Float2,
+        bomb: Option<&BombController>,
+        globals: Option<&EnemyGlobals>,
     ) -> i32 {
         if self.update_timer1.current == self.update_timer1.previous {
             return 0;
@@ -1575,6 +1670,15 @@ impl Player {
                     i32::from(descriptor.damage) / 3,
                 );
             }
+        }
+        if let (Some(bomb), Some(globals)) = (bomb, globals) {
+            let contribution = bomb.get_damage_at_position(
+                target_position,
+                globals,
+                self.character,
+                game_state.unknown10 != 0,
+            );
+            damage = damage.wrapping_add(contribution);
         }
         for row in self.effect_rows.iter_mut().take(32) {
             if row.motion.active_flags & 1 == 0 {
@@ -2207,6 +2311,109 @@ mod tests {
         player.events.clear();
         player.update(&mut mgr, None, 0, &mut score, 0, 0);
         assert!(player.events.iter().any(|e| matches!(e, PlayerEvent::GameOver)));
+    }
+
+    #[test]
+    fn state1_bomb_consumes_power_decays_faith_and_clears_bullets() {
+        let mut mgr = AnmManager::new();
+        let mut player = Player::new(fixture_sht(0), 0, 0, 100);
+        player.update_timer1.set_current(5);
+        player.update_timer1.previous = 4;
+        let mut score = GameScoreState {
+            character: 0,
+            power: 100,
+            faith: 8000,
+            rank: 0,
+            ..GameScoreState::default()
+        };
+        let mut bomb = BombController::new(None);
+        player.events.clear();
+        player.update_with_bomb(
+            &mut mgr,
+            None,
+            Some(&mut bomb),
+            None,
+            BOMB,
+            &mut score,
+            0,
+            0,
+        );
+        assert_eq!(bomb.mode, 1);
+        assert_eq!(bomb.collision_radius, 32.0);
+        assert_eq!(score.power, 80);
+        assert_eq!(score.faith, 7700);
+        assert_eq!(score.rank, -128);
+        assert_eq!(player.highlight_timer.current, 0x10d);
+        assert!(player
+            .events
+            .iter()
+            .any(|e| matches!(e, PlayerEvent::PowerDisplay { value: 4, .. })));
+        // State1 timer < 30 publishes a direct respawn-style clear each frame.
+        assert!(player
+            .events
+            .iter()
+            .any(|e| matches!(e, PlayerEvent::CancelAllBullets { mode: 0 })));
+        // Once the state1 timer has reached 30 no further clear request is sent.
+        player.update_timer1.set_current(35);
+        player.events.clear();
+        let mut second_bomb = BombController::new(None);
+        second_bomb.mode = 1;
+        player.update_with_bomb(
+            &mut mgr,
+            None,
+            Some(&mut second_bomb),
+            None,
+            0,
+            &mut score,
+            0,
+            0,
+        );
+        assert!(!player
+            .events
+            .iter()
+            .any(|e| matches!(e, PlayerEvent::CancelAllBullets { .. })));
+    }
+
+    #[test]
+    fn state4_bomb_input_recovers_to_state1_without_faith_decay() {
+        let mut mgr = AnmManager::new();
+        let mut player = Player::new(fixture_sht(0), 0, 0, 100);
+        player.runtime_state = 4;
+        player.update_timer1.set_current(0);
+        let mut score = GameScoreState {
+            character: 0,
+            power: 100,
+            faith: 8000,
+            rank: 0,
+            ..GameScoreState::default()
+        };
+        let mut bomb = BombController::new(None);
+        player.events.clear();
+        player.update_with_bomb(
+            &mut mgr,
+            None,
+            Some(&mut bomb),
+            None,
+            BOMB,
+            &mut score,
+            0,
+            0,
+        );
+        assert_eq!(bomb.mode, 1);
+        assert_eq!(player.runtime_state, 1);
+        assert_eq!(player.highlight_timer.current, 199);
+        assert_eq!(score.power, 80);
+        assert_eq!(score.faith, 8000);
+        // StartPowerTransition emits the pre-decrement display (power 100 -> 5);
+        // state 4 does not emit a post-decrement display.
+        assert!(player
+            .events
+            .iter()
+            .any(|e| matches!(e, PlayerEvent::PowerDisplay { value: 5, .. })));
+        assert!(!player
+            .events
+            .iter()
+            .any(|e| matches!(e, PlayerEvent::PowerDisplay { value: 4, .. })));
     }
 
 }

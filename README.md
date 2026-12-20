@@ -48,9 +48,13 @@ items, gravity/attraction, focused/unfocused collection boxes, pickup rewards
 and item VM rendering are active. The player combat state machine now covers
 hit/death transitions, respawn rise/state 0, invulnerability timers, field
 effect rows, shot tracking/option-origin callbacks and death item bursts.
-Lasers, the bomb controller, Gui popups/HUD, Ending and Result state machines,
-plus the remaining front-end screens (Replay, Practice, Music Room, Score
-Entry, Replay Save), are the next translation phase. Without title ANMs the app keeps a diagnostic
+The bomb/power-transition controller is now wired as well: bomb input consumes
+power, updates the power display and faith, spawns the bomb VM (including the
+special spell scripts), drifts/cancels enemy bullets around the expanding
+radius and contributes auxiliary bomb damage to enemies. Lasers, Gui
+popups/HUD, Ending and Result state machines, plus the remaining front-end
+screens (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
+translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
 mapping against the C++ source.
 
@@ -73,7 +77,9 @@ Translated so far:
   motion/interpolation, callbacks, patterns/drops/boss-spell dispatcher),
   `BulletManager` (pool, spawn patterns, transform program, collisions,
   cancellation and draw buckets), `ItemManager` (150 normal + 2048 delayed
-  pool, attraction/pickup rewards, item VMs), and `FrontEndController` (cursor, main menu, options, key config,
+  pool, attraction/pickup rewards, item VMs), `BombController`
+  (power-transition input, bomb VM lifecycle, auxiliary bullet cancellation
+  and damage), and `FrontEndController` (cursor, main menu, options, key config,
   difficulty/character/shot type/stage selection, score profile helpers).
 - **Platform** — Wayland-only `winit` window/input, `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
@@ -159,6 +165,7 @@ th10-rs/
 │   │   ├── game_manager.rs     # GameManager state, stage descriptors
 │   │   ├── game_state.rs       # GameScoreState (score/faith/power/rank)
 │   │   ├── player.rs           # Player movement/options/shots/damage
+│   │   ├── bomb.rs             # Bomb / power-transition controller
 │   │   ├── enemy.rs            # Enemy manager/runtime + ECL host
 │   │   ├── bullet.rs           # Enemy bullet pool/transforms/cancellation
 │   │   ├── item.rs             # Item pool/attraction/pickup/rewards

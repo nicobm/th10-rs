@@ -15,6 +15,7 @@ use std::time::Instant;
 
 use crate::audio::audio::Audio;
 use crate::core::anm::{AnmManager, F_DRAW_ENABLED, LoadedId};
+use crate::core::bomb::BombController;
 use crate::core::bullet::{BulletEvent, BulletManager};
 use crate::core::item::ItemManager;
 use crate::core::config::Config;
@@ -85,6 +86,7 @@ struct GameSession {
     enemy: EnemyManager,
     bullets: BulletManager,
     items: ItemManager,
+    bomb: BombController,
     pending_mode: Option<i32>,
     transition_effects: Vec<(i32, i32)>,
 }
@@ -95,6 +97,7 @@ struct GameRuntimeHost<'a> {
     enemy: &'a mut EnemyManager,
     bullets: &'a mut BulletManager,
     items: &'a mut ItemManager,
+    bomb: &'a mut BombController,
     anm: &'a mut AnmManager,
     audio: &'a mut Audio,
     stats: &'a mut Statistics,
@@ -117,12 +120,14 @@ impl GameManagerHost for GameRuntimeHost<'_> {
         self.player
             .reset_for_stage(self.anm, self.power, self.character, self.shot_type);
         self.items.reset();
+        self.bomb.reset(self.anm);
         let camera = self.stage.camera;
         let mut world = EnemyWorld {
             anm: self.anm,
             player: self.player,
             score: game_state,
             camera: Some(camera),
+            bomb: Some(&*self.bomb),
         };
         self.enemy.reset_stage(&mut world);
     }
@@ -501,6 +506,7 @@ impl Running {
         let enemy = EnemyManager::new(db, resources);
         let bullets = BulletManager::new(self.bullet_loaded);
         let items = ItemManager::new(self.bullet_loaded);
+        let bomb = BombController::new(self.bullet_loaded);
 
         let mut manager = GameManager::new(0, stage_index);
         manager.finish_initialize(true);
@@ -520,6 +526,7 @@ impl Running {
             enemy,
             bullets,
             items,
+            bomb,
             pending_mode: None,
             transition_effects: Vec::new(),
         });
@@ -556,6 +563,7 @@ impl Running {
                 enemy,
                 bullets,
                 items,
+                bomb,
                 pending_mode,
                 transition_effects,
                 ..
@@ -566,6 +574,7 @@ impl Running {
                 enemy,
                 bullets,
                 items,
+                bomb,
                 anm,
                 audio,
                 stats,
@@ -584,9 +593,11 @@ impl Running {
                 false,
             );
             stage.update(anm);
-            player.update(
+            player.update_with_bomb(
                 anm,
                 Some(&*enemy),
+                Some(bomb),
+                Some(&enemy.globals),
                 input.current,
                 &mut frontend.game_state,
                 character,
@@ -627,9 +638,18 @@ impl Running {
                     }
                     PlayerEvent::InvalidateSpellBonus => enemy.invalidate_spell_bonus(),
                     PlayerEvent::GameOver => log::info!("player game over requested"),
-                    PlayerEvent::SoundSample(_) | PlayerEvent::PowerDisplay { .. } => {}
+                    PlayerEvent::SoundSample(_)
+                    | PlayerEvent::SoundCue { .. }
+                    | PlayerEvent::PowerDisplay { .. } => {}
                 }
             }
+            bomb.update(
+                anm,
+                bullets,
+                player,
+                &frontend.game_state,
+                &enemy.globals,
+            );
             let camera = stage.camera;
             {
                 let mut enemy_world = EnemyWorld {
@@ -637,6 +657,7 @@ impl Running {
                     player,
                     score: &mut frontend.game_state,
                     camera: Some(camera),
+                    bomb: Some(&*bomb),
                 };
                 enemy.update(&mut enemy_world);
             }

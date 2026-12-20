@@ -18,6 +18,7 @@ use crate::core::anm::{
     AnmManager, F_DRAW_ENABLED, F_UPDATE_ROTATION, F_USE_SECONDARY_COLOR, Float2Interpolation,
     Float3Interpolation, LoadedId,
 };
+use crate::core::bomb::BombController;
 use crate::core::ecl::{CodePtr, EclHost, EclVmContext};
 use crate::core::fmath;
 use crate::core::game_state::GameScoreState;
@@ -585,6 +586,7 @@ pub struct EnemyWorld<'a> {
     pub player: &'a mut Player,
     pub score: &'a mut GameScoreState,
     pub camera: Option<StageCamera>,
+    pub bomb: Option<&'a BombController>,
 }
 
 pub struct EnemyManager {
@@ -1075,11 +1077,13 @@ fn enemy_runtime_update(
 
     enemy.flags &= !0x2000;
     if enemy.flags & 0x11 == 0 {
-        let mut damage = world.player.calculate_damage_to_target(
+        let mut damage = world.player.calculate_damage_to_target_with_bomb(
             world.anm,
             world.score,
             enemy.world_motion.position,
             Float2::new(enemy.damage_hitbox.x, enemy.damage_hitbox.y),
+            world.bomb,
+            Some(&manager.globals),
         );
         if world.player.runtime_state == 2 || world.player.runtime_state == 0 {
             damage /= 5;
@@ -3370,6 +3374,7 @@ mod tests {
             player,
             score,
             camera: None,
+            bomb: None,
         }
     }
 

@@ -1155,8 +1155,9 @@ impl BulletManager {
         }
     }
 
-    /// Player respawn/state-0 sweep: cancel active bullets whose
-    /// `cancelBehavior` is zero via `EnemyCancelBulletRecord`.
+    /// Direct `EnemyCancelBulletRecord` sweep used by player respawn/state
+    /// transitions: cancels every active state 1/2 bullet (including
+    /// `cancelBehavior != 0`) and spawns no items.
     pub fn cancel_all_bullets_for_respawn(&mut self, anm: &mut AnmManager, player: &mut Player) {
         let bullet_anm = self.bullet_anm;
         let events = &mut self.events;
@@ -1167,7 +1168,7 @@ impl BulletManager {
             events,
         };
         for bullet in self.bullets.iter_mut().take(BULLET_POOL_SIZE) {
-            if bullet.state == 0 || bullet.state == 3 || bullet.cancel_behavior != 0 {
+            if bullet.state == 0 || bullet.state == 3 {
                 continue;
             }
             cancel_bullet_record(bullet, &mut ctx);

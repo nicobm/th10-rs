@@ -44,9 +44,10 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
    resources (`enemy.anm`, `stgenmNN.anm`) are loaded into slots 9.., the
    player ANM/`.sht` is loaded into slot 8, the stage BGM starts, and
    `GameManager` drives the stage timer/object VMs. Each gameplay frame runs
-   `GameManager` → stage update → player update → enemy runtime/ECL update →
-   enemy firing/cancel/drop event dispatch into the bullet/item pools → bullet
-   update → item update → ANM primary/secondary updates. Mode 3 exits cleanly;
+   `GameManager` → stage update → player update → player event dispatch →
+   bomb update → enemy runtime/ECL update (receiving the bomb for auxiliary
+   damage) → enemy firing/cancel/drop event dispatch into the bullet/item pools
+   → bullet update → item update → ANM primary/secondary updates. Mode 3 exits cleanly;
    a failed stage load falls back to the mode-7 placeholder.
 3. The frame is emitted into a `Recorder` (`Clear`, `Quad`, `Text`) — the front
    end draws ANM layers 0..19 from `title.anm`/`title_v.anm`; in a stage the
@@ -94,7 +95,10 @@ texture table entries and caches linear and point-filter bind groups.
 - `ItemManager` keeps the original 150 normal + 2048 delayed ring layout and
   emits ordered HUD/sound events for popups, power display and pickups while
   the GUI layer is still being translated.
-- Player death/respawn and shot/field-effect interactions publish ordered
-  `PlayerEvent`s (item bursts, bullet cancellation requests, spell-bonus
-  invalidation, sound cues, game-over); the app forwards them to the item and
-  bullet managers before the enemy update of the same frame.
+- Player death/respawn, bomb input and shot/field-effect interactions publish
+  ordered `PlayerEvent`s (item bursts, bullet cancellation requests,
+  spell-bonus invalidation, sound cues, power display updates, game-over); the
+  app forwards them to the item/bullet/enemy managers before the enemy update of
+  the same frame. `BombController` mirrors the original 0x48-byte owner and is
+  also passed read-only into enemy damage resolution for the auxiliary
+  `GetDamageAtPosition` contribution.
