@@ -107,6 +107,10 @@ texture table entries and caches linear and point-filter bind groups.
   update the power display sprites. After the item update, the spell-panel
   slice ticks `EnemyGlobals.spell_timer`, decays the bonus, updates count/capture
   digits, and advances spell-countdown HUD state from enemy callback seconds.
+- `SoundQueue` mirrors the global `SoundPlayerView` 12-slot queue: enemy,
+  bullet, laser, item, player and HUD sound events are queued in event order
+  with DirectSound-style pan samples, flushed at the end of the gameplay step
+  through the recovered 47-entry cue table and played on the Pulse mixer.
 - Player death/respawn, bomb input and shot/field-effect interactions publish
   ordered `PlayerEvent`s (item bursts, bullet/laser cancellation requests,
   spell-bonus invalidation, sound cues, power display updates, game-over); the

@@ -65,6 +65,7 @@ pub struct Hud {
     pub spell_seconds: i32,
     pub previous_spell_seconds: i32,
     pub initialized: bool,
+    pub pending_sounds: Vec<i32>,
 }
 
 impl Hud {
@@ -95,6 +96,7 @@ impl Hud {
             spell_seconds: -1,
             previous_spell_seconds: -1,
             initialized: false,
+            pending_sounds: Vec::new(),
         }
     }
 
@@ -463,7 +465,10 @@ impl Hud {
             if let Some(&threshold) = thresholds.get(index)
                 && self.displayed_score >= threshold
             {
-                game_state.add_lives(1);
+                let extended = game_state.add_lives(1);
+                if extended {
+                    self.pending_sounds.push(0x2c);
+                }
                 self.extend_index = self.extend_index.wrapping_add(1);
                 self.set_lives_display_count(game_state.lives);
             }
@@ -498,10 +503,12 @@ impl Hud {
                     for vm in &mut self.spell_countdown_vms {
                         vm.pending_interrupt = 9;
                     }
+                    self.pending_sounds.push(0x24);
                 } else if self.spell_seconds <= 10 {
                     for vm in &mut self.spell_countdown_vms {
                         vm.pending_interrupt = 8;
                     }
+                    self.pending_sounds.push(0x1b);
                 }
             } else if self.spell_seconds > self.previous_spell_seconds {
                 for vm in &mut self.spell_countdown_vms {

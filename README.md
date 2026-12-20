@@ -63,9 +63,12 @@ fades/renders them by distance to the player. The core HUD is live on
 power/percent sprites use the original embedded script ranges. Spell-card
 state is also active: spell bonus decay after 300 frames, capture/attempt
 statistics updates, embedded spell score/count digits, countdown digits with
-warning interrupts, and bonus/miss score-notice VMs. Boss gauge, spell-name
-text/panel VFX animations, GUI message/caption VMs, Ending and Result state
-machines, plus the remaining front-end screens
+warning interrupts, and bonus/miss score-notice VMs. Gameplay sound events
+now flow through the 12-slot original sound queue (47 cue definitions with
+sample/volume/lifetime mapping and world-X pan quantization) and are mixed on
+the Pulse output. Boss gauge, spell-name text/panel VFX animations, GUI
+message/caption VMs, Ending and Result state machines, plus the remaining
+front-end screens
 (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
 translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
@@ -97,7 +100,8 @@ Translated so far:
   embedded beam/tip VMs), `PopupManager` (723-record value-popup pool,
   drift/expiry, digit sprite/alpha drawing), `Hud` (score/high-score digit VMs,
   rolling score/extends, life icons, power display, spell panel digits,
-  countdown, bonus/miss notices and spell-timer bonus decay), and
+  countdown, bonus/miss notices and spell-timer bonus decay), `SoundQueue`
+  (12-slot pan batching, cue definitions and volume scaling), and
   `FrontEndController` (cursor, main menu, options, key config,
   difficulty/character/shot type/stage selection, score profile helpers).
 - **Platform** — Wayland-only `winit` window/input, `wgpu` 30 Vulkan 640×480
@@ -191,6 +195,7 @@ th10-rs/
 │   │   ├── laser.rs            # Enemy laser manager/commands/cancellation
 │   │   ├── popup.rs            # Item value popup records + sprite digits
 │   │   ├── hud.rs              # Score/lives/power HUD embedded VMs
+│   │   ├── sound.rs            # Sound cue definitions + 12-slot SE queue
 │   │   ├── input.rs            # PollInputFrame / InputBindingSet / repeat
 │   │   ├── rng.rs, fmath.rs, timer.rs, types.rs, chain.rs, config.rs
 │   ├── formats/                # pure parsers/writers, byte slices only

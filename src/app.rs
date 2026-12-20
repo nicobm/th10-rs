@@ -34,6 +34,7 @@ use crate::core::input::{PAUSE, poll_input_frame};
 use crate::core::player::{Player, PlayerEvent};
 use crate::core::popup::PopupManager;
 use crate::core::rng::Rng;
+use crate::core::sound::SoundQueue;
 use crate::core::stage::Stage;
 use crate::formats::ecl::EclFile;
 use crate::formats::score::Statistics;
@@ -80,6 +81,7 @@ struct Running {
     front_loaded: Option<LoadedId>,
     bullet_loaded: Option<LoadedId>,
     popups: PopupManager,
+    sound_queue: SoundQueue,
     frontend: FrontEndController,
     game_requested: Option<i32>,
     game: Option<GameSession>,
@@ -126,11 +128,12 @@ fn route_laser_events(
     items: &mut ItemManager,
     anm: &mut AnmManager,
     power: i16,
+    sound_queue: &mut SoundQueue,
 ) {
     let events = std::mem::take(&mut lasers.events);
     for event in events {
-        if let LaserEvent::ItemSpawn { position } = event {
-            items.spawn(
+        match event {
+            LaserEvent::ItemSpawn { position } => items.spawn(
                 anm,
                 power,
                 position,
@@ -138,7 +141,11 @@ fn route_laser_events(
                 u32::MAX,
                 -crate::core::fmath::PI * 0.5,
                 0.6,
-            );
+            ),
+            LaserEvent::SoundSample(id) => sound_queue.queue_effect(id, 0),
+            LaserEvent::SoundCue { cue, position_x } => {
+                sound_queue.queue_cue(cue, position_x)
+            }
         }
     }
 }
@@ -387,6 +394,7 @@ impl Running {
             .and_then(crate::core::input::parse_script)
             .map(|v| (v, 0usize));
         let popups = PopupManager::new(ascii_loaded);
+        let sound_queue = SoundQueue::new();
 
         Ok(Self {
             gfx,
@@ -412,6 +420,7 @@ impl Running {
             front_loaded,
             bullet_loaded,
             popups,
+            sound_queue,
             frontend: FrontEndController::new(),
             game_requested: None,
             game: None,
@@ -599,6 +608,7 @@ impl Running {
                 stats,
                 quit,
                 popups,
+                sound_queue,
                 ..
             } = self;
             let session = game.as_mut().expect("game session");
@@ -649,6 +659,9 @@ impl Running {
                 input.current,
                 false,
             );
+            for cue in std::mem::take(&mut hud.pending_sounds) {
+                sound_queue.queue_effect(cue, 0);
+            }
             stage.update(anm);
             popups.update();
             player.update_with_bomb(
@@ -707,10 +720,19 @@ impl Running {
                     PlayerEvent::PowerDisplay { value, percent } => {
                         hud.update_power_display(anm, value, percent);
                     }
-                    PlayerEvent::SoundSample(_) | PlayerEvent::SoundCue { .. } => {}
+                    PlayerEvent::SoundSample(id) => sound_queue.queue_effect(id, 0),
+                    PlayerEvent::SoundCue { cue, position_x } => {
+                        sound_queue.queue_cue(cue, position_x);
+                    }
                 }
             }
-            route_laser_events(lasers, items, anm, frontend.game_state.power);
+            route_laser_events(
+                lasers,
+                items,
+                anm,
+                frontend.game_state.power,
+                sound_queue,
+            );
             bomb.update(
                 anm,
                 bullets,
@@ -719,7 +741,13 @@ impl Running {
                 &frontend.game_state,
                 &enemy.globals,
             );
-            route_laser_events(lasers, items, anm, frontend.game_state.power);
+            route_laser_events(
+                lasers,
+                items,
+                anm,
+                frontend.game_state.power,
+                sound_queue,
+            );
             enemy.sync_laser_allocator(lasers.lasers.len(), lasers.next_id);
             let camera = stage.camera;
             {
@@ -847,10 +875,12 @@ impl Running {
                     EnemyEvent::SpellStart { id, name, .. } => {
                         stats.note_spell_attempt(record_index, id, &name);
                         hud.begin_spell(anm);
+                        sound_queue.queue_effect(14, 0);
                     }
                     EnemyEvent::SpellBonus { score } => {
                         stats.note_spell_capture(record_index, enemy.globals.spell_id);
                         hud.show_spell_notice(anm, Some(score));
+                        sound_queue.queue_effect(45, 0);
                         spell_captured = true;
                     }
                     EnemyEvent::SpellEnd => {
@@ -877,26 +907,40 @@ impl Running {
                             magnitude,
                         );
                     }
+                    EnemyEvent::Sound { cue, position_x } => {
+                        sound_queue.queue_cue(cue, position_x);
+                    }
                     _ => {}
                 }
             }
-            route_laser_events(lasers, items, anm, frontend.game_state.power);
+            route_laser_events(
+                lasers,
+                items,
+                anm,
+                frontend.game_state.power,
+                sound_queue,
+            );
             let boss_position = enemy.boss_position();
             let enemy_primary = enemy.primary_resource();
             lasers.update(anm, player, boss_position, enemy_primary, false);
-            route_laser_events(lasers, items, anm, frontend.game_state.power);
+            route_laser_events(
+                lasers,
+                items,
+                anm,
+                frontend.game_state.power,
+                sound_queue,
+            );
             bullets.update(anm, player);
             let bullet_events = std::mem::take(&mut bullets.events);
             for event in bullet_events {
-                if let BulletEvent::ItemSpawn {
-                    position,
-                    kind,
-                    color,
-                    angle,
-                    magnitude,
-                } = event
-                {
-                    items.spawn(
+                match event {
+                    BulletEvent::ItemSpawn {
+                        position,
+                        kind,
+                        color,
+                        angle,
+                        magnitude,
+                    } => items.spawn(
                         anm,
                         frontend.game_state.power,
                         position,
@@ -904,7 +948,11 @@ impl Running {
                         color,
                         angle,
                         magnitude,
-                    );
+                    ),
+                    BulletEvent::SoundSample(id) => sound_queue.queue_effect(id, 0),
+                    BulletEvent::SoundCue { cue, position_x } => {
+                        sound_queue.queue_cue(cue, position_x);
+                    }
                 }
             }
             let difficulty = frontend.game_state.difficulty;
@@ -927,7 +975,10 @@ impl Running {
                     ItemEvent::PowerDisplay { value, percent } => {
                         hud.update_power_display(anm, value, percent);
                     }
-                    ItemEvent::SoundCue { .. } | ItemEvent::SoundSample(_) => {}
+                    ItemEvent::SoundCue { cue, position_x } => {
+                        sound_queue.queue_cue(cue, position_x);
+                    }
+                    ItemEvent::SoundSample(id) => sound_queue.queue_effect(id, 0),
                 }
             }
             let spell_id = enemy.globals.spell_id;
@@ -953,8 +1004,14 @@ impl Running {
                 &enemy.globals,
                 boss_present,
             );
+            for cue in std::mem::take(&mut hud.pending_sounds) {
+                sound_queue.queue_effect(cue, 0);
+            }
             anm.update_primary();
             anm.update_secondary();
+            for played in sound_queue.flush(100) {
+                audio.play_se(played.source, played.pan, played.volume);
+            }
             if let Some(mode) = session.pending_mode.take() {
                 log::info!("stage requested mode {mode}");
                 if mode == 4 {
