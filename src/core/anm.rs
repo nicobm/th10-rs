@@ -1321,17 +1321,17 @@ impl AnmManager {
     }
 
     /// Reference form of [`Self::start_loaded_script`] (`AnmVmStartScript`).
-    pub fn start_loaded_script_ref(
+    pub fn load_script_ref(
         &mut self,
         vm: &mut AnmVm,
         loaded_id: LoadedId,
         script_index: i32,
-    ) {
+    ) -> bool {
         let Some(loaded) = self.loadeds.get(loaded_id) else {
-            return;
+            return false;
         };
         let Some(data) = loaded.script(script_index as usize) else {
-            return;
+            return false;
         };
         let file_index = loaded.file_index as i16;
         vm.initialize();
@@ -1348,8 +1348,19 @@ impl AnmManager {
         vm.script_timer.subframe = 0.0;
         vm.script_timer.previous = -1;
         vm.flags &= !1;
-        self.execute_script_inner(usize::MAX, vm);
         self.scripts_started_this_frame += 1;
+        true
+    }
+
+    pub fn start_loaded_script_ref(
+        &mut self,
+        vm: &mut AnmVm,
+        loaded_id: LoadedId,
+        script_index: i32,
+    ) {
+        if self.load_script_ref(vm, loaded_id, script_index) {
+            self.execute_script_inner(usize::MAX, vm);
+        }
     }
 
     /// Executes one VM stored outside the manager (drawing helpers may use

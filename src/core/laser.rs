@@ -640,7 +640,7 @@ fn start_laser_animations(
             .get(sprite_type.max(0) as usize)
             .copied()
             .unwrap_or(0);
-        anm.start_loaded_script_ref(beam, loaded, base.wrapping_add(i32::from(color)));
+        anm.load_script_ref(beam, loaded, base.wrapping_add(i32::from(color)));
         beam.pending_interrupt = 2;
         anm.execute_standalone_vm(beam);
         if additive {
@@ -648,7 +648,7 @@ fn start_laser_animations(
         }
         beam.flags = (beam.flags & 0xfc63_ffff) | 0x0060_0000;
 
-        anm.start_loaded_script_ref(tip, loaded, 0x103i32.wrapping_add(i32::from(color)));
+        anm.load_script_ref(tip, loaded, 0x103i32.wrapping_add(i32::from(color)));
         tip.pending_interrupt = 2;
         anm.execute_standalone_vm(tip);
         tip.flags = (tip.flags & !0x20) | 0x10;
@@ -1132,7 +1132,7 @@ fn straight_run_commands(
                     .copied()
                     .unwrap_or(0);
                 if let Some(loaded) = effect_resource {
-                    anm.start_loaded_script_ref(
+                    anm.load_script_ref(
                         primary_vm,
                         loaded,
                         base.wrapping_add(command.int1),

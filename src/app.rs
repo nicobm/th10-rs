@@ -22,6 +22,7 @@ use crate::core::laser::{
     LaserEvent, LaserManager, StraightLaserRequest, TimedLaserRequest,
 };
 use crate::core::config::Config;
+use crate::core::hud::Hud;
 use crate::core::frontend::{
     FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost,
 };
@@ -76,6 +77,7 @@ struct Running {
     title_loaded: Option<LoadedId>,
     title_v_loaded: Option<LoadedId>,
     ascii_loaded: Option<LoadedId>,
+    front_loaded: Option<LoadedId>,
     bullet_loaded: Option<LoadedId>,
     popups: PopupManager,
     frontend: FrontEndController,
@@ -93,6 +95,7 @@ struct GameSession {
     items: ItemManager,
     bomb: BombController,
     lasers: LaserManager,
+    hud: Hud,
     pending_mode: Option<i32>,
     transition_effects: Vec<(i32, i32)>,
 }
@@ -105,6 +108,7 @@ struct GameRuntimeHost<'a> {
     items: &'a mut ItemManager,
     bomb: &'a mut BombController,
     lasers: &'a mut LaserManager,
+    hud: &'a mut Hud,
     anm: &'a mut AnmManager,
     audio: &'a mut Audio,
     stats: &'a mut Statistics,
@@ -154,6 +158,7 @@ impl GameManagerHost for GameRuntimeHost<'_> {
         self.lasers.events.clear();
         self.enemy
             .sync_laser_allocator(self.lasers.lasers.len(), self.lasers.next_id);
+        self.hud.reset(self.anm, game_state);
         let camera = self.stage.camera;
         let mut world = EnemyWorld {
             anm: self.anm,
@@ -169,7 +174,12 @@ impl GameManagerHost for GameRuntimeHost<'_> {
         self.audio.play_bgm_name(self.descriptor.music_paths[0]);
     }
 
-    fn update_gui(&mut self) {}
+    fn update_gui(
+        &mut self,
+        game_state: &mut crate::core::game_state::GameScoreState,
+    ) {
+        self.hud.update_score(self.anm, game_state);
+    }
 
     fn clear_effect_interrupts(&mut self) {}
 
@@ -327,6 +337,7 @@ impl Running {
         let mut title_loaded = None;
         let mut title_v_loaded = None;
         let mut ascii_loaded = None;
+        let mut front_loaded = None;
         let mut bullet_loaded = None;
         for (slot, name) in [
             (6usize, "front.anm"),
@@ -344,6 +355,7 @@ impl Running {
                     Ok(id) => {
                         match slot {
                             2 => ascii_loaded = Some(id),
+                            6 => front_loaded = Some(id),
                             7 => bullet_loaded = Some(id),
                             25 => title_loaded = Some(id),
                             26 => title_v_loaded = Some(id),
@@ -397,6 +409,7 @@ impl Running {
             title_loaded,
             title_v_loaded,
             ascii_loaded,
+            front_loaded,
             bullet_loaded,
             popups,
             frontend: FrontEndController::new(),
@@ -543,6 +556,7 @@ impl Running {
         let items = ItemManager::new(self.bullet_loaded);
         let bomb = BombController::new(self.bullet_loaded);
         let lasers = LaserManager::new(self.bullet_loaded);
+        let hud = Hud::new(self.front_loaded);
 
         let mut manager = GameManager::new(0, stage_index);
         manager.finish_initialize(true);
@@ -564,6 +578,7 @@ impl Running {
             items,
             bomb,
             lasers,
+            hud,
             pending_mode: None,
             transition_effects: Vec::new(),
         });
@@ -603,6 +618,7 @@ impl Running {
                 items,
                 bomb,
                 lasers,
+                hud,
                 pending_mode,
                 transition_effects,
                 ..
@@ -615,6 +631,7 @@ impl Running {
                 items,
                 bomb,
                 lasers,
+                hud,
                 anm,
                 audio,
                 stats,
@@ -687,9 +704,10 @@ impl Running {
                     }
                     PlayerEvent::InvalidateSpellBonus => enemy.invalidate_spell_bonus(),
                     PlayerEvent::GameOver => log::info!("player game over requested"),
-                    PlayerEvent::SoundSample(_)
-                    | PlayerEvent::SoundCue { .. }
-                    | PlayerEvent::PowerDisplay { .. } => {}
+                    PlayerEvent::PowerDisplay { value, percent } => {
+                        hud.update_power_display(anm, value, percent);
+                    }
+                    PlayerEvent::SoundSample(_) | PlayerEvent::SoundCue { .. } => {}
                 }
             }
             route_laser_events(lasers, items, anm, frontend.game_state.power);
@@ -883,15 +901,19 @@ impl Running {
             );
             let item_events = std::mem::take(&mut items.events);
             for event in item_events {
-                if let ItemEvent::ValuePopup {
-                    position,
-                    value,
-                    color,
-                } = event
-                {
-                    popups.emit_value_popup(position, value, color);
+                match event {
+                    ItemEvent::ValuePopup {
+                        position,
+                        value,
+                        color,
+                    } => popups.emit_value_popup(position, value, color),
+                    ItemEvent::PowerDisplay { value, percent } => {
+                        hud.update_power_display(anm, value, percent);
+                    }
+                    ItemEvent::SoundCue { .. } | ItemEvent::SoundSample(_) => {}
                 }
             }
+            hud.update_stage_elements(anm, &frontend.game_state);
             anm.update_primary();
             anm.update_secondary();
             if let Some(mode) = session.pending_mode.take() {
@@ -987,6 +1009,7 @@ impl Running {
             self.popups
                 .draw(&mut self.anm, &mut self.recorder, player_position);
             self.recorder.set_scissor(None);
+            session.hud.draw(&mut self.anm, &mut self.recorder);
             if let Some(descriptor) = stage_descriptor(session.stage_index) {
                 self.recorder.draw_text(
                     40.0,

@@ -58,8 +58,11 @@ player contact/graze checks, pattern cancellation with beam splitting, item
 drops and embedded beam/tip ANM rendering are all translated. Item pickup value popups
 are also live: the 723-record popup pool wraps insertions at 720, drifts and
 expires records, selects ascii.anm digit sprites across the flash phases, and
-fades/renders them by distance to the player. The full Gui HUD, Ending and
-Result state machines, plus the remaining front-end screens
+fades/renders them by distance to the player. The core HUD is live on
+`front.anm`: rolling score/high-score digits, score extends, life icons and
+power/percent sprites use the original embedded script ranges. Boss gauge,
+spell countdown, GUI message/caption VMs, Ending and Result state machines,
+plus the remaining front-end screens
 (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
 translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
@@ -89,8 +92,9 @@ Translated so far:
   cancellation and damage), `LaserManager` (type-0 command-program and
   type-1 timed lasers, player contact/graze, cancellation/splitting,
   embedded beam/tip VMs), `PopupManager` (723-record value-popup pool,
-  drift/expiry, digit sprite/alpha drawing), and `FrontEndController` (cursor,
-  main menu, options, key config,
+  drift/expiry, digit sprite/alpha drawing), `Hud` (score/high-score digit VMs,
+  rolling score/extends, life icons and power display), and
+  `FrontEndController` (cursor, main menu, options, key config,
   difficulty/character/shot type/stage selection, score profile helpers).
 - **Platform** — Wayland-only `winit` window/input, `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
@@ -182,6 +186,7 @@ th10-rs/
 │   │   ├── item.rs             # Item pool/attraction/pickup/rewards
 │   │   ├── laser.rs            # Enemy laser manager/commands/cancellation
 │   │   ├── popup.rs            # Item value popup records + sprite digits
+│   │   ├── hud.rs              # Score/lives/power HUD embedded VMs
 │   │   ├── input.rs            # PollInputFrame / InputBindingSet / repeat
 │   │   ├── rng.rs, fmath.rs, timer.rs, types.rs, chain.rs, config.rs
 │   ├── formats/                # pure parsers/writers, byte slices only

@@ -137,7 +137,7 @@ pub trait GameManagerHost {
     fn reset_stage(&mut self, _game_state: &mut GameScoreState);
     /// Starts the stage BGM selected by `musicIndex`.
     fn play_music(&mut self, music_index: i32);
-    fn update_gui(&mut self);
+    fn update_gui(&mut self, _game_state: &mut GameScoreState);
     fn clear_effect_interrupts(&mut self);
     fn increment_active_frames(&mut self);
     fn can_decay_faith(&self) -> bool;
@@ -264,7 +264,7 @@ impl GameManager {
             }
         }
 
-        host.update_gui();
+        host.update_gui(game_state);
         if self.flags & (0x10 | 0x20 | 0x40) != 0 {
             return 3;
         }
@@ -321,7 +321,7 @@ mod tests {
         fn play_music(&mut self, music_index: i32) {
             self.music.push(music_index);
         }
-        fn update_gui(&mut self) {
+        fn update_gui(&mut self, _game_state: &mut GameScoreState) {
             self.gui += 1;
         }
         fn clear_effect_interrupts(&mut self) {
