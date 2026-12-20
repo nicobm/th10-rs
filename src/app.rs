@@ -2192,6 +2192,25 @@ impl Running {
                 active_dialogue.draw(&mut self.anm, &mut self.recorder);
             }
             self.hint.draw(&self.anm, &mut self.recorder);
+            if let Some(replay) = self.replay.as_ref()
+                && replay.mode == ReplayMode::Playback
+            {
+                let fps = replay.replay_fps();
+                let color = if fps < 30 {
+                    0xff50_50ff
+                } else if fps < 50 {
+                    0xffa0_a0ff
+                } else {
+                    0xffff_ffff
+                };
+                self.ascii_manager.color = color;
+                self.ascii_manager.draw_shadow = false;
+                self.ascii_manager
+                    .add_string(crate::core::types::Float3::new(383.0, 450.0, 0.0), format!("{fps:3}"));
+                self.ascii_manager
+                    .draw_strings_queue(&mut self.anm, &mut self.recorder);
+                self.ascii_manager.color = 0xffff_ffff;
+            }
             if session.result.state != 0 {
                 let rows = session.result.draw_rows(
                     &session.result_ctx,

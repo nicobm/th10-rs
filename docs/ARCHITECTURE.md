@@ -126,6 +126,9 @@ texture table entries and caches linear and point-filter bind groups.
   appends masked input/auxiliary/flags records and FPS samples, Result/ReplaySave
   stamp completion/timestamp/name and write `replay/th10_XX.rpy`, and mode 12
   starts a playback stage with recorded inputs fed through the input binding.
+  Playback also mirrors `ReplayProcessFrame` frame counting and 30-frame FPS
+  cursor stepping; the app draws the current FPS at (383,450) with the
+  original red/pink/white thresholds.
 - `Dialogue` opcode 20 raises a stage-clear request consumed by the app: it
   updates stage clear profile counters/practice availability, applies the
   stage-6/Extra bonuses, advances stages 1–5, starts the stage-6 ending

@@ -22,6 +22,9 @@ pub struct ReplayRuntime {
     pub replay: Replay,
     pub active_stage: Option<usize>,
     pub record_cursor: usize,
+    pub fps_cursor: usize,
+    pub replay_fps: u8,
+    pub frame_counter: i32,
     pub finished: bool,
 }
 
@@ -32,6 +35,9 @@ impl ReplayRuntime {
             replay: Replay::parse(raw)?,
             active_stage: None,
             record_cursor: 0,
+            fps_cursor: 0,
+            replay_fps: 0,
+            frame_counter: 0,
             finished: false,
         })
     }
@@ -42,6 +48,9 @@ impl ReplayRuntime {
             replay: new_record_replay(name, character, shot_type, difficulty),
             active_stage: None,
             record_cursor: 0,
+            fps_cursor: 0,
+            replay_fps: 0,
+            frame_counter: 0,
             finished: false,
         }
     }
@@ -96,6 +105,9 @@ impl ReplayRuntime {
         self.replay.stages.push(stage);
         self.active_stage = Some(self.replay.stages.len() - 1);
         self.record_cursor = 0;
+        self.fps_cursor = 0;
+        self.replay_fps = 0;
+        self.frame_counter = 0;
         self.finished = false;
     }
 
@@ -162,6 +174,9 @@ impl ReplayRuntime {
         rng.generation_count = 0;
         self.active_stage = Some(index);
         self.record_cursor = 0;
+        self.fps_cursor = 0;
+        self.replay_fps = 0;
+        self.frame_counter = 0;
         self.finished = false;
         true
     }
@@ -296,11 +311,29 @@ impl ReplayRuntime {
         if self.mode != ReplayMode::Playback {
             return None;
         }
+        let frame = self.frame_counter;
+        self.frame_counter = self.frame_counter.wrapping_add(1);
         let index = self.active_stage?;
         let stage = self.replay.stages.get(index)?;
-        let record = stage.records.get(self.record_cursor).copied()?;
-        self.record_cursor += 1;
-        Some(record)
+        if let Some(record) = stage.records.get(self.record_cursor).copied() {
+            self.replay_fps = stage.fps.get(self.fps_cursor).copied().unwrap_or(0);
+            if self.fps_cursor < stage.fps.len() && frame % 30 == 0 {
+                self.fps_cursor += 1;
+            }
+            self.record_cursor += 1;
+            Some(record)
+        } else {
+            self.replay_fps = 0;
+            None
+        }
+    }
+
+    pub fn replay_fps(&self) -> u8 {
+        self.replay_fps
+    }
+
+    pub fn frame_counter(&self) -> i32 {
+        self.frame_counter
     }
 
     pub fn stage_fps(&self) -> Option<&[u8]> {
@@ -429,6 +462,29 @@ mod tests {
         assert_eq!(playback.next_playback_input(), None);
         assert!(playback.finished);
         assert!(!playback.begin_playback_stage(9, &mut target, &mut rng));
+    }
+
+    #[test]
+    fn playback_fps_cursor_follows_frame_counter() {
+        let score = GameScoreState::default();
+        let mut runtime = ReplayRuntime::new_record("FPS", 0, 0, 1);
+        runtime.begin_record_stage(&score, 1, 1, true);
+        runtime.append_record(1, 0, 0);
+        runtime.append_record(2, 0, 0);
+        runtime.append_fps_sample(60);
+        runtime.append_fps_sample(59);
+        let bytes = runtime.save().unwrap();
+        let mut playback = ReplayRuntime::new_playback(&bytes).unwrap();
+        let mut target = GameScoreState::default();
+        let mut rng = Rng::seeded(0);
+        assert!(playback.begin_playback_stage(1, &mut target, &mut rng));
+        assert_eq!(playback.replay_fps(), 0);
+        assert_eq!(playback.next_playback_record().map(|r| r.input), Some(1));
+        // Frame 0 reads fps[0] and advances the cursor (frameCounter % 30 == 0).
+        assert_eq!(playback.replay_fps(), 60);
+        assert_eq!(playback.frame_counter(), 1);
+        assert_eq!(playback.next_playback_record().map(|r| r.input), Some(2));
+        assert_eq!(playback.replay_fps(), 59);
     }
 
     #[test]

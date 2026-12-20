@@ -149,6 +149,10 @@ script-switch events are emitted. The 900-frame idle attract loop is also wired:
 recorded stage, sets character/shot/difficulty, starts playback mode 12 and
 resets the idle timer on any start input.
 
+During replay playback the recorded FPS samples are stepped with the
+original 30-frame cursor rule and drawn at the bottom-right position with the
+FPS thresholds/colors from `ReplayManager::DrawFps`.
+
 Replay playback restores the recorded player position, 33-frame position
 history, option mode and four option replay pairs from the stage header
 (including the MarisaC pair3 alias), and recording captures the same data at
