@@ -30,12 +30,12 @@ use crate::core::laser::{
 use crate::core::config::Config;
 use crate::core::hud::Hud;
 use crate::core::frontend::{
-    FrontEndScreen,
-    FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost,
+    FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost, FrontEndScreen, MUSIC_SEEN_OFFSET,
 };
 use crate::core::game_manager::{
     GameManager, GameManagerHost, STAGES, StageDescriptor, stage_descriptor,
 };
+use crate::core::ending::{EndingEvent, EndingRuntime};
 use crate::core::enemy::{EnemyEvent, EnemyManager, EnemyWorld, load_ecl_database};
 use crate::core::input::{PAUSE, poll_input_frame};
 use crate::core::player::{Player, PlayerEvent};
@@ -69,6 +69,11 @@ pub const WINDOW_TITLE: &str = "東方風神録　～ Mountain of Faith.";
 pub const DEFAULT_WINDOW_WIDTH: f64 = 1024.0;
 pub const DEFAULT_WINDOW_HEIGHT: f64 = 768.0;
 
+struct EndingSession {
+    runtime: EndingRuntime,
+    transitions: TransitionManager,
+}
+
 struct Running {
     gfx: Gfx,
     source: Source,
@@ -98,6 +103,7 @@ struct Running {
     sound_queue: SoundQueue,
     ascii_manager: AsciiManager,
     hint: HintOwner,
+    ending: Option<EndingSession>,
     frontend: FrontEndController,
     game_requested: Option<i32>,
     game: Option<GameSession>,
@@ -120,6 +126,8 @@ struct GameSession {
     result_ctx: ResultContext,
     pending_mode: Option<i32>,
     transitions: TransitionManager,
+    ending_countdown: Option<i32>,
+    stage_clear_done: bool,
 }
 
 struct GameRuntimeHost<'a> {
@@ -479,6 +487,13 @@ impl FrontEndHost for RuntimeHost<'_> {
 }
 
 
+fn add_gui_score(state: &mut crate::core::game_state::GameScoreState, amount: i32) {
+    state.score = state.score.wrapping_add(amount / 10);
+    if state.score >= 1_000_000_000 {
+        state.score = 999_999_999;
+    }
+}
+
 struct ResultAppHost<'a> {
     anm: &'a mut AnmManager,
     audio: &'a mut Audio,
@@ -772,6 +787,7 @@ impl Running {
             sound_queue,
             ascii_manager,
             hint,
+            ending: None,
             frontend: FrontEndController::new(),
             game_requested: None,
             game: None,
@@ -917,6 +933,7 @@ impl Running {
         let bomb = BombController::new(self.bullet_loaded);
         let lasers = LaserManager::new(self.bullet_loaded);
         let mut hud = Hud::new(self.front_loaded, self.ascii_loaded);
+        hud.text_anm = self.text_loaded;
         hud.stage = stage_index;
 
         if let Some(existing) = self.anm.loaded_slots.get(28).and_then(|slot| *slot) {
@@ -966,16 +983,199 @@ impl Running {
             result_ctx: ResultContext::default(),
             pending_mode: None,
             transitions: TransitionManager::new(),
+            ending_countdown: None,
+            stage_clear_done: false,
         });
         self.game_requested = None;
         Ok(())
     }
 
+    fn unload_game_vms(&mut self) {
+        for slot in [
+            4usize, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 27, 29, 30,
+        ] {
+            if let Some(loaded) = self.anm.loaded_slots.get_mut(slot).and_then(|s| s.take()) {
+                self.anm.mark_loaded_vms_for_deletion(loaded);
+            }
+        }
+        self.anm.update_primary();
+        self.anm.update_secondary();
+    }
+
+    fn reset_frontend_to_title(&mut self) {
+        self.frontend = FrontEndController::new();
+        self.frontend.transition_mode = 1;
+        self.frontend.set_screen(FrontEndScreen::Initialize);
+        self.game_requested = None;
+    }
+
+    fn start_ending(&mut self) {
+        let character = self.frontend.game_state.character.clamp(0, 1);
+        let shot_type = self.frontend.game_state.shot_type.clamp(0, 2);
+        let difficulty = self.frontend.game_state.difficulty;
+        let mut ending_index = character * 3 + shot_type;
+        let continue_state = i32::from_le_bytes([
+            self.frontend.game_state.unknown44[12],
+            self.frontend.game_state.unknown44[13],
+            self.frontend.game_state.unknown44[14],
+            self.frontend.game_state.unknown44[15],
+        ]);
+        if continue_state == 0 && difficulty >= 1 {
+            ending_index += 6;
+        }
+        let ending_index = ending_index.clamp(0, 11);
+        let mut seen = [false; 12];
+        for (i, slot) in seen.iter_mut().enumerate() {
+            *slot = self.stats.profile_byte(0x1d882 + i) != 0;
+        }
+        let alternate_seen = self.stats.profile_byte(0x1d88e) != 0;
+        let path = format!("e{ending_index:02}.msg");
+        let Some(raw) = self.source.read(&path) else {
+            log::warn!("ending script missing: {path}");
+            self.reset_frontend_to_title();
+            return;
+        };
+        if let Some(mut session) = self.game.take() {
+            let mut pending_mode = None;
+            let mut host = ResultAppHost {
+                anm: &mut self.anm,
+                audio: &mut self.audio,
+                source: &self.source,
+                front_loaded: self.front_loaded,
+                capture_loaded: self.capture_loaded,
+                pending_mode: &mut pending_mode,
+            };
+            session.result.cleanup(&mut host);
+        }
+        self.unload_game_vms();
+        let runtime = EndingRuntime::new(
+            Arc::new(raw),
+            &mut self.anm,
+            self.text_loaded,
+            difficulty,
+            ending_index,
+            seen,
+            alternate_seen,
+        );
+        self.stats.set_profile_byte(0x1d882 + ending_index as usize, 1);
+        if ending_index >= 6 {
+            self.stats.set_profile_byte(0x1d88e, 1);
+        }
+        self.ending = Some(EndingSession {
+            runtime,
+            transitions: TransitionManager::new(),
+        });
+        self.game_requested = None;
+    }
+
+    fn step_ending(&mut self) {
+        let mut events = Vec::new();
+        let input_current = self.input.current;
+        let input_pressed = self.input.pressed;
+        let mut finished = false;
+        if let Some(ending) = self.ending.as_mut() {
+            finished = ending
+                .runtime
+                .update(&mut self.anm, input_current, input_pressed, &mut events);
+            let _ = ending.runtime.ending_view_skip_frame(input_current);
+        }
+        let pending_slot = self
+            .ending
+            .as_ref()
+            .and_then(|ending| ending.runtime.pending_resource_slot);
+        let source = self.source.clone();
+        for event in events {
+            match event {
+                EndingEvent::SoundSample(sample) => {
+                    self.sound_queue.queue_effect(sample, 0);
+                }
+                EndingEvent::SoundCommand(_) => {}
+                EndingEvent::Music { path, track } => {
+                    self.audio.play_bgm_name(&path);
+                    let offset = MUSIC_SEEN_OFFSET + track.max(0) as usize;
+                    self.stats.set_profile_byte(offset, 1);
+                }
+                EndingEvent::Transition { kind, frames } => {
+                    if let Some(ending) = self.ending.as_mut() {
+                        ending.transitions.spawn(0x31, kind, frames, 0, 0, 0);
+                    }
+                }
+                EndingEvent::LoadAnimation { path } => {
+                    let slot = pending_slot.unwrap_or(0).saturating_add(29);
+                    let loaded = source.read(&path).and_then(|raw| {
+                        if let Some(old) = self.anm.loaded_slots.get_mut(slot).and_then(|s| s.take()) {
+                            self.anm.mark_loaded_vms_for_deletion(old);
+                        }
+                        self.anm
+                            .load_anm(
+                                &mut self.recorder,
+                                slot,
+                                &path,
+                                raw,
+                                |ext| source.read_disk(ext).or_else(|| source.read(ext)),
+                            )
+                            .ok()
+                    });
+                    if let Some(ending) = self.ending.as_mut() {
+                        ending.runtime.complete_animation_load(loaded);
+                    }
+                }
+                EndingEvent::LoadScript { path } => {
+                    if let Some(raw) = source.read(&path) {
+                        if let Some(ending) = self.ending.as_mut() {
+                            ending.runtime.replace_script(Arc::new(raw), &mut self.anm);
+                        }
+                    } else {
+                        finished = true;
+                    }
+                }
+            }
+        }
+        if let Some(ending) = self.ending.as_mut() {
+            ending.transitions.update(&mut self.anm.rng, 0, None);
+            self.anm.screen_shake_x = ending.transitions.shake_x;
+            self.anm.screen_shake_y = ending.transitions.shake_y;
+        }
+        self.anm.update_primary();
+        self.anm.update_secondary();
+        for played in self.sound_queue.flush(100) {
+            self.audio.play_se(played.source, played.pan, played.volume);
+        }
+        if finished && self.ending.is_some() {
+            if let Some(ending) = self.ending.take() {
+                for id in ending.runtime.text_ids {
+                    if id != 0 {
+                        self.anm.mark_for_deletion(id);
+                    }
+                }
+                for id in ending.runtime.animation_ids {
+                    if id != 0 {
+                        self.anm.mark_for_deletion(id);
+                    }
+                }
+                for slot in 29..=32usize {
+                    if let Some(loaded) = self.anm.loaded_slots.get_mut(slot).and_then(|s| s.take()) {
+                        self.anm.mark_loaded_vms_for_deletion(loaded);
+                    }
+                }
+                self.anm.update_primary();
+                self.anm.update_secondary();
+            }
+            self.reset_frontend_to_title();
+        }
+    }
+
     fn step(&mut self) {
         self.poll_input();
         self.ascii_manager.update();
+        if self.ending.is_some() {
+            self.step_ending();
+            self.frame += 1;
+            return;
+        }
         let mut start_stage_request = None;
         let mut return_to_title = false;
+        let mut start_ending_request = false;
         if self.game.is_some() {
             let Running {
                 game,
@@ -1019,6 +1219,8 @@ impl Running {
                 result_ctx,
                 pending_mode,
                 transitions,
+                ending_countdown,
+                stage_clear_done,
                 ..
             } = session;
             result_ctx.selected_stage = if frontend.selected_stage > 0 {
@@ -1147,7 +1349,17 @@ impl Running {
                         lasers.apply_pattern_cancel(anm, position, radius, mode);
                     }
                     PlayerEvent::InvalidateSpellBonus => enemy.invalidate_spell_bonus(),
-                    PlayerEvent::GameOver => log::info!("player game over requested"),
+                    PlayerEvent::GameOver => {
+                        let mut result_host = ResultAppHost {
+                            anm,
+                            audio,
+                            source,
+                            front_loaded: *front_loaded,
+                            capture_loaded: *capture_loaded,
+                            pending_mode,
+                        };
+                        result.open_game_over(&mut result_host, stats, result_ctx);
+                    }
                     PlayerEvent::PowerDisplay { value, percent } => {
                         hud.update_power_display(anm, value, percent);
                     }
@@ -1331,6 +1543,7 @@ impl Running {
                             duration,
                             id,
                             enemy.globals.chapter,
+                            &crate::formats::sjis::decode(&name),
                         );
                         sound_queue.queue_effect(14, 0);
                     }
@@ -1470,6 +1683,7 @@ impl Running {
                     ItemEvent::SoundSample(id) => sound_queue.queue_effect(id, 0),
                 }
             }
+            let mut complete_stage_requested = false;
             if let Some(active_dialogue) = dialogue.as_mut() {
                 let mut dialogue_sounds = Vec::new();
                 let finished = active_dialogue.update(
@@ -1486,6 +1700,8 @@ impl Running {
                 for sound in dialogue_sounds {
                     sound_queue.queue_effect(sound, 0);
                 }
+                complete_stage_requested = active_dialogue.complete_stage_requested;
+                active_dialogue.complete_stage_requested = false;
                 if finished {
                     active_dialogue.close(anm);
                     *dialogue = None;
@@ -1535,6 +1751,80 @@ impl Running {
             );
             for cue in std::mem::take(&mut hud.pending_sounds) {
                 sound_queue.queue_effect(cue, 0);
+            }
+            if complete_stage_requested && !*stage_clear_done {
+                *stage_clear_done = true;
+                let stage_number = manager.stage_index;
+                let shot_slot = (character * 3 + shot_type) as usize;
+                let difficulty = frontend.game_state.difficulty.clamp(0, 4);
+                let stage0 = stage_number.saturating_sub(1) as usize;
+                if stage0 < 6 {
+                    let base = shot_slot * crate::formats::score::RECORD_SIZE
+                        + crate::formats::score::PROFILE_PRACTICE_STAGES
+                        + (difficulty as usize * 6 + stage0) * 8;
+                    stats.set_profile_byte(base + 4, 1);
+                    stats.set_profile_byte(base + 5, 1);
+                }
+                let clear_offset = shot_slot * crate::formats::score::RECORD_SIZE
+                    + 0x4d0
+                    + difficulty as usize * 4;
+                let clears = stats.profile_i32(clear_offset);
+                if clears < 99999 {
+                    stats.set_profile_i32(clear_offset, clears + 1);
+                }
+                if stage_number == 6 {
+                    let faith = frontend.game_state.faith;
+                    let power = i32::from(frontend.game_state.power);
+                    let power_level = power / 20;
+                    let bonus = faith.wrapping_mul(1000)
+                        + match difficulty {
+                            0 => power_level.wrapping_mul(20_000_000)
+                                + power.wrapping_mul(100_000),
+                            1 => power_level.wrapping_mul(25_000_000)
+                                + power.wrapping_mul(100_000),
+                            2 => power_level.wrapping_mul(35_000_000)
+                                + power.wrapping_mul(200_000),
+                            3 => power_level.wrapping_mul(40_000_000)
+                                + power.wrapping_mul(300_000),
+                            _ => power_level.wrapping_mul(40_000_000)
+                                + power.wrapping_mul(400_000),
+                        };
+                    add_gui_score(&mut frontend.game_state, bonus);
+                    hud.gui_flags |= 0x20;
+                    transitions.spawn(0x31, 5, 120, 0, 0, 0);
+                    *ending_countdown = Some(120);
+                } else if stage_number == 7 {
+                    let faith = frontend.game_state.faith;
+                    let power = i32::from(frontend.game_state.power);
+                    let bonus = faith.wrapping_mul(1000)
+                        + power.wrapping_mul(400_000)
+                        + (power / 20).wrapping_mul(40_000_000);
+                    add_gui_score(&mut frontend.game_state, bonus);
+                    hud.gui_flags |= 0x20;
+                    let mut result_host = ResultAppHost {
+                        anm,
+                        audio,
+                        source,
+                        front_loaded: *front_loaded,
+                        capture_loaded: *capture_loaded,
+                        pending_mode,
+                    };
+                    result.complete_stage_transition(&mut result_host, stats, result_ctx);
+                } else if stage_number < 6 {
+                    let next = stage_number + 1;
+                    frontend.selected_stage = next;
+                    frontend.selected_stage_mirror = next;
+                    frontend.game_state.selected_stage = next;
+                    frontend.game_state.next_stage = next;
+                    start_stage_request = Some(next);
+                }
+            }
+            if let Some(count) = ending_countdown.as_mut() {
+                *count -= 1;
+                if *count <= 0 {
+                    *ending_countdown = None;
+                    start_ending_request = true;
+                }
             }
             }
             anm.update_primary();
@@ -1605,21 +1895,15 @@ impl Running {
                     pending_mode: &mut pending_mode,
                 };
                 session.result.cleanup(&mut host);
-                if let Some(loaded) = self.anm.loaded_slots.get(4).and_then(|slot| *slot) {
-                    self.anm.mark_loaded_vms_for_deletion(loaded);
-                }
-                for slot in [8usize, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 27, 28, 29, 30] {
-                    if let Some(loaded) = self.anm.loaded_slots.get(slot).and_then(|s| *s) {
-                        self.anm.mark_loaded_vms_for_deletion(loaded);
-                    }
-                }
-                self.anm.update_primary();
-                self.anm.update_secondary();
             }
-            self.frontend = FrontEndController::new();
-            self.frontend.transition_mode = 1;
-            self.frontend.set_screen(FrontEndScreen::Initialize);
-            self.game_requested = None;
+            self.unload_game_vms();
+            self.reset_frontend_to_title();
+        }
+        if start_ending_request {
+            self.start_ending();
+        }
+        if start_stage_request.is_some() && self.game.is_some() {
+            self.unload_game_vms();
         }
         if let Some(stage_index) = start_stage_request
             && let Err(e) = self.start_stage(stage_index)
@@ -1633,6 +1917,22 @@ impl Running {
     fn draw(&mut self) {
         self.recorder.begin_frame();
         self.recorder.clear_color = [0, 0, 0, 255];
+        if self.ending.is_some() {
+            self.recorder.clear(crate::out::drawlist::Rect::FULL, [0, 0, 0, 255]);
+            if let Some(ending) = self.ending.as_ref() {
+                for layer in 0..20 {
+                    self.anm.draw_layer(layer, &mut self.recorder);
+                }
+                ending.transitions.draw(&mut self.recorder);
+            }
+            if let Some(ending) = self.ending.as_ref() {
+                ending.runtime.draw(&mut self.anm, &mut self.recorder);
+            }
+            if let Err(e) = self.gfx.render(&self.recorder) {
+                log::error!("render failed: {e:#}");
+            }
+            return;
+        }
         if let Some(session) = self.game.as_mut() {
             self.recorder.clear(crate::out::drawlist::Rect::FULL, [0, 0, 0, 255]);
             if session.stage.flags & 4 != 0 && session.stage.transition_timer.current < 30 {
@@ -2143,6 +2443,16 @@ pub fn title() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gui_score_add_divides_by_ten_and_clamps() {
+        let mut state = crate::core::game_state::GameScoreState::default();
+        add_gui_score(&mut state, 12345);
+        assert_eq!(state.score, 1234);
+        state.score = 999_999_990;
+        add_gui_score(&mut state, 1_000_000_000);
+        assert_eq!(state.score, 999_999_999);
+    }
 
     #[test]
     fn window_defaults_are_fullscreen_with_1024x768_windowed_size() {

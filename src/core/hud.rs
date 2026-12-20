@@ -47,6 +47,7 @@ pub const HUD_EXTRA_EXTEND_SCORES: [i32; 3] = [
 pub struct Hud {
     pub front_anm: Option<usize>,
     pub ascii_anm: Option<usize>,
+    pub text_anm: Option<usize>,
     pub stage_ui_anm: Option<usize>,
     pub reset_vm_ids: Vec<u32>,
     pub stage: i32,
@@ -63,7 +64,7 @@ pub struct Hud {
     pub spell_countdown_visible: bool,
     pub spell_notice_vm_id: u32,
     pub spell_notice_digit_ids: [u32; 8],
-    pub spell_panel_vm_ids: [u32; 2],
+    pub spell_panel_vm_ids: [u32; 3],
     pub spell_managed_vm_id: u32,
     pub spell_effect_vm_id: u32,
     pub spell_stage_animation_ids: Vec<u32>,
@@ -100,6 +101,7 @@ impl Hud {
         Self {
             front_anm,
             ascii_anm,
+            text_anm: None,
             stage_ui_anm: None,
             reset_vm_ids: Vec::new(),
             stage: 1,
@@ -116,7 +118,7 @@ impl Hud {
             spell_countdown_visible: false,
             spell_notice_vm_id: 0,
             spell_notice_digit_ids: [0; 8],
-            spell_panel_vm_ids: [0; 2],
+            spell_panel_vm_ids: [0; 3],
             spell_managed_vm_id: 0,
             spell_effect_vm_id: 0,
             spell_stage_animation_ids: Vec::new(),
@@ -347,6 +349,7 @@ impl Hud {
         duration: i32,
         spell_index: i32,
         chapter: i32,
+        spell_name: &str,
     ) {
         if let Some(loaded) = self.front_anm {
             for (i, vm) in self.spell_score_vms.iter_mut().enumerate() {
@@ -389,7 +392,15 @@ impl Hud {
         self.spell_stage_animation_ids.clear();
         if let Some(loaded) = self.ascii_anm {
             self.spell_panel_vm_ids[0] = anm.create_vm_variant0(loaded, 1, 15);
-            self.spell_panel_vm_ids[1] = anm.create_vm_variant0(loaded, 2, 15);
+        }
+        if let Some(loaded) = self.text_anm {
+            self.spell_panel_vm_ids[1] = anm.create_vm_variant0(loaded, 0x48, 15);
+            if self.spell_panel_vm_ids[1] != 0 {
+                anm.draw_text_right_vm(self.spell_panel_vm_ids[1], 0x00ff_ffff, spell_name);
+            }
+        }
+        if let Some(loaded) = self.ascii_anm {
+            self.spell_panel_vm_ids[2] = anm.create_vm_variant0(loaded, 2, 15);
         }
         if let Some(loaded) = primary_anm {
             self.spell_managed_vm_id = anm.create_vm_variant0(loaded, 417, 15);

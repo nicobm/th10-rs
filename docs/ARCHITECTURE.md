@@ -121,6 +121,14 @@ texture table entries and caches linear and point-filter bind groups.
   score/RNG/timer/rank header values, playback mode restores those values and
   streams input records until exhaustion. Front-end replay selection/saving
   screens still need to be wired to it.
+- `Dialogue` opcode 20 raises a stage-clear request consumed by the app: it
+  updates stage clear profile counters/practice availability, applies the
+  stage-6/Extra bonuses, advances stages 1–5, starts the stage-6 ending
+  countdown (then constructs `EndingRuntime` with `eNN.msg`, seen/alternate
+  flags and events) or opens the Extra completion result. The app owns the
+  ending loop separately from gameplay, loading animation banks into slots
+  29..32, running transitions, updating/persisting flags and returning to the
+  title when finished. Game-over events open the result menu.
 - `FrontEndController` also runs the practice and music-room screens. Practice
   builds its spell-history page through `RANK_KIND` and draws each row into
   text VMs created from `text.anm`; a host hook exists for the hidden

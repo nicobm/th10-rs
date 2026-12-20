@@ -90,6 +90,16 @@ text VMs with scale-in interpolation, proximity alpha fading tracks the player,
 death cautions and automatic entries are recorded, and hint mode 2 exports the
 regenerated auto hint file on exit.
 
+Game completion flow is wired: stage-clear bonus messages mark clear counters
+and practice availability, stages 1–5 advance to the next stage with score
+state preserved, stage 6 applies the ending score bonus and transitions into
+the ending script viewer, and Extra (stage 7) enters the completion result
+flow; game-over requests open the result menu. Endings load `e00..e11.msg` by
+character/shot/continue/difficulty, execute their events (music, transitions,
+animation bank preloads, script switches, sounds), persist seen/alternate
+flags and return to the title. Spell cards now draw their right-aligned name
+on the text.anm panel VM.
+
 All front-end screens are now translated: the score-entry screen registers
 the completed run at stage 8, tracks the 30-row cursor and alphabet keyboard
 grid, edits/erases names with profile last-name persistence, draws the
@@ -160,7 +170,7 @@ Translated so far:
   countdown, bonus/miss notices, spell-timer bonus decay, boss gauge/marker
   states, bottom-left faith counter), `AsciiManager` (regular/GUI string
   queues, small-font glyph banks, shadow/newline/scale drawing),
-  `Dialogue` (`.msg` index table/instruction stream, encrypted text
+  `EndingRuntime` app wiring, `Dialogue` (`.msg` index table/instruction stream, encrypted text
   decoding, opcode runtime, wait/skip and text overlay), `ReplayRuntime`
   (record/playback stage frame buffers, stage-header state snapshots and
   input record streaming over the `.rpy` wire format), `EndingRuntime`

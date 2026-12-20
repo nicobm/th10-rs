@@ -132,6 +132,7 @@ pub struct Dialogue {
     pub active_side: i32,
     pub text_colors: [u32; 2],
     pub text_lines: [String; 2],
+    pub complete_stage_requested: bool,
     pub finished: bool,
 }
 
@@ -187,6 +188,7 @@ impl Dialogue {
             active_side: 0,
             text_colors: [0x00f8_f08f, 0x0080_88ff],
             text_lines: [String::new(), String::new()],
+            complete_stage_requested: false,
             finished: false,
         };
         dialogue.setup_portrait_resources(anm, player_anm, enemy_anm, stage);
@@ -414,7 +416,10 @@ impl Dialogue {
                 self.create_vm(anm, GUI_MESSAGE_ENEMY_NAME, enemy_anm, script);
                 true
             }
-            OP_COMPLETE_STAGE => true,
+            OP_COMPLETE_STAGE => {
+                self.complete_stage_requested = true;
+                true
+            }
             OP_EVENT_21 => {
                 sound_events.push(if stage == 6 { 8 } else { 2 });
                 true
