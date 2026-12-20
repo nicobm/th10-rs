@@ -1,0 +1,22 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "東方風神録 ～ Mountain of Faith.",
+  "system": "PC (Windows)",
+  "type": "port",
+  "project": "th10-rs",
+  "status": "in-progress",
+  "targets": ["Linux"],
+  "approach": "Pure-Rust 2024 translation of N0zoM1z0/th10's exact C++ reconstruction of Touhou 10 v1.00a. Native 64-bit Linux, Wayland-only, wgpu Vulkan, safe Rust (#![forbid(unsafe_code)]), and pure-Rust oxisound-pulse audio.",
+  "original": {
+    "region": "Japan",
+    "revision": "1.00a"
+  },
+  "maintainers": [
+    { "name": "nicobm", "link": "https://github.com/nicobm" }
+  ],
+  "links": [
+    { "label": "GitHub", "url": "https://github.com/nicobm/th10-rs" }
+  ],
+  "tags": ["rust", "touhou", "linux", "wayland", "vulkan", "source-port"],
+  "notes": "Pure safe Rust (Edition 2024) port of Touhou 10 v1.00a. Users must supply their own game files (th10.dat, optional thbgm.dat); the repository includes no assets. Initial milestone: platform/installer, formats (THA1/cipher/LZSS, ANM, SCPT/ECL, STD, SHT, scoreth10.dat, replay v5, cfg, thbgm), core RNG/fmath/input/chain/ANM VM/ECL VM/stage runtime, wgpu renderer and oxisound-pulse audio. Full FrontEnd/gameplay state machines are next."
+}

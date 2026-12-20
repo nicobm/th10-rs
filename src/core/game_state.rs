@@ -1,0 +1,255 @@
+//! Shared run state (`g_GameScoreState` / `g_GameStartupState`, 0x474C40).
+//!
+//! In the original binary many globals at 0x474C40 are aliases into one
+//! `GameScoreStateView`: `g_ReplayCharacter` is `history.statisticsGroupA`,
+//! `g_ReplayShotType` is `history.statisticsGroupB`, `g_ReplayDifficulty` is
+//! `history.selection.difficulty`, and `g_GameStartupState` starts with the
+//! same score-state bytes. This module keeps them as one safe struct.
+
+use crate::core::timer::Timer;
+
+pub const MAX_FAITH: i32 = 99_999;
+pub const MIN_FAITH: i32 = 5_000;
+pub const MAX_LIVES: i32 = 9;
+pub const MAX_RANK: i32 = 0x400;
+pub const MIN_RANK: i32 = -0x400;
+pub const MAX_FAITH_TIMER: i32 = 130;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PowerAddResult {
+    /// `(old_power / 20) != (new_power / 20)`.
+    pub threshold_crossed: bool,
+    /// Power exceeded 100 and was clamped; the caller creates the notice VM.
+    pub overshot: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameScoreState {
+    pub unknown00: i32,
+    pub score: i32,
+    pub power: i16,
+    pub unknown0a: u16,
+    pub faith: i32,
+    pub unknown10: i32,
+    pub timer: Timer,
+    /// +0x28: `g_GameScoreState.history.statisticsGroupA` / `g_ReplayCharacter`.
+    pub character: i32,
+    /// +0x2c: `g_GameScoreState.history.statisticsGroupB` / `g_ReplayShotType`.
+    pub shot_type: i32,
+    /// +0x30: lives (also aliased by `g_PlayerLivesDisplayCount` style reads).
+    pub lives: i32,
+    /// +0x34: selected difficulty / `g_ReplayDifficulty` (Easy..Extra = 0..4).
+    pub difficulty: i32,
+    /// +0x38: unknown 4-byte slot between difficulty and selectedStage.
+    pub unknown38: i32,
+    /// +0x3c: selected stage.
+    pub selected_stage: i32,
+    /// +0x40: next stage.
+    pub next_stage: i32,
+    /// +0x44..+0x58: unknown area; maintained at +0x50 by Fn00418A90.
+    pub unknown44: [u8; 0x14],
+    pub rank: i32,
+    pub rank_reset_counter: i32,
+    pub runtime_flags: u32,
+}
+
+impl Default for GameScoreState {
+    fn default() -> Self {
+        Self {
+            unknown00: 0,
+            score: 0,
+            power: 0,
+            unknown0a: 0,
+            faith: 0,
+            unknown10: 0,
+            timer: Timer::new(),
+            character: 0,
+            shot_type: 0,
+            lives: 0,
+            // The original initializes g_ReplayDifficulty to 1 (Normal).
+            difficulty: 1,
+            unknown38: 0,
+            selected_stage: 0,
+            next_stage: 0,
+            unknown44: [0; 0x14],
+            rank: 0,
+            rank_reset_counter: 0,
+            runtime_flags: 0,
+        }
+    }
+}
+
+impl GameScoreState {
+    /// `GameScoreStateView::AddLives` (0x4188A0). Returns `true` when the
+    /// extend notice path should run (the new count did not overflow 9).
+    pub fn add_lives(&mut self, amount: i32) -> bool {
+        self.lives = self.lives.wrapping_add(amount);
+        if self.lives > MAX_LIVES {
+            self.lives = MAX_LIVES;
+            false
+        } else {
+            true
+        }
+    }
+
+    /// `GameScoreStateView::AddFaith`: add `amount / 10`, cap at 99999.
+    pub fn add_faith(&mut self, amount: i32) {
+        self.faith = self.faith.wrapping_add(amount / 10);
+        if self.faith > MAX_FAITH {
+            self.faith = MAX_FAITH;
+        }
+    }
+
+    /// `GameScoreStateView::DecayFaith`: subtract `amount / 10`, floor at 5000.
+    pub fn decay_faith(&mut self, amount: i32) {
+        self.faith = self.faith.wrapping_sub(amount / 10);
+        if self.faith < MIN_FAITH {
+            self.faith = MIN_FAITH;
+        }
+    }
+
+    /// `GameScoreStateView::SetFaith`: divide by ten and reset the shared timer.
+    pub fn set_faith(&mut self, amount: i32) {
+        self.faith = amount / 10;
+        self.timer.set_current(0);
+    }
+
+    /// `GameScoreStateView::SetTimerCurrent`: publish current/previous/subframe.
+    pub fn set_timer_current(&mut self, value: i32) {
+        if self.timer.flags & 1 == 0 {
+            self.timer.current = 0;
+            self.timer.previous = -999_999;
+            self.timer.subframe = 0.0;
+            self.timer.scale = crate::core::timer::anm_game_speed();
+            self.timer.flags |= 1;
+        }
+        self.timer.current = value;
+        self.timer.previous = value.wrapping_sub(1);
+        self.timer.subframe = value as f32;
+    }
+
+    /// `GameScoreStateView::AddRank`: wrapping add, clamp to [-0x400, 0x400].
+    pub fn add_rank(&mut self, amount: i32) {
+        self.rank = self.rank.wrapping_add(amount).clamp(MIN_RANK, MAX_RANK);
+    }
+
+    /// `GameScoreStateView::ExtendFaithTimer`: add while below 130, clamp 130.
+    pub fn extend_faith_timer(&mut self, amount: i32) {
+        if self.timer.current < MAX_FAITH_TIMER {
+            self.timer.add(amount as f32);
+            if self.timer.current > MAX_FAITH_TIMER {
+                self.timer.set_current(MAX_FAITH_TIMER);
+            }
+        }
+    }
+
+    /// `GameScoreStateView::AddPower`: signed-short power, cap at 100.
+    /// The original notice VM side effect is reported through `overshot`.
+    pub fn add_power(&mut self, amount: i16) -> PowerAddResult {
+        if self.power >= 100 {
+            return PowerAddResult {
+                threshold_crossed: false,
+                overshot: false,
+            };
+        }
+        let old = i32::from(self.power);
+        let mut new = i32::from(self.power) + i32::from(amount);
+        let mut overshot = false;
+        if new > 100 {
+            new = 100;
+            self.power = 100;
+            overshot = true;
+        } else {
+            self.power = new as i16;
+        }
+        PowerAddResult {
+            threshold_crossed: old / 20 != new / 20,
+            overshot,
+        }
+    }
+
+    /// `GameScoreStateView::SelectNextStage` (0x421B70): selected = next.
+    pub fn select_next_stage(&mut self) {
+        self.selected_stage = self.next_stage;
+    }
+
+    /// `Fn00418A90`: increment the word at +0x50, capping at 9.
+    pub fn increment_unknown50(&mut self) -> u32 {
+        let mut value = u32::from_le_bytes(
+            self.unknown44[12..16].try_into().unwrap_or([0; 4]),
+        );
+        value = value.wrapping_add(1);
+        if value >= 10 {
+            value = 9;
+        }
+        self.unknown44[12..16].copy_from_slice(&value.to_le_bytes());
+        value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_matches_original_difficulty() {
+        let s = GameScoreState::default();
+        assert_eq!(s.difficulty, 1);
+        assert_eq!(s.character, 0);
+        assert_eq!(s.shot_type, 0);
+        assert_eq!(s.runtime_flags, 0);
+    }
+
+    #[test]
+    fn faith_and_lives_clamps() {
+        let mut s = GameScoreState::default();
+        s.add_faith(2_000_000);
+        assert_eq!(s.faith, MAX_FAITH);
+        s.decay_faith(2_000_000);
+        assert_eq!(s.faith, MIN_FAITH);
+        assert!(s.add_lives(2));
+        assert_eq!(s.lives, 2);
+        assert!(!s.add_lives(20));
+        assert_eq!(s.lives, MAX_LIVES);
+    }
+
+    #[test]
+    fn rank_and_power_wrap_and_clamp() {
+        let mut s = GameScoreState::default();
+        s.add_rank(i32::MAX);
+        assert_eq!(s.rank, MAX_RANK);
+        s.add_rank(i32::MIN);
+        assert_eq!(s.rank, MIN_RANK);
+
+        let r = s.add_power(19);
+        assert!(!r.threshold_crossed);
+        assert!(!r.overshot);
+        let r = s.add_power(2);
+        assert!(r.threshold_crossed);
+        assert_eq!(s.power, 21);
+        let r = s.add_power(90);
+        assert!(r.overshot);
+        assert_eq!(s.power, 100);
+        assert!(!s.add_power(10).threshold_crossed);
+    }
+
+    #[test]
+    fn faith_timer_extends_and_selects_stage() {
+        let mut s = GameScoreState::default();
+        s.set_faith(500_000);
+        assert_eq!(s.faith, 50_000);
+        s.extend_faith_timer(100);
+        assert_eq!(s.timer.current, 100);
+        s.extend_faith_timer(100);
+        assert_eq!(s.timer.current, MAX_FAITH_TIMER);
+        s.selected_stage = 2;
+        s.next_stage = 4;
+        s.select_next_stage();
+        assert_eq!(s.selected_stage, 4);
+        assert_eq!(s.increment_unknown50(), 1);
+        for _ in 0..20 {
+            s.increment_unknown50();
+        }
+        assert_eq!(s.increment_unknown50(), 9);
+    }
+}

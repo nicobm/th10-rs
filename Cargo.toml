@@ -1,0 +1,89 @@
+[package]
+name = "th10"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Pure-Rust Wayland/Vulkan translation of 東方風神録 ～ Mountain of Faith. (v1.00a)"
+default-run = "th10"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "th10"
+path = "src/bin/th10.rs"
+
+[[bin]]
+name = "datdump"
+path = "tools/bin/datdump.rs"
+
+[[bin]]
+name = "anmview"
+path = "tools/bin/anmview.rs"
+
+[[bin]]
+name = "eclview"
+path = "tools/bin/eclview.rs"
+
+[[bin]]
+name = "th10-replay"
+path = "tools/bin/th10-replay.rs"
+
+[[test]]
+name = "cli"
+path = "tools/cli.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+field_reassign_with_default = "allow"
+manual_is_multiple_of = "allow"
+module_inception = "allow"
+derivable_impls = "allow"
+collapsible_if = "allow"
+map_flatten = "allow"
+collapsible_match = "allow"
+unnecessary_cast = "allow"
+while_let_loop = "allow"
+approx_constant = "allow"
+identity_op = "allow"
+should_implement_trait = "allow"
+assign_op_pattern = "allow"
+explicit_counter_loop = "allow"
+needless_question_mark = "allow"
+manual_range_contains = "allow"
+useless_conversion = "allow"
+
+[dependencies]
+anyhow = "1.0.104"
+ab_glyph = "0.2.32"
+bitflags = "2.13.2"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+directories = "6"
+encoding_rs = "0.8"
+env_logger = { version = "0.11.11", default-features = false, features = ["auto-color", "humantime"] }
+hound = "3.5.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+libm = "=0.2.16"
+log = "0.4.34"
+oxisound-core = "0.2.1"
+oxisound-pulse = "0.2.1"
+sha2 = "0.10"
+thiserror = "2"
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
+winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita", "rwh_06"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[profile.dev]
+debug = "line-tables-only"
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

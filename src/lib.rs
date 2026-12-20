@@ -1,0 +1,24 @@
+//! Pure safe Rust 2024 port of 東方風神録 ～ Mountain of Faith. (TH10 v1.00a).
+//!
+//! Translated from the N0zoM1z0/th10 C++ reconstruction following the
+//! architecture of th06-rs / th07-rs / th08-rs: Linux-only, Wayland-only,
+//! wgpu Vulkan renderer, pure-Rust oxisound-pulse audio, direct launch and
+//! rootless `~/.local` installation.
+
+#![forbid(unsafe_code)]
+
+pub mod app;
+pub mod audio;
+pub mod core;
+pub mod crashlog;
+pub mod formats;
+pub mod icon;
+pub mod installer;
+pub mod joystick;
+pub mod out;
+pub mod pacer;
+pub mod platform;
+pub mod render;
+pub mod settings;
+pub mod sources;
+pub mod startup;

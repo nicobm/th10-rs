@@ -1,0 +1,2835 @@
+//! TH10 ANM virtual machine and render manager (`AnmManager.cpp`).
+//!
+//! The deterministic core keeps loaded ANM resources, a pool of `AnmVm`
+//! records, the intrusive manager/layer lists (as indices), the 20 draw-layer
+//! buckets, the full script executor and the 2D draw paths. Rendering is
+//! emitted to [`crate::out::drawlist::Recorder`].
+
+use std::sync::Arc;
+
+use crate::core::fmath;
+use crate::core::rng::Rng;
+use crate::core::timer::{Timer, anm_game_speed, set_anm_game_speed};
+use crate::core::types::{Color, Float2, Float3, Int3, Matrix};
+use crate::formats::anm::{
+    AnmFile, Chunk, Instruction, OP_ALPHA1, OP_ALPHA1_TIME, OP_ALPHA1_TIME_LINEAR, OP_ALPHA2,
+    OP_ALPHA2_TIME, OP_ALLOC_VERTICES, OP_ALTERNATE_RNG, OP_ANGULAR_VELOCITY, OP_BLEND_MODE,
+    OP_COLOR1, OP_COLOR1_TIME, OP_COLOR2, OP_COLOR2_TIME, OP_COMMIT_POSITION, OP_CREATE_CHILD_88,
+    OP_CREATE_CHILD_90, OP_CREATE_CHILD_91, OP_CREATE_CHILD_92, OP_DELETE, OP_END, OP_FLAG13,
+    OP_FLAG27, OP_FLAG28, OP_FLIP_X, OP_FLIP_Y, OP_F_ACOS, OP_F_ADD, OP_F_ATAN, OP_F_COS, OP_F_DIV,
+    OP_F_JUMP_EQ, OP_F_JUMP_GE, OP_F_JUMP_GT, OP_F_JUMP_LE, OP_F_JUMP_LT, OP_F_JUMP_NE, OP_F_MOD,
+    OP_F_MUL, OP_F_SET, OP_F_SET_ADD, OP_F_SET_DIV, OP_F_SET_MOD, OP_F_SET_MUL, OP_F_SET_RANDOM,
+    OP_F_SET_SUB, OP_F_SIN, OP_F_SUB, OP_F_TAN, OP_I_ADD, OP_I_DIV, OP_I_JUMP_EQ, OP_I_JUMP_GE,
+    OP_I_JUMP_GT, OP_I_JUMP_LE, OP_I_JUMP_LT, OP_I_JUMP_NE, OP_I_MOD, OP_I_MUL, OP_I_SET,
+    OP_I_SET_ADD, OP_I_SET_DIV, OP_I_SET_MOD, OP_I_SET_MUL, OP_I_SET_RANDOM, OP_I_SET_SUB,
+    OP_I_SUB, OP_INTERRUPT_LABEL, OP_JUMP, OP_JUMP_DEC, OP_NOP, OP_NORMALIZE_ANGLE, OP_POINT_TEXTURE_FILTER,
+    OP_POSITION, OP_POSITION_TIME, OP_RENDER_LAYER, OP_RENDER_MODE, OP_RENDER_STATE, OP_RETURN,
+    OP_ROTATION, OP_ROTATION_TIME, OP_SCALE, OP_SCALE_GROWTH, OP_SCALE_TIME, OP_SPRITE, OP_STATIC,
+    OP_STOP, OP_STOP_HIDE, OP_UNIT_SPEED, OP_U_SCROLL, OP_VISIBLE, OP_V_SCROLL, OP_WAIT,
+    OP_Z_WRITE_DISABLE, OP_USE_SECONDARY_COLOR, INTERP_ADD, INTERP_ACCELERATE, INTERP_HERMITE,
+};
+use crate::out::drawlist::{Blend, Recorder, TexId, Vertex};
+use crate::core::types::FloatRect;
+
+pub type LoadedId = usize;
+
+// Flags (AnmVmView::flags35C).
+pub const F_VISIBLE: u32 = 1 << 0;
+pub const F_DRAW_ENABLED: u32 = 1 << 1;
+pub const F_UPDATE_ROTATION: u32 = 1 << 2;
+pub const F_UPDATE_SCALE: u32 = 1 << 3;
+pub const F_BLEND_SHIFT: u32 = 4;
+pub const F_USE_ALTERNATE_POSITION: u32 = 1 << 8;
+pub const F_FLIP_X: u32 = 1 << 9;
+pub const F_FLIP_Y: u32 = 1 << 10;
+pub const F_ZWRITE_DISABLED: u32 = 1 << 11;
+pub const F_STOPPED: u32 = 1 << 12;
+pub const F_FLAG13: u32 = 1 << 13;
+pub const F_USE_STATIC_MATRIX: u32 = 1 << 14;
+pub const F_USE_SECONDARY_COLOR: u32 = 1 << 15;
+pub const F_SCRIPT_DISABLED: u32 = 1 << 17;
+pub const F_RENDER_STATE_A_SHIFT: u32 = 18;
+pub const F_RENDER_STATE_B_SHIFT: u32 = 20;
+pub const F_RENDER_MODE_SHIFT: u32 = 22;
+pub const F_FLAG27: u32 = 1 << 27;
+pub const F_FLAG28: u32 = 1 << 28;
+pub const F_USE_UNIT_SPEED: u32 = 1 << 29;
+pub const F_USE_ALTERNATE_RNG: u32 = 1 << 30;
+pub const F_USE_POINT_TEXTURE_FILTER: u32 = 1 << 31;
+pub const F_DELETION_PENDING: u32 = 1 << 26; // 0x04000000
+
+pub const ANM_VAR_I0: i32 = 10000;
+pub const ANM_VAR_I1: i32 = 10001;
+pub const ANM_VAR_I2: i32 = 10002;
+pub const ANM_VAR_I3: i32 = 10003;
+pub const ANM_VAR_F0: i32 = 10004;
+pub const ANM_VAR_F1: i32 = 10005;
+pub const ANM_VAR_F2: i32 = 10006;
+pub const ANM_VAR_F3: i32 = 10007;
+pub const ANM_VAR_IC0: i32 = 10008;
+pub const ANM_VAR_IC1: i32 = 10009;
+pub const ANM_VAR_RANDOM_ANGLE: i32 = 10010;
+pub const ANM_VAR_RANDOM: i32 = 10011;
+pub const ANM_VAR_RANDOM_SIGNED: i32 = 10012;
+pub const ANM_VAR_POSITION_X: i32 = 10013;
+pub const ANM_VAR_POSITION_Y: i32 = 10014;
+pub const ANM_VAR_POSITION_Z: i32 = 10015;
+pub const ANM_VAR_GLOBAL_1_X: i32 = 10016;
+pub const ANM_VAR_GLOBAL_1_Y: i32 = 10017;
+pub const ANM_VAR_GLOBAL_1_Z: i32 = 10018;
+pub const ANM_VAR_GLOBAL_2_X: i32 = 10019;
+pub const ANM_VAR_GLOBAL_2_Y: i32 = 10020;
+pub const ANM_VAR_GLOBAL_2_Z: i32 = 10021;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Float3Interpolation {
+    pub initial: Float3,
+    pub final_value: Float3,
+    pub initial_tangent: Float3,
+    pub final_tangent: Float3,
+    pub timer: Timer,
+    pub duration: i32,
+    pub mode: i32,
+}
+
+impl Float3Interpolation {
+    pub fn reset_timer(&mut self) {
+        self.timer.set_current(0);
+    }
+
+    pub fn evaluate(&mut self) -> Float3 {
+        if self.duration > 0 {
+            self.timer.tick();
+            if self.timer.current >= self.duration {
+                self.timer.set_current(self.duration);
+                self.duration = 0;
+                if self.mode != INTERP_ADD {
+                    return self.final_value;
+                }
+                return self.initial;
+            }
+        }
+        if self.mode == INTERP_ADD {
+            let v = self.initial;
+            self.initial = v.add(self.final_value);
+            return self.initial;
+        }
+        if self.mode == INTERP_ACCELERATE {
+            let v = self.initial;
+            self.initial = v.add(self.final_tangent);
+            self.final_tangent = self.final_tangent.add(self.final_value);
+            return self.initial;
+        }
+        if self.mode == INTERP_HERMITE {
+            let value = self.timer.subframe / self.duration as f32;
+            let twice = value + value;
+            let minus_one = value - 1.0;
+            let initial_weight = (1.0 + twice) * minus_one * minus_one;
+            let final_weight = (3.0 - twice) * value * value;
+            let initial_tangent_weight = (1.0 - value) * (1.0 - value) * value;
+            let final_tangent_weight = minus_one * value * value;
+            return self.initial.scale(initial_weight)
+                .add(self.final_value.scale(final_weight))
+                .add(self.initial_tangent.scale(initial_tangent_weight))
+                .add(self.final_tangent.scale(final_tangent_weight));
+        }
+        let value = fmath::calculate_anm_interpolation(
+            self.mode,
+            self.timer.subframe,
+            self.duration as f32,
+        );
+        self.final_value.sub(self.initial).scale(value).add(self.initial)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ColorInterpolation {
+    pub initial: Int3,
+    pub final_value: Int3,
+    pub initial_tangent: Int3,
+    pub final_tangent: Int3,
+    pub timer: Timer,
+    pub duration: i32,
+    pub mode: i32,
+}
+
+impl ColorInterpolation {
+    pub fn evaluate(&mut self) -> Int3 {
+        if self.duration > 0 {
+            self.timer.tick();
+            if self.timer.current >= self.duration {
+                self.timer.set_current(self.duration);
+                self.duration = 0;
+                if self.mode != INTERP_ADD {
+                    return self.final_value;
+                }
+                return self.initial;
+            }
+        }
+        if self.mode == INTERP_ADD {
+            let v = self.initial;
+            self.initial = v.add(self.final_value);
+            return self.initial;
+        }
+        if self.mode == INTERP_ACCELERATE {
+            let v = self.initial;
+            self.initial = v.add(self.final_tangent);
+            self.final_tangent = self.final_tangent.add(self.final_value);
+            return self.initial;
+        }
+        if self.mode == INTERP_HERMITE {
+            let value = self.timer.subframe / self.duration as f32;
+            let twice = value + value;
+            let initial_weight = (1.0 + twice) * (value - 1.0) * (value - 1.0);
+            let final_weight = (3.0 - twice) * value * value;
+            let initial_tangent_weight = (1.0 - value) * (1.0 - value) * value;
+            let final_tangent_weight = (value - 1.0) * value * value;
+            let a = self.initial.scale(initial_weight);
+            let b = self.final_value.scale(final_weight);
+            let c = self.initial_tangent.scale(initial_tangent_weight);
+            let d = self.final_tangent.scale(final_tangent_weight);
+            return a.add(b).add(c).add(d);
+        }
+        let value = fmath::calculate_anm_interpolation(
+            self.mode,
+            self.timer.subframe,
+            self.duration as f32,
+        );
+        self.final_value.sub(self.initial).scale(value).add(self.initial)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AlphaInterpolation {
+    pub initial: i32,
+    pub final_value: i32,
+    pub initial_tangent: i32,
+    pub final_tangent: i32,
+    pub timer: Timer,
+    pub duration: i32,
+    pub mode: i32,
+}
+
+impl AlphaInterpolation {
+    pub fn evaluate(&mut self) -> i32 {
+        if self.duration > 0 {
+            self.timer.tick();
+            if self.timer.current >= self.duration {
+                self.timer.set_current(self.duration);
+                self.duration = 0;
+                return if self.mode == INTERP_ADD {
+                    self.initial
+                } else {
+                    self.final_value
+                };
+            }
+        }
+        if self.mode == INTERP_ADD {
+            self.initial += self.final_value;
+            return self.initial;
+        }
+        if self.mode == INTERP_ACCELERATE {
+            self.initial += self.initial_tangent;
+            self.final_tangent += self.final_value;
+            return self.initial;
+        }
+        if self.mode == INTERP_HERMITE {
+            let value = self.timer.subframe / self.duration as f32;
+            let twice = value + value;
+            let minus_one = value - 1.0;
+            let initial_weight = (1.0 + twice) * minus_one * minus_one;
+            let final_weight = (3.0 - twice) * value * value;
+            let initial_tangent_weight = (1.0 - value) * (1.0 - value) * value;
+            let final_tangent_weight = minus_one * value * value;
+            let mut result = final_weight * self.final_value as f32;
+            result += final_tangent_weight * self.final_tangent as f32;
+            result += initial_tangent_weight * self.initial_tangent as f32;
+            result += initial_weight * self.initial as f32;
+            return result as i32;
+        }
+        let initial = self.initial;
+        let value = fmath::calculate_anm_interpolation(
+            self.mode,
+            self.timer.subframe,
+            self.duration as f32,
+        );
+        ((self.final_value - initial) as f32 * value + initial as f32) as i32
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Float2Interpolation {
+    pub initial: Float2,
+    pub final_value: Float2,
+    pub initial_tangent: Float2,
+    pub final_tangent: Float2,
+    pub timer: Timer,
+    pub duration: i32,
+    pub mode: i32,
+}
+
+impl Float2Interpolation {
+    pub fn evaluate(&mut self) -> Float2 {
+        if self.duration > 0 {
+            self.timer.tick();
+            if self.timer.current >= self.duration {
+                self.timer.set_current(self.duration);
+                self.duration = 0;
+                if self.mode != INTERP_ADD {
+                    return self.final_value;
+                }
+                return self.initial;
+            }
+        }
+        if self.mode == INTERP_ADD {
+            let v = self.initial;
+            self.initial = v + self.final_value;
+            return self.initial;
+        }
+        if self.mode == INTERP_ACCELERATE {
+            let v = self.initial;
+            self.initial = v + self.initial_tangent;
+            self.final_tangent = self.final_tangent + self.final_value;
+            return self.initial;
+        }
+        if self.mode == INTERP_HERMITE {
+            let value = self.timer.subframe / self.duration as f32;
+            let twice = value + value;
+            let minus_one = value - 1.0;
+            let initial_weight = (1.0 + twice) * minus_one * minus_one;
+            let final_weight = (3.0 - twice) * value * value;
+            let initial_tangent_weight = (1.0 - value) * (1.0 - value) * value;
+            let final_tangent_weight = minus_one * value * value;
+            return self.initial * initial_weight
+                + self.final_value * final_weight
+                + self.initial_tangent * initial_tangent_weight
+                + self.final_tangent * final_tangent_weight;
+        }
+        let value = fmath::calculate_anm_interpolation(
+            self.mode,
+            self.timer.subframe,
+            self.duration as f32,
+        );
+        (self.final_value - self.initial) * value + self.initial
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FlatSprite {
+    pub texture: TexId,
+    pub source_x: f32,
+    pub source_y: f32,
+    pub source_right: f32,
+    pub source_bottom: f32,
+    pub texture_width: f32,
+    pub texture_height: f32,
+    pub u_start: f32,
+    pub v_start: f32,
+    pub u_end: f32,
+    pub v_end: f32,
+    pub width: f32,
+    pub height: f32,
+    pub horizontal_scale: f32,
+    pub vertical_scale: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct AnmLoaded {
+    pub file_index: i32,
+    pub path: String,
+    pub chunks: Vec<Chunk>,
+    pub sprites: Vec<FlatSprite>,
+    pub scripts: Vec<Arc<Vec<u8>>>,
+    pub textures: Vec<TexId>,
+}
+
+impl AnmLoaded {
+    pub fn sprite(&self, index: usize) -> Option<&FlatSprite> {
+        self.sprites.get(index)
+    }
+
+    pub fn script(&self, index: usize) -> Option<Arc<Vec<u8>>> {
+        self.scripts.get(index).cloned()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AnmVm {
+    pub id: u32,
+    pub render_layer: u32,
+    pub rotation: Float3,
+    pub angular_velocity: Float3,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub scale_growth: Float2,
+    pub sprite_width: f32,
+    pub sprite_height: f32,
+    pub uv_scroll_x: f32,
+    pub uv_scroll_y: f32,
+    pub script_timer: Timer,
+    pub position_interpolation: Float3Interpolation,
+    pub primary_color_interpolation: ColorInterpolation,
+    pub primary_alpha_interpolation: AlphaInterpolation,
+    pub rotation_interpolation: Float3Interpolation,
+    pub scale_interpolation: Float2Interpolation,
+    pub secondary_color_interpolation: ColorInterpolation,
+    pub secondary_alpha_interpolation: AlphaInterpolation,
+    pub uv_scroll_velocity_x: f32,
+    pub uv_scroll_velocity_y: f32,
+    pub matrix_23c: Matrix,
+    pub matrix_27c: Matrix,
+    pub texture_matrix_2bc: Matrix,
+    pub primary_color: Color,
+    pub secondary_color: Color,
+    pub pending_interrupt: i16,
+    pub unknown_306: i16,
+    pub anm_file: Option<LoadedId>,
+    pub int_var: [i32; 4],
+    pub float_var: [f32; 4],
+    pub counter_var: [i32; 2],
+    pub position: Float3,
+    pub position_offset: Float3,
+    pub alternate_position: Float3,
+    pub flags: u32,
+    pub text_flags: u32,
+    pub interrupt_return_timer: Timer,
+    pub interrupt_return_instruction: Option<usize>,
+    pub time_of_last_sprite_set: i32,
+    pub active_sprite_index: i16,
+    pub anm_file_index: i16,
+    pub base_sprite_index: i16,
+    pub script_index: i16,
+    pub beginning_of_script: usize,
+    pub current_instruction: Option<usize>,
+    pub loaded_sprite: Option<FlatSprite>,
+    pub glyph_width: u8,
+    pub glyph_height: u8,
+    pub script_data: Arc<Vec<u8>>,
+    pub generated_vertex_count: i32,
+    pub generated_vertices: Vec<Vertex>,
+    pub position_callback: Option<VmCallback>,
+    pub draw_callback: Option<VmCallback>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VmCallback {
+    PulsingRadialTrailUpdate,
+    PulsingRadialTrailDraw,
+}
+
+impl Default for AnmVm {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            render_layer: 0,
+            rotation: Float3::ZERO,
+            angular_velocity: Float3::ZERO,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            scale_growth: Float2::default(),
+            sprite_width: 0.0,
+            sprite_height: 0.0,
+            uv_scroll_x: 0.0,
+            uv_scroll_y: 0.0,
+            script_timer: Timer::new(),
+            position_interpolation: Float3Interpolation::default(),
+            primary_color_interpolation: ColorInterpolation::default(),
+            primary_alpha_interpolation: AlphaInterpolation::default(),
+            rotation_interpolation: Float3Interpolation::default(),
+            scale_interpolation: Float2Interpolation::default(),
+            secondary_color_interpolation: ColorInterpolation::default(),
+            secondary_alpha_interpolation: AlphaInterpolation::default(),
+            uv_scroll_velocity_x: 0.0,
+            uv_scroll_velocity_y: 0.0,
+            matrix_23c: Matrix::identity(),
+            matrix_27c: Matrix::identity(),
+            texture_matrix_2bc: Matrix::identity(),
+            primary_color: Color::WHITE,
+            secondary_color: Color::default(),
+            pending_interrupt: 0,
+            unknown_306: 0,
+            anm_file: None,
+            int_var: [0; 4],
+            float_var: [0.0; 4],
+            counter_var: [0; 2],
+            position: Float3::ZERO,
+            position_offset: Float3::ZERO,
+            alternate_position: Float3::ZERO,
+            flags: 7,
+            text_flags: 0,
+            interrupt_return_timer: Timer::new(),
+            interrupt_return_instruction: None,
+            time_of_last_sprite_set: 0,
+            active_sprite_index: -1,
+            anm_file_index: 0,
+            base_sprite_index: 0,
+            script_index: 0,
+            beginning_of_script: 0,
+            current_instruction: None,
+            loaded_sprite: None,
+            glyph_width: 0x10,
+            glyph_height: 0x10,
+            script_data: Arc::new(Vec::new()),
+            generated_vertex_count: 0,
+            generated_vertices: Vec::new(),
+            position_callback: None,
+            draw_callback: None,
+        }
+    }
+}
+
+impl AnmVm {
+    /// `AnmVmView::Initialize` (`AnmVmInitialize.inl`): preserves position
+    /// offset and render layer.
+    pub fn initialize(&mut self) {
+        let saved_offset = self.position_offset;
+        let saved_layer = self.render_layer;
+        *self = Self::default();
+        self.render_layer = saved_layer;
+        self.position_offset = saved_offset;
+        self.primary_color = Color::WHITE;
+        self.scale_x = 1.0;
+        self.scale_y = 1.0;
+        self.matrix_23c = Matrix::identity();
+        self.flags = 7;
+        self.script_timer.initialize();
+        self.active_sprite_index = -1;
+    }
+
+    pub fn has_flag(&self, flag: u32) -> bool {
+        self.flags & flag != 0
+    }
+
+    pub fn set_flag(&mut self, flag: u32, on: bool) {
+        if on {
+            self.flags |= flag;
+        } else {
+            self.flags &= !flag;
+        }
+    }
+
+    pub fn blend_mode(&self) -> u32 {
+        (self.flags >> F_BLEND_SHIFT) & 3
+    }
+
+    pub fn render_state_a(&self) -> u32 {
+        (self.flags >> F_RENDER_STATE_A_SHIFT) & 3
+    }
+
+    pub fn render_state_b(&self) -> u32 {
+        (self.flags >> F_RENDER_STATE_B_SHIFT) & 3
+    }
+
+    pub fn render_mode(&self) -> u32 {
+        (self.flags >> F_RENDER_MODE_SHIFT) & 0xf
+    }
+
+    pub fn set_render_mode(&mut self, mode: u32) {
+        self.flags = (self.flags & !(0xf << F_RENDER_MODE_SHIFT)) | ((mode & 0xf) << F_RENDER_MODE_SHIFT);
+    }
+
+    pub fn visible(&self) -> bool {
+        self.flags & F_VISIBLE != 0
+    }
+
+    pub fn draw_enabled(&self) -> bool {
+        self.flags & F_DRAW_ENABLED != 0
+    }
+
+    pub fn use_alternate_position(&self) -> bool {
+        self.flags & F_USE_ALTERNATE_POSITION != 0
+    }
+
+    pub fn use_secondary_color(&self) -> bool {
+        self.flags & F_USE_SECONDARY_COLOR != 0
+    }
+
+    pub fn use_point_filter(&self) -> bool {
+        self.flags & F_USE_POINT_TEXTURE_FILTER != 0
+    }
+
+    pub fn use_unit_speed(&self) -> bool {
+        self.flags & F_USE_UNIT_SPEED != 0
+    }
+
+    pub fn use_alternate_rng(&self) -> bool {
+        self.flags & F_USE_ALTERNATE_RNG != 0
+    }
+
+    pub fn flag13(&self) -> bool {
+        self.flags & F_FLAG13 != 0
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct VmSlot {
+    pub used: bool,
+    pub vm: AnmVm,
+    pub layer_next: Option<usize>,
+    pub layer_prev: Option<usize>,
+}
+
+impl Default for VmSlot {
+    fn default() -> Self {
+        Self {
+            used: false,
+            vm: AnmVm::default(),
+            layer_next: None,
+            layer_prev: None,
+        }
+    }
+}
+
+pub struct AnmManager {
+    pub loadeds: Vec<AnmLoaded>,
+    pub loaded_slots: Vec<Option<LoadedId>>,
+    pub vms: Vec<VmSlot>,
+    pub primary_order: Vec<usize>,
+    pub secondary_order: Vec<usize>,
+    pub draw_layers: Vec<Vec<usize>>,
+    pub next_vm_id: u32,
+    pub next_pool_index: usize,
+    pub rng: Rng,
+    pub alternate_rng: Rng,
+    pub background_camera_position: Float3,
+    pub position_491da0: Float3,
+    pub position_offset_delta: Float3,
+    pub screen_shake_x: f32,
+    pub screen_shake_y: f32,
+    pub viewport: FloatRect,
+    pub mix_color: Option<Color>,
+    pub scripts_started_this_frame: u32,
+    pub vms_processed_this_frame: u32,
+}
+
+impl Default for AnmManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AnmManager {
+    pub fn new() -> Self {
+        Self {
+            loadeds: Vec::new(),
+            loaded_slots: vec![None; 33],
+            vms: Vec::new(),
+            primary_order: Vec::new(),
+            secondary_order: Vec::new(),
+            draw_layers: vec![Vec::new(); 20],
+            next_vm_id: 0,
+            next_pool_index: 0,
+            rng: Rng::default(),
+            alternate_rng: Rng::default(),
+            background_camera_position: Float3::ZERO,
+            position_491da0: Float3::ZERO,
+            position_offset_delta: Float3::ZERO,
+            screen_shake_x: 0.0,
+            screen_shake_y: 0.0,
+            viewport: FloatRect {
+                left: 0.0,
+                top: 0.0,
+                right: 640.0,
+                bottom: 480.0,
+            },
+            mix_color: None,
+            scripts_started_this_frame: 0,
+            vms_processed_this_frame: 0,
+        }
+    }
+
+    /// Loads an ANM into slot `index` (0..33). `resolve_external` supplies
+    /// standalone `.jpg`/`.png` bytes for entries without embedded THTX data.
+    pub fn load_anm(
+        &mut self,
+        rec: &mut Recorder,
+        index: usize,
+        path: &str,
+        raw: Vec<u8>,
+        mut resolve_external: impl FnMut(&str) -> Option<Vec<u8>>,
+    ) -> Result<LoadedId, String> {
+        if index >= self.loaded_slots.len() {
+            return Err(format!("ANM slot {index} out of range"));
+        }
+        let anm = AnmFile::parse(raw).map_err(|e| e.to_string())?;
+        let embedded = anm.textures().map_err(|e| e.to_string())?;
+        let mut textures = Vec::with_capacity(anm.chunks.len());
+        for (ci, chunk) in anm.chunks.iter().enumerate() {
+            let (w, h) = (chunk.width.max(1), chunk.height.max(1));
+            let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+            if chunk.has_texture {
+                if let Some(Some(tex)) = embedded.get(ci) {
+                    let cw = w.min(tex.width) as usize;
+                    let ch = h.min(tex.height) as usize;
+                    for y in 0..ch {
+                        let src = y * tex.width as usize * 4;
+                        let dst = y * w as usize * 4;
+                        let row = cw * 4;
+                        if src + row <= tex.rgba.len() && dst + row <= rgba.len() {
+                            rgba[dst..dst + row].copy_from_slice(&tex.rgba[src..src + row]);
+                        }
+                    }
+                }
+            } else if chunk.name.starts_with('@') {
+                // Blank render-target texture.
+            } else if !chunk.name.is_empty() {
+                if let Some(bytes) = resolve_external(&chunk.name) {
+                    if let Ok(img) = image::load_from_memory(&bytes) {
+                        let rgb = img.to_rgba8();
+                        let iw = rgb.width().min(w);
+                        let ih = rgb.height().min(h);
+                        for y in 0..ih as usize {
+                            let src = y * rgb.width() as usize * 4;
+                            let dst = y * w as usize * 4;
+                            rgba[dst..dst + iw as usize * 4]
+                                .copy_from_slice(&rgb.as_raw()[src..src + iw as usize * 4]);
+                        }
+                    }
+                }
+            }
+            let tex_id = rec.add_texture(w, h, Arc::from(rgba), Some(format!("{path}#{ci}")));
+            textures.push(tex_id);
+        }
+        let mut sprites = Vec::new();
+        let mut scripts = Vec::new();
+        for (ci, chunk) in anm.chunks.iter().enumerate() {
+            let texture = textures[ci];
+            let tw = chunk.width.max(1) as f32;
+            let th = chunk.height.max(1) as f32;
+            for spr in &chunk.sprites {
+                let source_x = spr.x;
+                let source_y = spr.y;
+                let source_right = spr.x + spr.w;
+                let source_bottom = spr.y + spr.h;
+                sprites.push(FlatSprite {
+                    texture,
+                    source_x,
+                    source_y,
+                    source_right,
+                    source_bottom,
+                    texture_width: tw,
+                    texture_height: th,
+                    u_start: source_x / tw,
+                    u_end: source_right / tw,
+                    v_start: source_y / th,
+                    v_end: source_bottom / th,
+                    width: spr.w,
+                    height: spr.h,
+                    horizontal_scale: 1.0,
+                    vertical_scale: 1.0,
+                });
+            }
+            for script in &chunk.scripts {
+                scripts.push(Arc::new(script.data.clone()));
+            }
+        }
+        let id = self.loadeds.len();
+        self.loadeds.push(AnmLoaded {
+            file_index: index as i32,
+            path: path.to_owned(),
+            chunks: anm.chunks,
+            sprites,
+            scripts,
+            textures,
+        });
+        self.loaded_slots[index] = Some(id);
+        Ok(id)
+    }
+
+    /// `PreloadAnm`: returns an existing slot or loads it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn preload_anm(
+        &mut self,
+        rec: &mut Recorder,
+        index: usize,
+        path: &str,
+        raw: Option<Vec<u8>>,
+        resolve_external: impl FnMut(&str) -> Option<Vec<u8>>,
+    ) -> Result<Option<LoadedId>, String> {
+        if index < self.loaded_slots.len()
+            && let Some(id) = self.loaded_slots[index]
+        {
+            return Ok(Some(id));
+        }
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+        self.load_anm(rec, index, path, raw, resolve_external)
+            .map(Some)
+    }
+
+    pub fn release_anm(&mut self, index: usize) {
+        if let Some(slot) = self.loaded_slots.get_mut(index)
+            && let Some(id) = slot.take()
+        {
+            for s in &mut self.vms {
+                if s.used && s.vm.anm_file == Some(id) {
+                    s.vm.flags |= F_DELETION_PENDING;
+                }
+            }
+        }
+    }
+
+    pub fn loaded(&self, id: LoadedId) -> Option<&AnmLoaded> {
+        self.loadeds.get(id)
+    }
+
+    pub fn allocate_vm(&mut self) -> usize {
+        let start = self.next_pool_index % 0x1000;
+        for step in 0..0x1000 {
+            let idx = (start + step) % 0x1000;
+            if idx < self.vms.len() && !self.vms[idx].used {
+                self.vms[idx] = VmSlot {
+                    used: true,
+                    vm: AnmVm::default(),
+                    layer_next: None,
+                    layer_prev: None,
+                };
+                self.vms[idx].vm.initialize();
+                self.next_pool_index = (idx + 1) % 0x1000;
+                return idx;
+            }
+        }
+        // Heap fallback beyond the 4096-entry pool.
+        let idx = self.vms.len();
+        let mut vm = AnmVm::default();
+        vm.initialize();
+        self.vms.push(VmSlot {
+            used: true,
+            vm,
+            layer_next: None,
+            layer_prev: None,
+        });
+        self.next_pool_index = (self.next_pool_index + 1) % 0x1000;
+        idx
+    }
+
+    fn next_id(&mut self) -> u32 {
+        self.next_vm_id = self.next_vm_id.wrapping_add(1);
+        if self.next_vm_id == 0 {
+            self.next_vm_id = 1;
+        }
+        self.next_vm_id
+    }
+
+    pub fn add_vm(&mut self, slot: usize, variant: u32) -> u32 {
+        let id = self.next_id();
+        self.vms[slot].vm.id = id;
+        // Do not clear `layer_next`/`layer_prev`: InitializeVm executes the
+        // script before AddVmVariant0, and child scripts attached through
+        // AttachScriptChild must remain linked to their root (C++ keeps the
+        // separate `layerNode` chain intact while adding to the manager list).
+        match variant {
+            0 => self.primary_order.push(slot),
+            1 => self.secondary_order.push(slot),
+            2 => self.primary_order.insert(0, slot),
+            3 => self.secondary_order.insert(0, slot),
+            _ => self.primary_order.push(slot),
+        }
+        id
+    }
+
+    pub fn find_vm_slot(&self, id: u32) -> Option<usize> {
+        if id == 0 {
+            return None;
+        }
+        for &slot in self.primary_order.iter().chain(self.secondary_order.iter()) {
+            if let Some(s) = self.vms.get(slot)
+                && s.used
+                && s.vm.id == id
+            {
+                return Some(slot);
+            }
+        }
+        None
+    }
+
+    pub fn attach_child(&mut self, parent_slot: usize, child_id: u32, vm_position: Float3, vm_offset: Float3) {
+        let Some(child) = self.find_vm_slot(child_id) else {
+            return;
+        };
+        if parent_slot == child || parent_slot >= self.vms.len() {
+            return;
+        }
+        let old_next = self.vms[parent_slot].layer_next;
+        self.vms[child].layer_prev = Some(parent_slot);
+        self.vms[child].layer_next = old_next;
+        if let Some(next) = old_next {
+            self.vms[next].layer_prev = Some(child);
+        }
+        self.vms[parent_slot].layer_next = Some(child);
+        self.vms[child].vm.alternate_position = vm_position;
+        self.vms[child].vm.position_offset = vm_offset;
+    }
+
+    pub fn mark_for_deletion(&mut self, id: u32) {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return;
+        };
+        self.vms[slot].vm.flags |= F_DELETION_PENDING;
+        if self.vms[slot].layer_prev.is_some() {
+            return;
+        }
+        let mut node = self.vms[slot].layer_next;
+        while let Some(n) = node {
+            self.vms[n].vm.flags |= F_DELETION_PENDING;
+            node = self.vms[n].layer_next;
+        }
+    }
+
+    pub fn mark_loaded_vms_for_deletion(&mut self, loaded: LoadedId) {
+        for s in &mut self.vms {
+            if s.used && s.vm.anm_file == Some(loaded) {
+                s.vm.flags |= F_DELETION_PENDING;
+            }
+        }
+    }
+
+    pub fn vm_exists(&self, id: u32) -> bool {
+        self.find_vm_slot(id).is_some()
+    }
+
+    /// Finds a VM in the root's layer-child chain with the given script index.
+    /// Mirrors `FindChildVmId` / `FindAnimationChild`: the parent itself is
+    /// checked first, then its `layerNode.next` siblings/children.
+    pub fn find_child_vm_id(&self, parent_id: u32, script_index: i32) -> u32 {
+        let Some(parent) = self.find_vm_slot(parent_id) else {
+            return 0;
+        };
+        let mut node = Some(parent);
+        while let Some(slot) = node {
+            if slot < self.vms.len() && self.vms[slot].used {
+                if i32::from(self.vms[slot].vm.script_index) == script_index {
+                    return self.vms[slot].vm.id;
+                }
+                node = self.vms[slot].layer_next;
+            } else {
+                break;
+            }
+        }
+        0
+    }
+
+    pub fn set_vm_sprite_by_id(&mut self, id: u32, sprite_index: i32) -> bool {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return false;
+        };
+        let mut vm = std::mem::take(&mut self.vms[slot].vm);
+        let ok = self.set_sprite(&mut vm, sprite_index) == 0;
+        if slot < self.vms.len() && self.vms[slot].used {
+            self.vms[slot].vm = vm;
+        }
+        ok
+    }
+
+    pub fn set_vm_flag_by_id(&mut self, id: u32, flag: u32, on: bool) -> bool {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return false;
+        };
+        self.vms[slot].vm.set_flag(flag, on);
+        true
+    }
+
+    /// `AnmVmIdView::ClearFlag2` (0x4495E0): clear draw-enabled on the VM and,
+    /// when it is a root, on every node in its child chain.
+    pub fn clear_vm_flag2(&mut self, id: u32) {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return;
+        };
+        self.vms[slot].vm.flags &= !F_DRAW_ENABLED;
+        if self.vms[slot].layer_prev.is_some() {
+            return;
+        }
+        let mut node = self.vms[slot].layer_next;
+        while let Some(n) = node {
+            if n >= self.vms.len() {
+                break;
+            }
+            self.vms[n].vm.flags &= !F_DRAW_ENABLED;
+            node = self.vms[n].layer_next;
+        }
+    }
+
+    pub fn set_pending_interrupt(&mut self, id: u32, interrupt: i16) {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return;
+        };
+        self.vms[slot].vm.pending_interrupt = interrupt;
+        if self.vms[slot].layer_prev.is_some() {
+            return;
+        }
+        let mut node = self.vms[slot].layer_next;
+        while let Some(n) = node {
+            self.vms[n].vm.pending_interrupt = interrupt;
+            node = self.vms[n].layer_next;
+        }
+    }
+
+    pub fn set_pending_interrupt_and_execute(&mut self, id: u32, interrupt: i16) {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return;
+        };
+        self.vms[slot].vm.pending_interrupt = interrupt;
+        self.execute_script(slot);
+        if self.vms[slot].layer_prev.is_some() {
+            return;
+        }
+        let mut node = self.vms[slot].layer_next;
+        while let Some(n) = node {
+            self.vms[n].vm.pending_interrupt = interrupt;
+            self.execute_script(n);
+            node = self.vms[n].layer_next;
+        }
+    }
+
+    pub fn remove_vm(&mut self, slot: usize) {
+        if slot >= self.vms.len() || !self.vms[slot].used {
+            return;
+        }
+        self.primary_order.retain(|&s| s != slot);
+        self.secondary_order.retain(|&s| s != slot);
+        let prev = self.vms[slot].layer_prev.take();
+        let next = self.vms[slot].layer_next.take();
+        if let Some(p) = prev {
+            self.vms[p].layer_next = next;
+        }
+        if let Some(n) = next {
+            self.vms[n].layer_prev = prev;
+        }
+        self.vms[slot].used = false;
+        self.vms[slot].vm = AnmVm::default();
+        if slot >= 0x1000 {
+            // Keep the vector stable; heap slots simply become reusable free entries.
+        }
+    }
+
+    pub fn set_sprite(&self, vm: &mut AnmVm, sprite_index: i32) -> i32 {
+        let Some(loaded_id) = vm.anm_file else {
+            return -1;
+        };
+        let Some(loaded) = self.loadeds.get(loaded_id) else {
+            return -1;
+        };
+        if sprite_index < 0 {
+            return -1;
+        }
+        let Some(sprite) = loaded.sprites.get(sprite_index as usize).copied() else {
+            return -1;
+        };
+        vm.active_sprite_index = sprite_index as i16;
+        vm.loaded_sprite = Some(sprite);
+        vm.sprite_width = sprite.width;
+        vm.sprite_height = sprite.height;
+        vm.matrix_23c.set_identity();
+        vm.texture_matrix_2bc.set_identity();
+        vm.matrix_23c.values[0] = vm.sprite_width * (1.0 / 256.0);
+        vm.matrix_23c.values[5] = vm.sprite_height * (1.0 / 256.0);
+        vm.texture_matrix_2bc.values[0] =
+            sprite.horizontal_scale / sprite.texture_width * vm.sprite_width;
+        vm.texture_matrix_2bc.values[5] =
+            sprite.vertical_scale / sprite.texture_height * vm.sprite_height;
+        vm.matrix_27c = vm.matrix_23c;
+        0
+    }
+
+    /// `AnmLoadedView::SetAndExecuteScriptIndex` (0x43E7E0): used by
+    /// `InitializeVm`.
+    pub fn set_and_execute_script_index(&mut self, slot: usize, loaded_id: LoadedId, script_index: i32) {
+        let Some(loaded) = self.loadeds.get(loaded_id) else {
+            return;
+        };
+        let Some(data) = loaded.script(script_index as usize) else {
+            self.vms[slot].vm = AnmVm::default();
+            return;
+        };
+        let vm = &mut self.vms[slot].vm;
+        vm.script_index = script_index as i16;
+        vm.anm_file_index = loaded.file_index as i16;
+        vm.anm_file = Some(loaded_id);
+        vm.flags &= !0x600;
+        vm.beginning_of_script = 0;
+        vm.current_instruction = Some(0);
+        vm.script_timer.set_current(0);
+        vm.visible_flag_set(false);
+        vm.script_data = data;
+        self.execute_script(slot);
+        self.scripts_started_this_frame += 1;
+    }
+
+    /// `AnmLoadedView::SetAndExecuteScriptIdx` (0x43E8B0): switches an
+    /// existing VM to a new script, retaining its placement/list identity.
+    pub fn set_and_execute_script_idx(&mut self, slot: usize, loaded_id: LoadedId, script_index: i32) {
+        let Some(loaded) = self.loadeds.get(loaded_id) else {
+            return;
+        };
+        let Some(data) = loaded.script(script_index as usize) else {
+            return;
+        };
+        {
+            let vm = &mut self.vms[slot].vm;
+            vm.script_index = script_index as i16;
+            vm.anm_file = Some(loaded_id);
+            if vm.flags & 0x200 != 0 {
+                vm.flags |= 8;
+                vm.scale_x *= -1.0;
+                vm.flags ^= 0x200;
+            }
+            vm.flags = (vm.flags & !0xffff) | 7;
+            vm.primary_color = Color::WHITE;
+            vm.script_timer.initialize();
+            vm.position_interpolation.duration = 0;
+            vm.primary_color_interpolation.duration = 0;
+            vm.primary_alpha_interpolation.duration = 0;
+            vm.rotation_interpolation.duration = 0;
+            vm.scale_interpolation.duration = 0;
+            vm.secondary_color_interpolation.duration = 0;
+            vm.secondary_alpha_interpolation.duration = 0;
+            vm.anm_file_index = loaded.file_index as i16;
+            vm.flags &= !0x600;
+            vm.beginning_of_script = 0;
+            vm.current_instruction = Some(0);
+            vm.script_timer.activate();
+            vm.script_timer.current = 0;
+            vm.script_timer.subframe = 0.0;
+            vm.script_timer.previous = -1;
+            vm.visible_flag_set(false);
+            vm.script_data = data;
+        }
+        self.execute_script(slot);
+        self.scripts_started_this_frame += 1;
+    }
+
+    /// `AnmLoadedView::InitializeVm` (0x449870).
+    pub fn initialize_vm(&mut self, slot: usize, loaded_id: LoadedId, script_index: i32) {
+        let Some(loaded) = self.loadeds.get(loaded_id) else {
+            return;
+        };
+        let file_index = loaded.file_index as i16;
+        let slot_vm = &mut self.vms[slot];
+        slot_vm.vm.position_offset = Float3::ZERO;
+        slot_vm.vm.position = Float3::ZERO;
+        slot_vm.vm.flags |= 0x40000000;
+        slot_vm.vm.script_index = script_index as i16;
+        slot_vm.vm.alternate_position = Float3::ZERO;
+        slot_vm.vm.glyph_height = 0x10;
+        slot_vm.vm.glyph_width = 0x10;
+        slot_vm.vm.anm_file_index = file_index;
+        self.set_and_execute_script_index(slot, loaded_id, script_index);
+    }
+
+    /// `LoadScript_0043e710`: initializes a VM and starts a script from a
+    /// loaded resource preserving its render layer and position offset.
+    pub fn start_loaded_script(&mut self, slot: usize, loaded_id: LoadedId, script_index: i32) {
+        let Some(loaded) = self.loadeds.get(loaded_id) else {
+            return;
+        };
+        let Some(data) = loaded.script(script_index as usize) else {
+            self.vms[slot].vm = AnmVm::default();
+            return;
+        };
+        let file_index = loaded.file_index as i16;
+        self.vms[slot].vm.initialize();
+        {
+            let vm = &mut self.vms[slot].vm;
+            let mask = vm.flags & 0xffff_f9ff;
+            vm.script_index = script_index as i16;
+            vm.anm_file_index = file_index;
+            vm.anm_file = Some(loaded_id);
+            vm.flags = mask;
+            vm.beginning_of_script = 0;
+            vm.current_instruction = Some(0);
+            vm.script_data = data;
+            vm.script_timer.activate();
+            vm.script_timer.current = 0;
+            vm.script_timer.subframe = 0.0;
+            vm.script_timer.previous = -1;
+            vm.flags &= !1;
+        }
+        self.execute_script(slot);
+        self.scripts_started_this_frame += 1;
+    }
+
+    fn create_vm(&mut self, loaded_id: LoadedId, script_index: i32, render_layer: u32, variant: u32) -> u32 {
+        let slot = self.allocate_vm();
+        self.vms[slot].vm.render_layer = render_layer;
+        self.vms[slot].vm.flags |= 0x40000000;
+        self.initialize_vm(slot, loaded_id, script_index);
+        self.add_vm(slot, variant)
+    }
+
+    pub fn create_vm_variant0(&mut self, loaded_id: LoadedId, script_index: i32, render_layer: u32) -> u32 {
+        self.create_vm(loaded_id, script_index, render_layer, 0)
+    }
+
+    pub fn create_vm_variant1(&mut self, loaded_id: LoadedId, script_index: i32, render_layer: u32) -> u32 {
+        self.create_vm(loaded_id, script_index, render_layer, 1)
+    }
+
+    pub fn create_vm_variant2(&mut self, loaded_id: LoadedId, script_index: i32, render_layer: u32) -> u32 {
+        self.create_vm(loaded_id, script_index, render_layer, 2)
+    }
+
+    pub fn create_vm_variant3(&mut self, loaded_id: LoadedId, script_index: i32, render_layer: u32) -> u32 {
+        self.create_vm(loaded_id, script_index, render_layer, 3)
+    }
+
+    fn create_vm_at(&mut self, loaded_id: LoadedId, script_index: i32, position: Float3, world: bool, variant: u32) -> u32 {
+        let slot = self.allocate_vm();
+        self.vms[slot].vm.flags |= 0x40000000;
+        self.vms[slot].vm.render_layer = 0;
+        if world {
+            self.vms[slot].vm.position_offset = Float3::new(position.x + 224.0, position.y + 16.0, position.z);
+        } else {
+            self.vms[slot].vm.position_offset = position;
+        }
+        self.start_loaded_script(slot, loaded_id, script_index);
+        self.add_vm(slot, variant)
+    }
+
+    pub fn create_vm_at_screen(&mut self, loaded_id: LoadedId, script_index: i32, pos: Float3, variant: u32) -> u32 {
+        self.create_vm_at(loaded_id, script_index, pos, false, variant)
+    }
+
+    pub fn create_vm_at_world(&mut self, loaded_id: LoadedId, script_index: i32, pos: Float3, variant: u32) -> u32 {
+        self.create_vm_at(loaded_id, script_index, pos, true, variant)
+    }
+
+
+    /// Executes a standalone VM (stage/player/gui embedded VMs) that is not
+    /// part of the manager's primary/secondary slot lists.
+    pub fn execute_standalone_vm(&mut self, vm: &mut AnmVm) -> i32 {
+        self.execute_script_inner(usize::MAX, vm)
+    }
+
+    /// Reference form of [`Self::initialize_vm`].
+    pub fn initialize_vm_ref(
+        &mut self,
+        vm: &mut AnmVm,
+        loaded_id: LoadedId,
+        script_index: i32,
+    ) {
+        let Some(loaded) = self.loadeds.get(loaded_id) else {
+            return;
+        };
+        let Some(data) = loaded.script(script_index as usize) else {
+            return;
+        };
+        let file_index = loaded.file_index as i16;
+        vm.position_offset = Float3::ZERO;
+        vm.position = Float3::ZERO;
+        vm.flags |= 0x40000000;
+        vm.script_index = script_index as i16;
+        vm.alternate_position = Float3::ZERO;
+        vm.glyph_height = 0x10;
+        vm.glyph_width = 0x10;
+        vm.anm_file_index = file_index;
+        vm.anm_file = Some(loaded_id);
+        vm.flags &= !0x600;
+        vm.beginning_of_script = 0;
+        vm.current_instruction = Some(0);
+        vm.script_timer.set_current(0);
+        vm.set_flag(F_VISIBLE, false);
+        vm.script_data = data;
+        self.execute_script_inner(usize::MAX, vm);
+        self.scripts_started_this_frame += 1;
+    }
+
+    /// Reference form of [`Self::start_loaded_script`] (`AnmVmStartScript`).
+    pub fn start_loaded_script_ref(
+        &mut self,
+        vm: &mut AnmVm,
+        loaded_id: LoadedId,
+        script_index: i32,
+    ) {
+        let Some(loaded) = self.loadeds.get(loaded_id) else {
+            return;
+        };
+        let Some(data) = loaded.script(script_index as usize) else {
+            return;
+        };
+        let file_index = loaded.file_index as i16;
+        vm.initialize();
+        let mask = vm.flags & 0xffff_f9ff;
+        vm.script_index = script_index as i16;
+        vm.anm_file_index = file_index;
+        vm.anm_file = Some(loaded_id);
+        vm.flags = mask;
+        vm.beginning_of_script = 0;
+        vm.current_instruction = Some(0);
+        vm.script_data = data;
+        vm.script_timer.activate();
+        vm.script_timer.current = 0;
+        vm.script_timer.subframe = 0.0;
+        vm.script_timer.previous = -1;
+        vm.flags &= !1;
+        self.execute_script_inner(usize::MAX, vm);
+        self.scripts_started_this_frame += 1;
+    }
+
+    /// Executes one VM stored outside the manager (drawing helpers may use
+    /// this for embedded VMs).
+    pub fn draw_external_vm(&mut self, vm: &mut AnmVm, rec: &mut Recorder) {
+        self.draw_vm(vm, rec);
+    }
+
+    /// Draws an object VM stored inside a stage (applies its current world
+    /// position/scale through the same draw path).
+    pub fn draw_stage_object_vm(&mut self, vm: &mut AnmVm, rec: &mut Recorder) {
+        self.draw_vm(vm, rec);
+    }
+
+    pub fn execute_script(&mut self, slot: usize) -> i32 {
+        if slot >= self.vms.len() || !self.vms[slot].used {
+            return 1;
+        }
+        let mut vm = std::mem::take(&mut self.vms[slot].vm);
+        let result = self.execute_script_inner(slot, &mut vm);
+        if slot < self.vms.len() && self.vms[slot].used && self.vms[slot].vm.id == vm.id {
+            self.vms[slot].vm = vm;
+        } else if slot < self.vms.len() && self.vms[slot].used && self.vms[slot].vm.id == 0 {
+            // Slot still owned by this script execution.
+            self.vms[slot].vm = vm;
+        }
+        result
+    }
+
+    fn read_ins_arg(script: &[u8], off: usize, index: usize) -> u32 {
+        Instruction::arg_raw(script, off, index).unwrap_or(0)
+    }
+
+    fn var_int(vm: &AnmVm, variable: i32) -> i32 {
+        match variable {
+            ANM_VAR_I0..=ANM_VAR_I3 => vm.int_var[(variable - ANM_VAR_I0) as usize],
+            ANM_VAR_F0..=ANM_VAR_F3 => vm.float_var[(variable - ANM_VAR_F0) as usize] as i32,
+            ANM_VAR_IC0 => vm.counter_var[0],
+            ANM_VAR_IC1 => vm.counter_var[1],
+            other => other,
+        }
+    }
+
+    fn var_float(&mut self, vm: &AnmVm, variable: f32) -> f32 {
+        let key = variable as i32;
+        match key {
+            ANM_VAR_I0..=ANM_VAR_I3 => vm.int_var[(key - ANM_VAR_I0) as usize] as f32,
+            ANM_VAR_F0..=ANM_VAR_F3 => vm.float_var[(key - ANM_VAR_F0) as usize],
+            ANM_VAR_IC0 => vm.counter_var[0] as f32,
+            ANM_VAR_IC1 => vm.counter_var[1] as f32,
+            ANM_VAR_RANDOM => {
+                if vm.use_alternate_rng() {
+                    // %ANM_RNG%
+                    self.peek_random_f32(true)
+                } else {
+                    self.peek_random_f32(false)
+                }
+            }
+            ANM_VAR_RANDOM_SIGNED => self.peek_random_f32_signed(vm.use_alternate_rng()),
+            ANM_VAR_RANDOM_ANGLE => self.peek_random_f32_signed(vm.use_alternate_rng()) * fmath::PI,
+            ANM_VAR_POSITION_X => vm.position.x,
+            ANM_VAR_POSITION_Y => vm.position.y,
+            ANM_VAR_POSITION_Z => vm.position.z,
+            ANM_VAR_GLOBAL_1_X => self.background_camera_position.x,
+            ANM_VAR_GLOBAL_1_Y => self.background_camera_position.y,
+            ANM_VAR_GLOBAL_1_Z => self.background_camera_position.z,
+            ANM_VAR_GLOBAL_2_X => self.position_491da0.x,
+            ANM_VAR_GLOBAL_2_Y => self.position_491da0.y,
+            ANM_VAR_GLOBAL_2_Z => self.position_491da0.z,
+            _ => variable,
+        }
+    }
+
+    fn peek_random_f32(&mut self, alternate: bool) -> f32 {
+        if alternate {
+            self.alternate_rng.next_f32()
+        } else {
+            self.rng.next_f32()
+        }
+    }
+
+    fn peek_random_f32_signed(&mut self, alternate: bool) -> f32 {
+        if alternate {
+            self.alternate_rng.next_f32_signed()
+        } else {
+            self.rng.next_f32_signed()
+        }
+    }
+
+    fn read_int_var(&mut self, vm: &AnmVm, ins: Instruction, script: &[u8], arg: usize) -> i32 {
+        let raw = Self::read_ins_arg(script, ins.off, arg) as i32;
+        if ins.selects_variable(arg) {
+            Self::var_int(vm, raw)
+        } else {
+            raw
+        }
+    }
+
+    fn read_float_var(&mut self, vm: &AnmVm, ins: Instruction, script: &[u8], arg: usize) -> f32 {
+        let raw = Self::read_ins_arg(script, ins.off, arg);
+        let value = f32::from_bits(raw);
+        if ins.selects_variable(arg) {
+            self.var_float(vm, value)
+        } else {
+            value
+        }
+    }
+
+    fn read_timed_vector_float(&mut self, vm: &AnmVm, ins: Instruction, script: &[u8], arg: usize) -> f32 {
+        // Target uses target[arg-2] encoded at scalarArgs[arg].
+        self.read_float_var(vm, ins, script, arg)
+    }
+
+    fn int_var_dest(ins: Instruction, script: &[u8], arg: usize) -> VarDest {
+        let raw = Self::read_ins_arg(script, ins.off, arg);
+        if !ins.selects_variable(arg) {
+            return VarDest::ScriptWord(ins.off + 8 + arg * 4);
+        }
+        match raw as i32 {
+            ANM_VAR_I0..=ANM_VAR_I3 => VarDest::IntVar((raw as i32 - ANM_VAR_I0) as usize),
+            ANM_VAR_IC0 => VarDest::Counter(0),
+            ANM_VAR_IC1 => VarDest::Counter(1),
+            _ => VarDest::ScriptWord(ins.off + 8 + arg * 4),
+        }
+    }
+
+    fn float_var_dest(ins: Instruction, script: &[u8], arg: usize) -> VarDest {
+        let raw = Self::read_ins_arg(script, ins.off, arg);
+        if !ins.selects_variable(arg) {
+            return VarDest::ScriptWord(ins.off + 8 + arg * 4);
+        }
+        match f32::from_bits(raw) as i32 {
+            ANM_VAR_F0..=ANM_VAR_F3 => {
+                VarDest::FloatVar((f32::from_bits(raw) as i32 - ANM_VAR_F0) as usize)
+            }
+            ANM_VAR_POSITION_X => VarDest::Position(0),
+            ANM_VAR_POSITION_Y => VarDest::Position(1),
+            ANM_VAR_POSITION_Z => VarDest::Position(2),
+            _ => VarDest::ScriptWord(ins.off + 8 + arg * 4),
+        }
+    }
+
+    fn write_int_var(vm: &mut AnmVm, dest: VarDest, value: i32) {
+        match dest {
+            VarDest::IntVar(i) => vm.int_var[i] = value,
+            VarDest::Counter(i) => vm.counter_var[i] = value,
+            VarDest::ScriptWord(off) => Self::write_script_word(vm, off, value as u32),
+            _ => {}
+        }
+    }
+
+    fn write_float_var(vm: &mut AnmVm, dest: VarDest, value: f32) {
+        match dest {
+            VarDest::FloatVar(i) => vm.float_var[i] = value,
+            VarDest::Position(i) => match i {
+                0 => vm.position.x = value,
+                1 => vm.position.y = value,
+                _ => vm.position.z = value,
+            },
+            VarDest::ScriptWord(off) => Self::write_script_word(vm, off, value.to_bits()),
+            _ => {}
+        }
+    }
+
+    fn write_script_word(vm: &mut AnmVm, off: usize, bits: u32) {
+        if let Some(slot) = Arc::make_mut(&mut vm.script_data).get_mut(off..off + 4) {
+            slot.copy_from_slice(&bits.to_le_bytes());
+        }
+    }
+
+    fn start_primary_alpha_interpolation(vm: &mut AnmVm, duration: i32, mode: i32, initial: u8, final_value: u8) {
+        vm.primary_alpha_interpolation.initial_tangent = 0;
+        vm.primary_alpha_interpolation.final_tangent = 0;
+        vm.primary_alpha_interpolation.duration = duration;
+        vm.primary_alpha_interpolation.mode = mode;
+        vm.primary_alpha_interpolation.initial = i32::from(initial);
+        vm.primary_alpha_interpolation.final_value = i32::from(final_value);
+        vm.primary_alpha_interpolation.timer.set_current(0);
+    }
+
+    fn start_secondary_alpha_interpolation(vm: &mut AnmVm, duration: i32, mode: i32, initial: u8, final_value: u8) {
+        vm.secondary_alpha_interpolation.duration = duration;
+        vm.secondary_alpha_interpolation.mode = mode;
+        vm.secondary_alpha_interpolation.initial = i32::from(initial);
+        vm.secondary_alpha_interpolation.final_value = i32::from(final_value);
+        vm.secondary_alpha_interpolation.timer.set_current(0);
+    }
+
+    fn start_color_interpolation(interp: &mut ColorInterpolation, initial: Color, final_color: Color, duration: i32, mode: i32) {
+        interp.duration = duration;
+        interp.initial_tangent = Int3::default();
+        interp.final_tangent = Int3::default();
+        interp.mode = mode;
+        interp.initial = Int3::new(i32::from(initial.b), i32::from(initial.g), i32::from(initial.r));
+        interp.final_value = Int3::new(
+            i32::from(final_color.b),
+            i32::from(final_color.g),
+            i32::from(final_color.r),
+        );
+        interp.timer.set_current(0);
+    }
+
+
+    fn execute_script_inner(&mut self, vm_slot: usize, vm: &mut AnmVm) -> i32 {
+        if vm.current_instruction.is_none() {
+            return 1;
+        }
+        if vm.has_flag(F_SCRIPT_DISABLED) {
+            return 0;
+        }
+        let saved_speed = anm_game_speed();
+        if vm.use_unit_speed() {
+            set_anm_game_speed(1.0);
+        }
+        let script = vm.script_data.clone();
+        let mut finished = false;
+        let mut stop_early = false;
+        if vm.pending_interrupt != 0 {
+            if self.handle_interrupt(vm, &script) {
+                stop_early = true;
+            }
+        }
+        while !stop_early {
+            let Some(off) = vm.current_instruction else {
+                break;
+            };
+            let Some(ins) = Instruction::read(&script, off) else {
+                vm.current_instruction = None;
+                break;
+            };
+            if f32::from(ins.time) > vm.script_timer.current as f32 {
+                break;
+            }
+            let mut jumped = false;
+            let mut advanced_by_jump_continue = false;
+            match ins.opcode {
+                OP_END | OP_DELETE => {
+                    if ins.opcode == OP_DELETE {
+                        vm.set_flag(F_VISIBLE, false);
+                    }
+                    vm.current_instruction = None;
+                    finished = true;
+                }
+                OP_STATIC => {
+                    vm.current_instruction = None;
+                    finished = true;
+                }
+                OP_UNIT_SPEED => {
+                    let v = self.read_int_var(vm, ins, &script, 0);
+                    vm.set_flag(F_USE_UNIT_SPEED, v & 1 != 0);
+                }
+                OP_CREATE_CHILD_88 | OP_CREATE_CHILD_90 | OP_CREATE_CHILD_91 | OP_CREATE_CHILD_92 => {
+                    let script_idx = self.read_int_var(vm, ins, &script, 0);
+                    let variant = match ins.opcode {
+                        OP_CREATE_CHILD_88 => 0,
+                        OP_CREATE_CHILD_90 => 1,
+                        OP_CREATE_CHILD_91 => 2,
+                        _ => 3,
+                    };
+                    if let Some(loaded_id) = vm.anm_file {
+                        let child_id = self.create_vm(loaded_id, script_idx, vm.render_layer, variant);
+                        self.attach_child(vm_slot, child_id, vm.position, vm.position_offset);
+                    }
+                }
+                OP_SPRITE => {
+                    let idx = self.read_int_var(vm, ins, &script, 0);
+                    vm.set_flag(F_VISIBLE, true);
+                    self.set_sprite(vm, idx);
+                    vm.time_of_last_sprite_set = vm.script_timer.current;
+                }
+                OP_SCALE => {
+                    vm.scale_x = self.read_float_var(vm, ins, &script, 0);
+                    vm.scale_y = self.read_float_var(vm, ins, &script, 1);
+                    vm.set_flag(F_UPDATE_SCALE, true);
+                }
+                OP_ALPHA1 => {
+                    let v = self.read_int_var(vm, ins, &script, 0);
+                    vm.primary_color.a = v as u8;
+                }
+                OP_COLOR1 => {
+                    vm.primary_color.r = self.read_int_var(vm, ins, &script, 0) as u8;
+                    vm.primary_color.g = self.read_int_var(vm, ins, &script, 1) as u8;
+                    vm.primary_color.b = self.read_int_var(vm, ins, &script, 2) as u8;
+                }
+                OP_ALPHA2 => {
+                    vm.secondary_color.a = self.read_int_var(vm, ins, &script, 0) as u8;
+                }
+                OP_COLOR2 => {
+                    vm.secondary_color.r = self.read_int_var(vm, ins, &script, 0) as u8;
+                    vm.secondary_color.g = self.read_int_var(vm, ins, &script, 1) as u8;
+                    vm.secondary_color.b = self.read_int_var(vm, ins, &script, 2) as u8;
+                }
+                OP_JUMP => {
+                    let delta = Self::read_ins_arg(&script, off, 0) as i32;
+                    let time = Self::read_ins_arg(&script, off, 1) as i32;
+                    vm.script_timer.set_current(time);
+                    vm.current_instruction = Some(vm.beginning_of_script.wrapping_add_signed(delta as isize));
+                    continue;
+                }
+                OP_JUMP_DEC => {
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    let old = Self::read_var_dest_int(vm, dest);
+                    Self::write_int_var(vm, dest, old.wrapping_sub(1));
+                    let value = self.read_int_var(vm, ins, &script, 0);
+                    if value > 0 {
+                        let delta = Self::read_ins_arg(&script, off, 1) as i32;
+                        let time = Self::read_ins_arg(&script, off, 2) as i32;
+                        vm.script_timer.set_current(time);
+                        vm.current_instruction = Some(vm.beginning_of_script.wrapping_add_signed(delta as isize));
+                        continue;
+                    }
+                }
+                OP_FLIP_X => {
+                    vm.flags ^= F_FLIP_X;
+                    vm.flags |= F_UPDATE_SCALE;
+                    vm.scale_x *= -1.0;
+                }
+                OP_FLIP_Y => {
+                    vm.flags ^= F_FLIP_Y;
+                    vm.flags |= F_UPDATE_SCALE;
+                    vm.scale_y *= -1.0;
+                }
+                OP_ROTATION => {
+                    vm.rotation = Float3::new(
+                        self.read_float_var(vm, ins, &script, 0),
+                        self.read_float_var(vm, ins, &script, 1),
+                        self.read_float_var(vm, ins, &script, 2),
+                    );
+                    vm.set_flag(F_UPDATE_ROTATION, true);
+                }
+                OP_ANGULAR_VELOCITY => {
+                    vm.angular_velocity = Float3::new(
+                        self.read_float_var(vm, ins, &script, 0),
+                        self.read_float_var(vm, ins, &script, 1),
+                        self.read_float_var(vm, ins, &script, 2),
+                    );
+                    vm.set_flag(F_UPDATE_ROTATION, true);
+                }
+                OP_SCALE_GROWTH => {
+                    vm.scale_growth.x = self.read_float_var(vm, ins, &script, 0);
+                    vm.scale_growth.y = self.read_float_var(vm, ins, &script, 1);
+                }
+                OP_ALPHA1_TIME_LINEAR => {
+                    let duration = self.read_int_var(vm, ins, &script, 1);
+                    let final_alpha = Self::read_ins_arg(&script, off, 0) as u8;
+                    Self::start_primary_alpha_interpolation(vm, duration, 0, vm.primary_color.a, final_alpha);
+                }
+                OP_BLEND_MODE => {
+                    let v = Self::read_ins_arg(&script, off, 0);
+                    vm.flags = (vm.flags & !(3 << F_BLEND_SHIFT)) | ((v & 3) << F_BLEND_SHIFT);
+                }
+                OP_POSITION => {
+                    let pos = Float3::new(
+                        self.read_float_var(vm, ins, &script, 0),
+                        self.read_float_var(vm, ins, &script, 1),
+                        self.read_float_var(vm, ins, &script, 2),
+                    );
+                    if !vm.use_alternate_position() {
+                        vm.position = pos;
+                    } else {
+                        vm.alternate_position = pos;
+                    }
+                }
+                OP_NOP | OP_INTERRUPT_LABEL => {}
+                OP_WAIT => {
+                    let v = self.read_int_var(vm, ins, &script, 0);
+                    vm.script_timer.decrement(v);
+                }
+                OP_STOP_HIDE | OP_STOP => {
+                    if ins.opcode == OP_STOP_HIDE {
+                        vm.set_flag(F_VISIBLE, false);
+                    }
+                    if vm.pending_interrupt == 0 {
+                        vm.set_flag(F_STOPPED, true);
+                        vm.script_timer.add(-1.0);
+                        stop_early = true;
+                    } else if self.handle_interrupt(vm, &script) {
+                        stop_early = true;
+                    } else {
+                        advanced_by_jump_continue = true;
+                    }
+                }
+                OP_RETURN => {
+                    vm.script_timer = vm.interrupt_return_timer;
+                    if let Some(ret) = vm.interrupt_return_instruction {
+                        vm.current_instruction = Some(ret);
+                        advanced_by_jump_continue = true;
+                    } else {
+                        vm.current_instruction = None;
+                        break;
+                    }
+                }
+                OP_VISIBLE => {
+                    let v = Self::read_ins_arg(&script, off, 0);
+                    vm.set_flag(F_VISIBLE, v & 1 != 0);
+                }
+                OP_RENDER_STATE => {
+                    let a = Self::read_ins_arg(&script, off, 0) as u16;
+                    let b = Self::read_ins_arg(&script, off, 1) as u16;
+                    vm.flags = (vm.flags & !(3 << F_RENDER_STATE_A_SHIFT))
+                        | (u32::from(a & 3) << F_RENDER_STATE_A_SHIFT);
+                    vm.flags = (vm.flags & !(3 << F_RENDER_STATE_B_SHIFT))
+                        | (u32::from(b & 3) << F_RENDER_STATE_B_SHIFT);
+                }
+                OP_U_SCROLL => {
+                    vm.uv_scroll_velocity_x = self.read_float_var(vm, ins, &script, 0);
+                }
+                OP_V_SCROLL => {
+                    vm.uv_scroll_velocity_y = self.read_float_var(vm, ins, &script, 0);
+                }
+                OP_Z_WRITE_DISABLE => {
+                    let v = Self::read_ins_arg(&script, off, 0);
+                    vm.set_flag(F_ZWRITE_DISABLED, v & 1 != 0);
+                }
+                OP_FLAG13 => {
+                    let v = Self::read_ins_arg(&script, off, 0);
+                    vm.set_flag(F_FLAG13, v & 1 != 0);
+                }
+                OP_POINT_TEXTURE_FILTER => {
+                    let v = Self::read_ins_arg(&script, off, 0);
+                    vm.set_flag(F_USE_POINT_TEXTURE_FILTER, v & 1 != 0);
+                }
+                OP_POSITION_TIME => {
+                    let duration = self.read_int_var(vm, ins, &script, 0);
+                    let mode = Self::read_ins_arg(&script, off, 1) as i32;
+                    let initial = if !vm.use_alternate_position() {
+                        vm.position
+                    } else {
+                        vm.alternate_position
+                    };
+                    let final_value = Float3::new(
+                        self.read_timed_vector_float(vm, ins, &script, 2),
+                        self.read_timed_vector_float(vm, ins, &script, 3),
+                        self.read_timed_vector_float(vm, ins, &script, 4),
+                    );
+                    vm.position_interpolation.duration = duration;
+                    vm.position_interpolation.initial_tangent = Float3::ZERO;
+                    vm.position_interpolation.final_tangent = Float3::ZERO;
+                    vm.position_interpolation.mode = mode;
+                    vm.position_interpolation.initial = initial;
+                    vm.position_interpolation.final_value = final_value;
+                    vm.position_interpolation.reset_timer();
+                }
+                OP_COLOR1_TIME => {
+                    let initial = vm.primary_color;
+                    let final_color = Color::new(
+                        self.read_int_var(vm, ins, &script, 2) as u8,
+                        self.read_int_var(vm, ins, &script, 3) as u8,
+                        self.read_int_var(vm, ins, &script, 4) as u8,
+                        initial.a,
+                    );
+                    let duration = self.read_int_var(vm, ins, &script, 0);
+                    let mode = script.get(off + 12).copied().unwrap_or(0) as i32;
+                    Self::start_color_interpolation(
+                        &mut vm.primary_color_interpolation,
+                        initial,
+                        final_color,
+                        duration,
+                        mode,
+                    );
+                }
+                OP_ALPHA1_TIME => {
+                    let duration = self.read_int_var(vm, ins, &script, 0);
+                    let mode = script.get(off + 12).copied().unwrap_or(0) as i32;
+                    let final_alpha = self.read_int_var(vm, ins, &script, 2) as u8;
+                    Self::start_primary_alpha_interpolation(vm, duration, mode, vm.primary_color.a, final_alpha);
+                }
+                OP_COLOR2_TIME => {
+                    let initial = vm.secondary_color;
+                    let final_color = Color::new(
+                        self.read_int_var(vm, ins, &script, 2) as u8,
+                        self.read_int_var(vm, ins, &script, 3) as u8,
+                        self.read_int_var(vm, ins, &script, 4) as u8,
+                        initial.a,
+                    );
+                    let duration = self.read_int_var(vm, ins, &script, 0);
+                    let mode = script.get(off + 12).copied().unwrap_or(0) as i32;
+                    Self::start_color_interpolation(
+                        &mut vm.secondary_color_interpolation,
+                        initial,
+                        final_color,
+                        duration,
+                        mode,
+                    );
+                }
+                OP_ALPHA2_TIME => {
+                    let duration = self.read_int_var(vm, ins, &script, 0);
+                    let mode = script.get(off + 12).copied().unwrap_or(0) as i32;
+                    let final_alpha = self.read_int_var(vm, ins, &script, 2) as u8;
+                    Self::start_secondary_alpha_interpolation(vm, duration, mode, vm.secondary_color.a, final_alpha);
+                }
+                OP_ROTATION_TIME => {
+                    let duration = self.read_int_var(vm, ins, &script, 0);
+                    let mode = Self::read_ins_arg(&script, off, 1) as i32;
+                    let final_rotation = Float3::new(
+                        self.read_timed_vector_float(vm, ins, &script, 2),
+                        self.read_timed_vector_float(vm, ins, &script, 3),
+                        self.read_timed_vector_float(vm, ins, &script, 4),
+                    );
+                    vm.rotation_interpolation.duration = duration;
+                    vm.rotation_interpolation.initial_tangent = Float3::ZERO;
+                    vm.rotation_interpolation.final_tangent = Float3::ZERO;
+                    vm.rotation_interpolation.mode = mode;
+                    vm.rotation_interpolation.initial = vm.rotation;
+                    vm.rotation_interpolation.final_value = final_rotation;
+                    vm.rotation_interpolation.reset_timer();
+                    vm.set_flag(F_UPDATE_ROTATION, true);
+                }
+                OP_SCALE_TIME => {
+                    let duration = self.read_int_var(vm, ins, &script, 0);
+                    let mode = script.get(off + 12).copied().unwrap_or(0) as i32;
+                    let final_scale = Float2::new(
+                        self.read_float_var(vm, ins, &script, 2),
+                        self.read_float_var(vm, ins, &script, 3),
+                    );
+                    vm.scale_interpolation.duration = duration;
+                    vm.scale_interpolation.mode = mode;
+                    vm.scale_interpolation.initial = Float2::new(vm.scale_x, vm.scale_y);
+                    vm.scale_interpolation.final_value = final_scale;
+                    vm.scale_interpolation.timer.set_current(0);
+                    vm.set_flag(F_UPDATE_SCALE, true);
+                }
+                OP_RENDER_MODE => {
+                    let mode = Self::read_ins_arg(&script, off, 0) & 0xf;
+                    vm.set_render_mode(mode);
+                    if mode == 10 {
+                        vm.position_callback = Some(VmCallback::PulsingRadialTrailUpdate);
+                        vm.draw_callback = Some(VmCallback::PulsingRadialTrailDraw);
+                    }
+                }
+                OP_COMMIT_POSITION => {
+                    vm.position = vm.position_offset;
+                    vm.position_offset = Float3::ZERO;
+                }
+                OP_ALLOC_VERTICES => {
+                    let count = self.read_int_var(vm, ins, &script, 0);
+                    vm.set_render_mode(9);
+                    let pairs = count.max(0) as usize;
+                    vm.generated_vertex_count = count;
+                    vm.generated_vertices = vec![Vertex::screen(0.0, 0.0, 0.0, 0.0, 0.0, [255; 4]); pairs * 2];
+                }
+                OP_I_SET => {
+                    let value = self.read_int_var(vm, ins, &script, 1);
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    Self::write_int_var(vm, dest, value);
+                }
+                OP_F_SET => {
+                    let value = self.read_float_var(vm, ins, &script, 1);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, value);
+                }
+                OP_I_SET_ADD => {
+                    let a = self.read_int_var(vm, ins, &script, 1);
+                    let b = self.read_int_var(vm, ins, &script, 2);
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    Self::write_int_var(vm, dest, a.wrapping_add(b));
+                }
+                OP_F_SET_ADD => {
+                    let a = self.read_float_var(vm, ins, &script, 1);
+                    let b = self.read_float_var(vm, ins, &script, 2);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, a + b);
+                }
+                OP_I_SET_SUB => {
+                    let a = self.read_int_var(vm, ins, &script, 1);
+                    let b = self.read_int_var(vm, ins, &script, 2);
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    Self::write_int_var(vm, dest, a.wrapping_sub(b));
+                }
+                OP_F_SET_SUB => {
+                    let a = self.read_float_var(vm, ins, &script, 1);
+                    let b = self.read_float_var(vm, ins, &script, 2);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, a - b);
+                }
+                OP_I_SET_MUL => {
+                    let a = self.read_int_var(vm, ins, &script, 1);
+                    let b = self.read_int_var(vm, ins, &script, 2);
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    Self::write_int_var(vm, dest, a.wrapping_mul(b));
+                }
+                OP_F_SET_MUL => {
+                    let a = self.read_float_var(vm, ins, &script, 1);
+                    let b = self.read_float_var(vm, ins, &script, 2);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, a * b);
+                }
+                OP_I_SET_DIV => {
+                    let a = self.read_int_var(vm, ins, &script, 1);
+                    let b = self.read_int_var(vm, ins, &script, 2);
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    Self::write_int_var(vm, dest, a.checked_div(b).unwrap_or(0));
+                }
+                OP_F_SET_DIV => {
+                    let a = self.read_float_var(vm, ins, &script, 1);
+                    let b = self.read_float_var(vm, ins, &script, 2);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, a / b);
+                }
+                OP_I_SET_MOD => {
+                    let a = self.read_int_var(vm, ins, &script, 1);
+                    let b = self.read_int_var(vm, ins, &script, 2);
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    Self::write_int_var(vm, dest, a.checked_rem(b).unwrap_or(0));
+                }
+                OP_F_SET_MOD => {
+                    let a = self.read_float_var(vm, ins, &script, 1);
+                    let b = self.read_float_var(vm, ins, &script, 2);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, fmath::fmod_f(a, b));
+                }
+                OP_I_ADD => {
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    let old = Self::read_var_dest_int(vm, dest);
+                    let b = self.read_int_var(vm, ins, &script, 1);
+                    Self::write_int_var(vm, dest, old.wrapping_add(b));
+                }
+                OP_F_ADD => {
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    let old = Self::read_var_dest_float(vm, dest);
+                    let b = self.read_float_var(vm, ins, &script, 1);
+                    Self::write_float_var(vm, dest, old + b);
+                }
+                OP_I_SUB => {
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    let old = Self::read_var_dest_int(vm, dest);
+                    let b = self.read_int_var(vm, ins, &script, 1);
+                    Self::write_int_var(vm, dest, old.wrapping_sub(b));
+                }
+                OP_F_SUB => {
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    let old = Self::read_var_dest_float(vm, dest);
+                    let b = self.read_float_var(vm, ins, &script, 1);
+                    Self::write_float_var(vm, dest, old - b);
+                }
+                OP_I_MUL => {
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    let old = Self::read_var_dest_int(vm, dest);
+                    let b = self.read_int_var(vm, ins, &script, 1);
+                    Self::write_int_var(vm, dest, old.wrapping_mul(b));
+                }
+                OP_F_MUL => {
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    let old = Self::read_var_dest_float(vm, dest);
+                    let b = self.read_float_var(vm, ins, &script, 1);
+                    Self::write_float_var(vm, dest, old * b);
+                }
+                OP_I_DIV => {
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    let old = Self::read_var_dest_int(vm, dest);
+                    let b = self.read_int_var(vm, ins, &script, 1);
+                    Self::write_int_var(vm, dest, old.checked_div(b).unwrap_or(0));
+                }
+                OP_F_DIV => {
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    let old = Self::read_var_dest_float(vm, dest);
+                    let b = self.read_float_var(vm, ins, &script, 1);
+                    Self::write_float_var(vm, dest, old / b);
+                }
+                OP_I_MOD => {
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    let old = Self::read_var_dest_int(vm, dest);
+                    let b = self.read_int_var(vm, ins, &script, 1);
+                    Self::write_int_var(vm, dest, old.checked_rem(b).unwrap_or(0));
+                }
+                OP_F_MOD => {
+                    let a = self.read_float_var(vm, ins, &script, 0);
+                    let b = self.read_float_var(vm, ins, &script, 1);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, fmath::fmod_f(a, b));
+                }
+                OP_I_SET_RANDOM => {
+                    let range = self.read_int_var(vm, ins, &script, 1) as u32;
+                    let value = if vm.use_alternate_rng() {
+                        self.alternate_rng.anm_u32_in_range(range) as i32
+                    } else {
+                        self.rng.anm_u32_in_range(range) as i32
+                    };
+                    let dest = Self::int_var_dest(ins, &script, 0);
+                    Self::write_int_var(vm, dest, value);
+                }
+                OP_F_SET_RANDOM => {
+                    let range = self.read_float_var(vm, ins, &script, 1);
+                    let random = if vm.use_alternate_rng() {
+                        self.alternate_rng.next_f32()
+                    } else {
+                        self.rng.next_f32()
+                    };
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, range * random);
+                }
+                OP_F_SIN => {
+                    let v = self.read_float_var(vm, ins, &script, 1);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, fmath::sin_f(v));
+                }
+                OP_F_COS => {
+                    let v = self.read_float_var(vm, ins, &script, 1);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, fmath::cos_f(v));
+                }
+                OP_F_TAN => {
+                    let v = self.read_float_var(vm, ins, &script, 1);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, fmath::tan_f(v));
+                }
+                OP_F_ACOS => {
+                    let v = self.read_float_var(vm, ins, &script, 1);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, fmath::acos_f(v));
+                }
+                OP_F_ATAN => {
+                    let v = self.read_float_var(vm, ins, &script, 1);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, fmath::atan_f(v));
+                }
+                OP_NORMALIZE_ANGLE => {
+                    let v = self.read_float_var(vm, ins, &script, 0);
+                    let dest = Self::float_var_dest(ins, &script, 0);
+                    Self::write_float_var(vm, dest, fmath::add_normalize_angle(v, 0.0));
+                }
+                OP_FLAG28 => {
+                    let v = Self::read_ins_arg(&script, off, 0);
+                    vm.set_flag(F_FLAG28, v & 1 != 0);
+                }
+                OP_RENDER_LAYER => {
+                    vm.render_layer = u32::from(Self::read_ins_arg(&script, off, 0) as u8);
+                }
+                OP_USE_SECONDARY_COLOR => {
+                    let v = Self::read_ins_arg(&script, off, 0);
+                    vm.set_flag(F_USE_SECONDARY_COLOR, v & 1 != 0);
+                }
+                OP_FLAG27 => {
+                    let v = Self::read_ins_arg(&script, off, 0);
+                    vm.set_flag(F_FLAG27, v & 1 != 0);
+                }
+                OP_ALTERNATE_RNG => {
+                    let v = Self::read_ins_arg(&script, off, 0);
+                    vm.set_flag(F_USE_ALTERNATE_RNG, v & 1 != 0);
+                }
+                OP_I_JUMP_EQ | OP_I_JUMP_NE | OP_I_JUMP_LT | OP_I_JUMP_LE
+                | OP_I_JUMP_GT | OP_I_JUMP_GE => {
+                    let a = self.read_int_var(vm, ins, &script, 0);
+                    let b = self.read_int_var(vm, ins, &script, 1);
+                    let take = match ins.opcode {
+                        OP_I_JUMP_EQ => a == b,
+                        OP_I_JUMP_NE => a != b,
+                        OP_I_JUMP_LT => a < b,
+                        OP_I_JUMP_LE => a <= b,
+                        OP_I_JUMP_GT => a > b,
+                        _ => a >= b,
+                    };
+                    if take {
+                        let delta = Self::read_ins_arg(&script, off, 2) as i32;
+                        let time = Self::read_ins_arg(&script, off, 3) as i32;
+                        vm.script_timer.set_current(time);
+                        vm.current_instruction = Some(vm.beginning_of_script.wrapping_add_signed(delta as isize));
+                        jumped = true;
+                    }
+                }
+                OP_F_JUMP_EQ | OP_F_JUMP_NE | OP_F_JUMP_LT | OP_F_JUMP_LE
+                | OP_F_JUMP_GT | OP_F_JUMP_GE => {
+                    let a = self.read_float_var(vm, ins, &script, 0);
+                    let b = self.read_float_var(vm, ins, &script, 1);
+                    let take = match ins.opcode {
+                        OP_F_JUMP_EQ => a == b,
+                        OP_F_JUMP_NE => a != b,
+                        OP_F_JUMP_LT => a < b,
+                        OP_F_JUMP_LE => a <= b,
+                        OP_F_JUMP_GT => a > b,
+                        _ => a >= b,
+                    };
+                    if take {
+                        let delta = Self::read_ins_arg(&script, off, 2) as i32;
+                        let time = Self::read_ins_arg(&script, off, 3) as i32;
+                        vm.script_timer.set_current(time);
+                        vm.current_instruction = Some(vm.beginning_of_script.wrapping_add_signed(delta as isize));
+                        jumped = true;
+                    }
+                }
+                _ => {}
+            }
+            if finished || stop_early {
+                break;
+            }
+            if jumped || advanced_by_jump_continue {
+                if advanced_by_jump_continue && vm.current_instruction.is_none() {
+                    break;
+                }
+                continue;
+            }
+            let next = off.wrapping_add(usize::from(ins.size));
+            vm.current_instruction = Some(next);
+        }
+
+        if finished {
+            set_anm_game_speed(saved_speed);
+            return 1;
+        }
+        self.post_script_update(vm);
+        vm.script_timer.tick();
+        set_anm_game_speed(saved_speed);
+        0
+    }
+
+    fn read_var_dest_int(vm: &AnmVm, dest: VarDest) -> i32 {
+        match dest {
+            VarDest::IntVar(i) => vm.int_var[i],
+            VarDest::Counter(i) => vm.counter_var[i],
+            VarDest::ScriptWord(off) => vm
+                .script_data
+                .get(off..off + 4)
+                .and_then(|b| b.try_into().ok())
+                .map_or(0, i32::from_le_bytes),
+            _ => 0,
+        }
+    }
+
+    fn read_var_dest_float(vm: &AnmVm, dest: VarDest) -> f32 {
+        match dest {
+            VarDest::FloatVar(i) => vm.float_var[i],
+            VarDest::Position(i) => match i {
+                0 => vm.position.x,
+                1 => vm.position.y,
+                _ => vm.position.z,
+            },
+            VarDest::ScriptWord(off) => vm
+                .script_data
+                .get(off..off + 4)
+                .and_then(|b| b.try_into().ok())
+                .map_or(0.0, |b| f32::from_bits(u32::from_le_bytes(b))),
+            _ => 0.0,
+        }
+    }
+
+    /// Returns true when execution must stop at the script-stop point.
+    fn handle_interrupt(&mut self, vm: &mut AnmVm, script: &[u8]) -> bool {
+        let mut cursor = vm.beginning_of_script;
+        let mut fallback: Option<usize> = None;
+        loop {
+            let Some(ins) = Instruction::read(script, cursor) else {
+                vm.pending_interrupt = 0;
+                vm.set_flag(F_STOPPED, true);
+                vm.script_timer.add(-1.0);
+                return true;
+            };
+            if ins.opcode == OP_INTERRUPT_LABEL {
+                let label = Instruction::arg_i32(script, cursor, 0).unwrap_or(0);
+                if i32::from(vm.pending_interrupt) == label {
+                    break;
+                }
+                if label == -1 {
+                    fallback = Some(cursor);
+                }
+            }
+            if ins.opcode == OP_END {
+                break;
+            }
+            if ins.size == 0 {
+                break;
+            }
+            cursor = cursor.wrapping_add(usize::from(ins.size));
+        }
+        vm.pending_interrupt = 0;
+        vm.set_flag(F_STOPPED, false);
+        let Some(found) = Instruction::read(script, cursor) else {
+            return true;
+        };
+        if found.opcode != OP_INTERRUPT_LABEL {
+            let Some(fb) = fallback else {
+                vm.script_timer.add(-1.0);
+                return true;
+            };
+            cursor = fb;
+        }
+        vm.interrupt_return_timer = vm.script_timer;
+        vm.interrupt_return_instruction = vm.current_instruction;
+        let Some(label_ins) = Instruction::read(script, cursor) else {
+            return true;
+        };
+        vm.script_timer.set_current(i32::from(label_ins.time));
+        vm.current_instruction = Some(cursor.wrapping_add(usize::from(label_ins.size)));
+        vm.set_flag(F_VISIBLE, true);
+        false
+    }
+
+    fn post_script_update(&mut self, vm: &mut AnmVm) {
+        let g = anm_game_speed();
+        if vm.angular_velocity.x != 0.0 {
+            vm.rotation.x = fmath::add_normalize_angle(vm.rotation.x, g * vm.angular_velocity.x);
+            vm.set_flag(F_UPDATE_ROTATION, true);
+        }
+        if vm.angular_velocity.y != 0.0 {
+            vm.rotation.y = fmath::add_normalize_angle(vm.rotation.y, g * vm.angular_velocity.y);
+            vm.set_flag(F_UPDATE_ROTATION, true);
+        }
+        if vm.angular_velocity.z != 0.0 {
+            vm.rotation.z = fmath::add_normalize_angle(vm.rotation.z, g * vm.angular_velocity.z);
+            vm.set_flag(F_UPDATE_ROTATION, true);
+        }
+        if vm.scale_growth.y != 0.0 {
+            vm.scale_y += g * vm.scale_growth.y;
+            vm.set_flag(F_UPDATE_SCALE, true);
+        }
+        if vm.scale_growth.x != 0.0 {
+            vm.scale_x += g * vm.scale_growth.x;
+            vm.set_flag(F_UPDATE_SCALE, true);
+            vm.set_flag(F_UPDATE_ROTATION, true);
+        }
+        vm.uv_scroll_x += g * vm.uv_scroll_velocity_x;
+        if vm.uv_scroll_x >= 1.0 {
+            vm.uv_scroll_x -= 1.0;
+        } else if vm.uv_scroll_x < 0.0 {
+            vm.uv_scroll_x += 1.0;
+        }
+        vm.uv_scroll_y += g * vm.uv_scroll_velocity_y;
+        if vm.uv_scroll_y >= 1.0 {
+            vm.uv_scroll_y -= 1.0;
+        } else if vm.uv_scroll_y < 0.0 {
+            vm.uv_scroll_y += 1.0;
+        }
+        if vm.flag13() {
+            vm.position_offset += self.position_offset_delta * g;
+        }
+        if vm.position_interpolation.duration != 0 {
+            let value = vm.position_interpolation.evaluate();
+            if !vm.use_alternate_position() {
+                vm.position = value;
+            } else {
+                vm.alternate_position = value;
+            }
+        }
+        if vm.primary_color_interpolation.duration != 0 {
+            let value = vm.primary_color_interpolation.evaluate();
+            vm.primary_color.r = value.z as u8;
+            vm.primary_color.g = value.y as u8;
+            vm.primary_color.b = value.x as u8;
+        }
+        if vm.primary_alpha_interpolation.duration != 0 {
+            vm.primary_color.a = vm.primary_alpha_interpolation.evaluate() as u8;
+        }
+        if vm.scale_interpolation.duration != 0 {
+            let value = vm.scale_interpolation.evaluate();
+            vm.scale_x = value.x;
+            vm.scale_y = value.y;
+            vm.set_flag(F_UPDATE_SCALE, true);
+        }
+        if vm.rotation_interpolation.duration != 0 {
+            vm.rotation = vm.rotation_interpolation.evaluate();
+            vm.set_flag(F_UPDATE_ROTATION, true);
+        }
+        if vm.secondary_color_interpolation.duration != 0 {
+            let value = vm.secondary_color_interpolation.evaluate();
+            vm.secondary_color.r = value.z as u8;
+            vm.secondary_color.g = value.y as u8;
+            vm.secondary_color.b = value.x as u8;
+        }
+        if vm.secondary_alpha_interpolation.duration != 0 {
+            vm.secondary_color.a = vm.secondary_alpha_interpolation.evaluate() as u8;
+        }
+        if vm.render_mode() == 9 && vm.generated_vertex_count > 1 {
+            // Generated vertex ring (render mode 9): update positions/uvs.
+            let count = vm.generated_vertex_count.wrapping_sub(1);
+            if count > 0 {
+                let angle_step = fmath::TWO_PI / count as f32;
+                let texture_step = vm.int_var[1] as f32 / count as f32;
+                let mut texture_v = 0.0;
+                let mut angle = vm.rotation.z;
+                if let Some(sprite) = vm.loaded_sprite {
+                    for i in 0..count as usize {
+                        let radius0 = vm.scale_x * 0.5 + vm.scale_y;
+                        let radius1 = vm.scale_y - vm.scale_x * 0.5;
+                        let (s0, c0) = (fmath::sin_f(angle), fmath::cos_f(angle));
+                        let x0 = c0 * radius0 + vm.position.x + vm.position_offset.x;
+                        let y0 = s0 * radius0 + vm.position.y + vm.position_offset.y + 16.0;
+                        let x1 = c0 * radius1 + vm.position.x + vm.position_offset.x;
+                        let y1 = s1_dummy(s0) * radius1 + vm.position.y + vm.position_offset.y + 16.0;
+                        let color = vm.primary_color.to_bgra_bytes();
+                        if let Some(pair) = vm.generated_vertices.get_mut(i * 2..i * 2 + 2) {
+                            pair[0] = Vertex::screen(
+                                x0,
+                                y0,
+                                vm.position.z + vm.position_offset.z,
+                                sprite.u_start + vm.uv_scroll_x,
+                                texture_v + vm.uv_scroll_y,
+                                color,
+                            );
+                            pair[1] = Vertex::screen(
+                                x1,
+                                y1,
+                                vm.position.z + vm.position_offset.z,
+                                sprite.u_end + vm.uv_scroll_x,
+                                texture_v + vm.uv_scroll_y,
+                                color,
+                            );
+                        }
+                        texture_v += texture_step;
+                        angle = fmath::add_normalize_angle(angle, angle_step);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn update_primary(&mut self) {
+        self.scripts_started_this_frame = 0;
+        for layer in &mut self.draw_layers {
+            layer.clear();
+        }
+        self.vms_processed_this_frame = 0;
+        let order = self.primary_order.clone();
+        for slot in order {
+            if slot >= self.vms.len() || !self.vms[slot].used {
+                continue;
+            }
+            if self.vms[slot].vm.flags & F_DELETION_PENDING != 0 {
+                self.remove_vm(slot);
+                continue;
+            }
+            let callback = self.vms[slot].vm.position_callback;
+            if callback.is_some() {
+                self.run_vm_callback(slot);
+            }
+            let result = self.execute_script(slot);
+            if result != 0 {
+                self.remove_vm(slot);
+            } else if slot < self.vms.len() && self.vms[slot].used {
+                let layer = self.vms[slot].vm.render_layer as usize;
+                if layer < self.draw_layers.len() {
+                    self.draw_layers[layer].push(slot);
+                } else {
+                    self.draw_layers[19].push(slot);
+                }
+            }
+            self.vms_processed_this_frame += 1;
+        }
+    }
+
+    pub fn update_secondary(&mut self) {
+        if let Some(layer19) = self.draw_layers.get_mut(19) {
+            layer19.clear();
+        }
+        self.vms_processed_this_frame = 0;
+        let order = self.secondary_order.clone();
+        for slot in order {
+            if slot >= self.vms.len() || !self.vms[slot].used {
+                continue;
+            }
+            if self.vms[slot].vm.flags & F_DELETION_PENDING != 0 {
+                self.remove_vm(slot);
+                continue;
+            }
+            let callback = self.vms[slot].vm.position_callback;
+            if callback.is_some() {
+                self.run_vm_callback(slot);
+            }
+            let result = self.execute_script(slot);
+            if result != 0 {
+                self.remove_vm(slot);
+            } else if slot < self.vms.len() && self.vms[slot].used {
+                self.draw_layers[19].push(slot);
+            }
+            self.vms_processed_this_frame += 1;
+        }
+    }
+
+    fn run_vm_callback(&mut self, slot: usize) {
+        let Some(callback) = self.vms.get(slot).map(|s| s.vm.position_callback).flatten() else {
+            return;
+        };
+        if callback == VmCallback::PulsingRadialTrailUpdate {
+            // Approximation of the 33-vertex pulsing trail update.
+            let _ = self.vms[slot].vm.generated_vertices.len();
+        }
+    }
+
+    pub fn draw_layer(&mut self, layer: usize, rec: &mut Recorder) {
+        let Some(slots) = self.draw_layers.get(layer).cloned() else {
+            return;
+        };
+        for slot in slots {
+            if slot >= self.vms.len() || !self.vms[slot].used {
+                continue;
+            }
+            if self.vms[slot].vm.flags & F_DELETION_PENDING != 0 {
+                continue;
+            }
+            let draw_cb = self.vms[slot].vm.draw_callback;
+            if draw_cb == Some(VmCallback::PulsingRadialTrailDraw) {
+                self.draw_generated_fan(slot, rec);
+                continue;
+            }
+            self.draw_vm_slot(slot, rec);
+        }
+    }
+
+    fn draw_generated_fan(&self, slot: usize, rec: &mut Recorder) {
+        let vm = &self.vms[slot].vm;
+        let Some(sprite) = vm.loaded_sprite else {
+            return;
+        };
+        let Some(center) = vm.generated_vertices.first().copied() else {
+            return;
+        };
+        for i in 1..vm.generated_vertices.len().saturating_sub(1) {
+            let Some(a) = vm.generated_vertices.get(i).copied() else {
+                break;
+            };
+            let Some(b) = vm.generated_vertices.get(i + 1).copied() else {
+                break;
+            };
+            let quad = [center, a, b, b];
+            let blend = if vm.blend_mode() == 0 {
+                Blend::Alpha
+            } else {
+                Blend::Add
+            };
+            rec.draw_quad(Some(sprite.texture), quad, blend, vm.use_point_filter());
+        }
+    }
+
+    pub fn draw_vm_slot(&mut self, slot: usize, rec: &mut Recorder) {
+        if slot >= self.vms.len() || !self.vms[slot].used {
+            return;
+        }
+        let mut vm = std::mem::take(&mut self.vms[slot].vm);
+        self.draw_vm(&mut vm, rec);
+        if slot < self.vms.len() && self.vms[slot].used {
+            self.vms[slot].vm = vm;
+        }
+    }
+
+    pub fn draw_vm(&mut self, vm: &mut AnmVm, rec: &mut Recorder) {
+        if !vm.visible() || !vm.draw_enabled() || vm.primary_color.a == 0 {
+            return;
+        }
+        if vm.loaded_sprite.is_none() {
+            return;
+        }
+        match vm.render_mode() {
+            0 => self.draw_no_rotation(vm, rec, true),
+            2 => self.draw_no_rotation(vm, rec, false),
+            1 | 3 => self.draw_2d(vm, rec),
+            4..=8 => self.draw_no_rotation(vm, rec, false),
+            9 => self.draw_generated_vertices(vm, rec),
+            _ => {}
+        }
+    }
+
+    fn draw_generated_vertices(&self, vm: &AnmVm, rec: &mut Recorder) {
+        let Some(sprite) = vm.loaded_sprite else {
+            return;
+        };
+        let count = vm.generated_vertex_count.max(0) as usize;
+        for i in 0..count.saturating_sub(1) {
+            let Some(a) = vm.generated_vertices.get(i * 2) else {
+                break;
+            };
+            let Some(b) = vm.generated_vertices.get(i * 2 + 1) else {
+                break;
+            };
+            let Some(c) = vm.generated_vertices.get((i + 1) * 2) else {
+                break;
+            };
+            let Some(d) = vm.generated_vertices.get((i + 1) * 2 + 1) else {
+                break;
+            };
+            rec.draw_quad(
+                Some(sprite.texture),
+                [*a, *b, *c, *d],
+                if vm.blend_mode() == 0 {
+                    Blend::Alpha
+                } else {
+                    Blend::Add
+                },
+                vm.use_point_filter(),
+            );
+        }
+    }
+
+    fn resolve_color(&self, vm: &AnmVm) -> Color {
+        let mut color = if vm.use_secondary_color() {
+            vm.secondary_color
+        } else {
+            vm.primary_color
+        };
+        if let Some(mix) = self.mix_color {
+            color = color.mix(mix);
+        }
+        color
+    }
+
+    fn draw_inner(&self, vm: &AnmVm, quad: [Float3; 4], rec: &mut Recorder, round: bool) {
+        let Some(sprite) = vm.loaded_sprite else {
+            return;
+        };
+        let mut xs = [0.0f32; 4];
+        let mut ys = [0.0f32; 4];
+        let mut zs = [0.0f32; 4];
+        for i in 0..4 {
+            xs[i] = quad[i].x + self.screen_shake_x;
+            ys[i] = quad[i].y + self.screen_shake_y;
+            zs[i] = quad[i].z;
+        }
+        if round {
+            let max_x = fmath::floor_f(xs[0] + 0.5) - 0.5;
+            let min_x = fmath::floor_f(xs[1] + 0.5) - 0.5;
+            let max_y = fmath::floor_f(ys[0] + 0.5) - 0.5;
+            let min_y = fmath::floor_f(ys[2] + 0.5) - 0.5;
+            ys[2] = min_y;
+            ys[3] = min_y;
+            ys[0] = max_y;
+            ys[1] = max_y;
+            xs[1] = min_x;
+            xs[3] = min_x;
+            xs[0] = max_x;
+            xs[2] = max_x;
+        }
+        let mut max_x = xs[0].max(xs[1]).max(xs[2]).max(xs[3]);
+        let min_x = xs[0].min(xs[1]).min(xs[2]).min(xs[3]);
+        let max_y = ys[0].max(ys[1]).max(ys[2]).max(ys[3]);
+        let min_y = ys[0].min(ys[1]).min(ys[2]).min(ys[3]);
+        let _ = &mut max_x;
+        if max_x < self.viewport.left
+            || max_y < self.viewport.top
+            || min_x > self.viewport.right
+            || min_y > self.viewport.bottom
+        {
+            return;
+        }
+        let uvs = [
+            [sprite.u_start + vm.uv_scroll_x, sprite.v_start + vm.uv_scroll_y],
+            [sprite.u_end + vm.uv_scroll_x, sprite.v_start + vm.uv_scroll_y],
+            [sprite.u_start + vm.uv_scroll_x, sprite.v_end + vm.uv_scroll_y],
+            [sprite.u_end + vm.uv_scroll_x, sprite.v_end + vm.uv_scroll_y],
+        ];
+        let color = self.resolve_color(vm).to_bgra_bytes();
+        let mut vertices = [Vertex::screen(0.0, 0.0, 0.0, 0.0, 0.0, color); 4];
+        for i in 0..4 {
+            vertices[i] = Vertex::screen(xs[i], ys[i], zs[i], uvs[i][0], uvs[i][1], color);
+        }
+        let blend = if vm.blend_mode() == 0 {
+            Blend::Alpha
+        } else {
+            Blend::Add
+        };
+        rec.draw_quad(Some(sprite.texture), vertices, blend, vm.use_point_filter());
+    }
+
+    fn draw_no_rotation(&self, vm: &AnmVm, rec: &mut Recorder, round: bool) {
+        if vm.loaded_sprite.is_none() {
+            return;
+        }
+        let sprite_width = vm.sprite_width * vm.scale_x;
+        let sprite_height = vm.sprite_height * vm.scale_y;
+        let sprite_half_height = sprite_height * 0.5;
+        let mut qx0 = 0.0;
+        let mut qx1 = 0.0;
+        let mut qy0 = 0.0;
+        let mut qy1 = 0.0;
+        let cx = vm.position.x + vm.position_offset.x + vm.alternate_position.x;
+        let cy = vm.position.y + vm.position_offset.y + vm.alternate_position.y;
+        match vm.render_state_a() {
+            1 => {
+                qx0 = cx;
+                qx1 = cx + sprite_width;
+            }
+            0 => {
+                qx0 = fmath::floor_f(cx - sprite_width * 0.5);
+                qx1 = qx0 + sprite_width;
+            }
+            2 => {
+                qx0 = cx - sprite_width;
+                qx1 = cx;
+            }
+            _ => {}
+        }
+        match vm.render_state_b() {
+            1 => {
+                qy0 = cy;
+                qy1 = cy + sprite_height;
+            }
+            0 => {
+                qy0 = fmath::floor_f(cy - sprite_half_height);
+                qy1 = qy0 + sprite_height;
+            }
+            2 => {
+                qy0 = cy - sprite_height;
+                qy1 = cy;
+            }
+            _ => {}
+        }
+        if !round {
+            match vm.render_state_a() {
+                0 => {
+                    qx0 = cx - sprite_width * 0.5;
+                    qx1 = qx0 + sprite_width;
+                }
+                1 => {
+                    qx0 = cx;
+                    qx1 = cx + sprite_width;
+                }
+                2 => {
+                    qx0 = cx - sprite_width;
+                    qx1 = cx;
+                }
+                _ => {}
+            }
+            match vm.render_state_b() {
+                0 => {
+                    qy0 = cy - sprite_half_height;
+                    qy1 = qy0 + sprite_height;
+                }
+                1 => {
+                    qy0 = cy;
+                    qy1 = cy + sprite_height;
+                }
+                2 => {
+                    qy0 = cy - sprite_height;
+                    qy1 = cy;
+                }
+                _ => {}
+            }
+        }
+        let z = if round {
+            vm.alternate_position.z + vm.position_offset.z + vm.position.z
+        } else {
+            // TH10 quirk: the no-round path reads alternatePosition.y.
+            vm.alternate_position.y + vm.position_offset.z + vm.position.z
+        };
+        let quad = [
+            Float3::new(qx0, qy0, z),
+            Float3::new(qx1, qy0, z),
+            Float3::new(qx0, qy1, z),
+            Float3::new(qx1, qy1, z),
+        ];
+        self.draw_inner(vm, quad, rec, round);
+    }
+
+    fn draw_2d(&self, vm: &AnmVm, rec: &mut Recorder) {
+        if vm.rotation.z == 0.0 {
+            self.draw_no_rotation(vm, rec, false);
+            return;
+        }
+        if vm.loaded_sprite.is_none() {
+            return;
+        }
+        let sine = fmath::sin_f(vm.rotation.z);
+        let cosine = fmath::cos_f(vm.rotation.z);
+        let x_offset = vm.alternate_position.x + vm.position_offset.x + vm.position.x;
+        let y_offset = vm.alternate_position.y + vm.position_offset.y + vm.position.y;
+        let sprite_width = vm.sprite_width * vm.scale_x;
+        let sprite_height = vm.sprite_height * vm.scale_y;
+        let mut vx = [0.0f32; 4];
+        let mut vy = [0.0f32; 4];
+        match vm.render_state_a() {
+            1 => {
+                vx[0] = 0.0;
+                vx[1] = sprite_width;
+                vx[2] = 0.0;
+                vx[3] = sprite_width;
+            }
+            0 => {
+                vx[0] = -sprite_width * 0.5;
+                vx[1] = sprite_width * 0.5;
+                vx[2] = -sprite_width * 0.5;
+                vx[3] = sprite_width * 0.5;
+            }
+            _ => {
+                vx[0] = -sprite_width;
+                vx[1] = 0.0;
+                vx[2] = -sprite_width;
+                vx[3] = 0.0;
+            }
+        }
+        match vm.render_state_b() {
+            1 => {
+                vy[0] = 0.0;
+                vy[1] = 0.0;
+                vy[2] = sprite_height;
+                vy[3] = sprite_height;
+            }
+            0 => {
+                vy[0] = -sprite_height * 0.5;
+                vy[1] = -sprite_height * 0.5;
+                vy[2] = sprite_height * 0.5;
+                vy[3] = sprite_height * 0.5;
+            }
+            _ => {
+                vy[0] = -sprite_height;
+                vy[1] = -sprite_height;
+                vy[2] = 0.0;
+                vy[3] = 0.0;
+            }
+        }
+        let z = vm.alternate_position.z + vm.position_offset.z + vm.position.z;
+        let mut quad = [Float3::ZERO; 4];
+        for i in 0..4 {
+            quad[i].x = vx[i] * cosine - vy[i] * sine + x_offset;
+            quad[i].y = vx[i] * sine + vy[i] * cosine + y_offset;
+            quad[i].z = z;
+        }
+        self.draw_inner(vm, quad, rec, false);
+    }
+}
+
+fn s1_dummy(sine: f32) -> f32 {
+    sine
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VarDest {
+    IntVar(usize),
+    FloatVar(usize),
+    Counter(usize),
+    Position(usize),
+    ScriptWord(usize),
+}
+
+impl AnmVm {
+    fn visible_flag_set(&mut self, on: bool) {
+        self.set_flag(F_VISIBLE, on);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formats::anm::{
+        ANM_VERSION, OP_CREATE_CHILD_88, OP_DELETE, OP_F_ADD, OP_F_SET, OP_INTERRUPT_LABEL,
+        OP_SPRITE, OP_STOP,
+    };
+
+    fn emit_ins(code: &mut Vec<u8>, opcode: i16, mask: u16, args: &[u32]) {
+        let off = code.len();
+        let size = 8 + args.len() * 4;
+        code.resize(off + size, 0);
+        code[off..off + 2].copy_from_slice(&opcode.to_le_bytes());
+        code[off + 2..off + 4].copy_from_slice(&(size as u16).to_le_bytes());
+        code[off + 4..off + 6].copy_from_slice(&0i16.to_le_bytes());
+        code[off + 6..off + 8].copy_from_slice(&mask.to_le_bytes());
+        for (i, &a) in args.iter().enumerate() {
+            code[off + 8 + i * 4..off + 12 + i * 4].copy_from_slice(&a.to_le_bytes());
+        }
+    }
+
+    fn build_anm() -> Vec<u8> {
+        let mut script = Vec::new();
+        emit_ins(&mut script, OP_F_SET, 1, &[10004.0f32.to_bits(), 2.5f32.to_bits()]);
+        emit_ins(&mut script, OP_F_ADD, 1, &[10004.0f32.to_bits(), 1.5f32.to_bits()]);
+        emit_ins(&mut script, OP_SPRITE, 0, &[0]);
+        emit_ins(&mut script, OP_STOP, 0, &[]);
+        let script_off = 0xA0usize;
+        let texture_off = 0x180usize;
+        let name_off = 0x1C0usize;
+        let mut b = vec![0u8; 0x1D0];
+        // Entry header.
+        b[0..4].copy_from_slice(&1u32.to_le_bytes());
+        b[4..8].copy_from_slice(&1u32.to_le_bytes());
+        b[0x0c..0x10].copy_from_slice(&2u32.to_le_bytes());
+        b[0x10..0x14].copy_from_slice(&2u32.to_le_bytes());
+        b[0x14..0x18].copy_from_slice(&1u32.to_le_bytes());
+        b[0x1c..0x20].copy_from_slice(&(name_off as u32).to_le_bytes());
+        b[0x28..0x2c].copy_from_slice(&ANM_VERSION.to_le_bytes());
+        b[0x30..0x34].copy_from_slice(&(texture_off as u32).to_le_bytes());
+        b[0x34] = 1;
+        // Sprite offset table and script table.
+        b[0x40..0x44].copy_from_slice(&0x80u32.to_le_bytes());
+        b[0x48..0x4c].copy_from_slice(&(script_off as u32).to_le_bytes());
+        // Sprite.
+        let s = 0x80usize;
+        b[s + 4..s + 8].copy_from_slice(&0.0f32.to_le_bytes());
+        b[s + 8..s + 12].copy_from_slice(&0.0f32.to_le_bytes());
+        b[s + 12..s + 16].copy_from_slice(&2.0f32.to_le_bytes());
+        b[s + 16..s + 20].copy_from_slice(&2.0f32.to_le_bytes());
+        b[script_off..script_off + script.len()].copy_from_slice(&script);
+        // Embedded THTX (format 1, 2x2).
+        let t = texture_off;
+        b[t..t + 4].copy_from_slice(b"THTX");
+        b[t + 6..t + 8].copy_from_slice(&1u16.to_le_bytes());
+        b[t + 8..t + 10].copy_from_slice(&2u16.to_le_bytes());
+        b[t + 10..t + 12].copy_from_slice(&2u16.to_le_bytes());
+        for i in 0..4usize {
+            let p = t + 16 + i * 4;
+            b[p..p + 4].copy_from_slice(&[10, 20, 30, 255]);
+        }
+        b[name_off..name_off + 2].copy_from_slice(b"t\0");
+        b
+    }
+
+    #[test]
+    fn vm_executes_script_variables_sprite_and_draws() {
+        let mut mgr = AnmManager::new();
+        let mut rec = Recorder::new();
+        let loaded = mgr
+            .load_anm(&mut rec, 0, "test.anm", build_anm(), |_| None)
+            .unwrap();
+        let id = mgr.create_vm_variant0(loaded, 0, 0);
+        let slot = mgr.find_vm_slot(id).unwrap();
+        assert_eq!(mgr.vms[slot].vm.float_var[0], 4.0);
+        assert!(mgr.vms[slot].vm.loaded_sprite.is_some());
+        assert_eq!(mgr.vms[slot].vm.sprite_width, 2.0);
+        assert!(mgr.vms[slot].vm.visible());
+        mgr.update_primary();
+        mgr.update_secondary();
+        mgr.draw_layer(0, &mut rec);
+        assert_eq!(rec.cmds.len(), 1);
+        match &rec.cmds[0] {
+            crate::out::drawlist::DrawCmd::Quad { texture, vertices, .. } => {
+                assert!(texture.is_some());
+                assert_eq!(vertices[0].color, Color::WHITE.to_bgra_bytes());
+            }
+            _ => panic!("expected quad"),
+        }
+        assert_eq!(rec.textures.len(), 2);
+        assert_eq!((rec.textures[1].width, rec.textures[1].height), (2, 2));
+    }
+
+    #[test]
+    fn add_vm_preserves_attached_child_chain_and_interrupts() {
+        let mut script0 = Vec::new();
+        emit_ins(&mut script0, OP_CREATE_CHILD_88, 0, &[1]);
+        emit_ins(&mut script0, OP_STOP, 0, &[]);
+        let mut script1 = Vec::new();
+        emit_ins(&mut script1, OP_STOP, 0, &[]);
+        emit_ins(&mut script1, OP_INTERRUPT_LABEL, 0, &[5]);
+        let label_off = script1.len() - 12;
+        script1[label_off + 4..label_off + 6].copy_from_slice(&73i16.to_le_bytes());
+        emit_ins(&mut script1, OP_DELETE, 0, &[]);
+
+        let off0 = 0x70usize;
+        let off1 = off0 + script0.len();
+        let mut raw = vec![0u8; off1 + script1.len()];
+        raw[4..8].copy_from_slice(&2u32.to_le_bytes());
+        raw[0x0c..0x10].copy_from_slice(&1u32.to_le_bytes());
+        raw[0x10..0x14].copy_from_slice(&1u32.to_le_bytes());
+        raw[0x14..0x18].copy_from_slice(&1u32.to_le_bytes());
+        raw[0x28..0x2c].copy_from_slice(&ANM_VERSION.to_le_bytes());
+        raw[0x40..0x44].copy_from_slice(&0i32.to_le_bytes());
+        raw[0x44..0x48].copy_from_slice(&(off0 as u32).to_le_bytes());
+        raw[0x48..0x4c].copy_from_slice(&1i32.to_le_bytes());
+        raw[0x4c..0x50].copy_from_slice(&(off1 as u32).to_le_bytes());
+        raw[off0..off1].copy_from_slice(&script0);
+        raw[off1..].copy_from_slice(&script1);
+
+        let mut mgr = AnmManager::new();
+        let mut rec = Recorder::new();
+        let loaded = mgr
+            .load_anm(&mut rec, 0, "children.anm", raw, |_| None)
+            .unwrap();
+        let parent = mgr.create_vm_variant0(loaded, 0, 0);
+        let parent_slot = mgr.find_vm_slot(parent).unwrap();
+        let child_slot = mgr.vms[parent_slot]
+            .layer_next
+            .expect("child must remain attached after add_vm");
+        let child_id = mgr.vms[child_slot].vm.id;
+        assert_ne!(child_id, 0);
+        assert_eq!(mgr.vms[child_slot].layer_prev, Some(parent_slot));
+        assert_eq!(mgr.vms[child_slot].vm.script_index, 1);
+
+        mgr.set_pending_interrupt(parent, 5);
+        assert_eq!(mgr.vms[parent_slot].vm.pending_interrupt, 5);
+        assert_eq!(mgr.vms[child_slot].vm.pending_interrupt, 5);
+
+        mgr.update_primary();
+        assert!(mgr.vm_exists(parent));
+        assert!(!mgr.vm_exists(child_id));
+    }
+}

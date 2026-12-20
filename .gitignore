@@ -1,0 +1,9 @@
+/target
+/devdata/
+*.png
+*.jpg
+*.jpeg
+*.bmp
+*.webp
+last_error.txt
+th10.log

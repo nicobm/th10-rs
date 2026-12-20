@@ -1,0 +1,190 @@
+# th10-rs
+
+**Direct Wayland port — Linux-only, Wayland-only, pure safe Rust.**
+
+A **pure-Rust** reimplementation of **東方風神録 ～ Mountain of Faith.** (TH10 v1.00a),
+translated from the C++ reconstruction [N0zoM1z0/th10](https://github.com/N0zoM1z0/th10)
+and built with the same architecture as [nicobm/th06-rs](https://github.com/nicobm/th06-rs),
+[nicobm/th07-rs](https://github.com/nicobm/th07-rs) and
+[nicobm/th08-rs](https://github.com/nicobm/th08-rs).
+
+The repository targets a **native 64-bit Linux Wayland application** with Vulkan
+(`wgpu`), pure-Rust audio (`oxisound-core` + `oxisound-pulse`, speaking the native
+PulseAudio/PipeWire IPC protocol directly), a pure-Rust Linux joystick reader
+(`/dev/input/js*`), direct startup with no launcher UI and rootless `~/.local`
+installation. There is **no `unsafe`** anywhere in the crate
+(`#![forbid(unsafe_code)]`), no X11, no SDL, no C/C++ game code and no C audio or
+input development libraries.
+
+> **Important:** This repository contains **no game data or copyrighted assets**.
+> You must legally own a copy of *東方風神録 ～ Mountain of Faith.* (original Japanese
+> v1.00a edition) and supply your own `th10.dat` and `thbgm.dat`.
+
+## Current status (front-end milestone)
+
+The deterministic core and all on-disk formats are translated and covered by unit
+tests; the window, renderer, audio and installer work end-to-end. With real
+v1.00a assets the binary now boots directly into the **translated front end**:
+`title.anm` / `title_v.anm` render the original title and main menu, and the
+menu → difficulty → character → shot type flow, options, key configuration,
+config persistence and 60 Hz pacing run through `core::frontend`. Reaching
+"Game Start" requests supervisor mode 7; the gameplay state machines (stage
+flow, Player, Enemy, Bullet, Item, Gui, Ending, Result) and the remaining
+front-end screens (Replay, Practice, Music Room, Score Entry, Replay Save) are
+the next translation phase. Without title ANMs the app keeps a diagnostic
+fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
+mapping against the C++ source.
+
+Translated so far:
+
+- **Formats (`src/formats`)** — `th10.dat` THA1 archive + 8 cipher profiles,
+  exact LZSS codec, `th10.cfg` (0x34 bytes), `scoreth10.dat` (7 CR records + ST
+  tail, 110 spells), `.rpy` wire v5 replays, ANM v4/THTX, SCPT/ECL v1,
+  `.std` stage data, `.sht` player option data, `thbgm.fmt` tracks.
+- **Core (`src/core`)** — TH10 RNG, pinned x87-style fmath/interpolation,
+  input binding sets and `PollInputFrame` repeat/edge rules, configuration,
+  priority chain scheduler, ANM VM + render manager (all opcodes, 2D draw paths,
+  interpolation objects, child VMs, draw layers), ECL VM (tagged stack, frames,
+  calls, jumps, math/comparisons/trig), stage script/camera/fog runtime,
+  `GameScoreState` (faith/power/lives/rank/timer), and `FrontEndController`
+  (cursor, main menu, options, key config, difficulty/character/shot type/stage
+  selection, score profile helpers).
+- **Platform** — Wayland-only `winit` window/input, `wgpu` 30 Vulkan 640×480
+  renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
+  streaming/looping, Linux joystick hot-plug, headless `verify`/`install` CLI.
+
+## How to build
+
+```bash
+cargo build --release --bin th10
+```
+
+Verify your game assets and install the binary, desktop entry and icon into
+`~/.local` (no `sudo` required):
+
+```bash
+cargo run --release -- verify "/path/to/touhou10_folder_or_archive.zip"
+cargo run --release -- install "/path/to/touhou10_folder_or_archive.zip"
+th10
+```
+
+Or run directly from an extracted folder without installing:
+
+```bash
+th10 --assets /path/to/th10_folder
+TH10_ASSETS_DIR=/path/to/th10_folder th10
+```
+
+## Required game files (Japanese v1.00a)
+
+| File | Required? | Role | Original v1.00a size / SHA-256 |
+| :--- | :--- | :--- | :--- |
+| `th10.dat` | **Yes** | Main THA1 archive: ANM, ECL, STD, SHT, `thbgm.fmt`, sprites, scripts and SE WAVs | `27,696,219` bytes — `1fb1d0ffe34115f563f5feb43755c0feee2315b0ac2b32e2f9e84c81e9433bea` |
+| `thbgm.dat` | **Yes** | Stereo PCM soundtrack streamed by `thbgm.fmt` — no BGM, no fun | `403,789,620` bytes — `f4924d62a0d5e7d7c876064cbee1d3e43fbd29a724c7c34f9e0d17516c2c22a4` |
+| `th10.cfg` | Optional (auto-created) | Saved settings, 0x34-byte `GameConfigurationView` | — |
+| `scoreth10.dat` | Optional (auto-created) | High scores, spell history and stats | — |
+
+`th10.dat` and `thbgm.dat` are the **two required game assets**: the archive
+holds the game content and `thbgm.dat` provides the soundtrack. Playing without
+BGM is technically possible if `thbgm.dat` is missing, but it is not the
+intended experience — bring your music! `thbgm.fmt` is read from `th10.dat` (or
+as a loose file if present), so it does not need to be supplied separately.
+`th10.exe` is never required or executed, and the Chinese-patched `th10c.dat`
+is not supported in place of the original Japanese `th10.dat`.
+
+`th10 verify <DIR_OR_ZIP>` scans folders or `.zip` archives safely and prints
+the actual size and SHA-256 of the files found. No hash baseline is enforced
+(hash values are informational), matching the sibling ports; patched or
+community-translated assets will have different hashes.
+
+## Technologies
+
+- **Language:** Rust (Edition 2024), `#![forbid(unsafe_code)]`.
+- **Windowing & input:** `winit` 0.30, Wayland-only (`wayland`,
+  `wayland-dlopen`, `wayland-csd-adwaita`), no X11. A tiny `ab_glyph`/fontconfig
+  helper selects a CJK+Latin font for GNOME/Adwaita CSD titles.
+- **Graphics:** `wgpu` 30, Vulkan only, executing `out::drawlist::Recorder`
+  command lists into an offscreen 640×480 frame and aspect-fitted blit.
+- **Audio:** pure-Rust `oxisound-core` + `oxisound-pulse`; SE WAVs from
+  `th10.dat`, BGM from `thbgm.dat` via `thbgm.fmt`; no ALSA/libpulse/cpal.
+- **Gamepad:** pure-Rust `/dev/input/js*` non-blocking reader; no `libudev`.
+- **Data/text:** `encoding_rs` (Shift-JIS/CP932), `image` (PNG/JPEG), `hound`,
+  `zip` (installer), `sha2`, `thiserror`, `bitflags`, `bytemuck`, `libm`.
+
+## Project layout
+
+```text
+th10-rs/
+├── Cargo.toml / Cargo.lock
+├── assets/th10-rs.svg          # application icon (embedded by installer)
+├── docs/
+│   ├── ARCHITECTURE.md         # module dependency graph & frame pipeline
+│   ├── FORMATS.md              # exact on-disk format notes
+│   └── STATUS.md               # C++ → Rust translation status
+├── src/
+│   ├── lib.rs                  # crate root, #![forbid(unsafe_code)]
+│   ├── bin/th10.rs             # CLI: launch / verify / install / --version
+│   ├── app.rs                  # winit event loop, pacing, debug input/screenshot
+│   ├── core/                   # deterministic game core (no IO/GPU/audio device)
+│   │   ├── anm.rs              # ANM VM + render manager
+│   │   ├── ecl.rs              # ECL interpreter + host trait
+│   │   ├── stage.rs            # .std stage runtime, camera/fog, script
+│   │   ├── frontend.rs         # FrontEnd cursor/screens/menu/options/select
+│   │   ├── game_state.rs       # GameScoreState (score/faith/power/rank)
+│   │   ├── input.rs            # PollInputFrame / InputBindingSet / repeat
+│   │   ├── rng.rs, fmath.rs, timer.rs, types.rs, chain.rs, config.rs
+│   ├── formats/                # pure parsers/writers, byte slices only
+│   ├── out/                    # draw command list + texture table
+│   ├── render/                 # wgpu renderer + ab_glyph text rasterizer
+│   ├── audio/                  # oxisound-pulse mixer + thbgm streaming
+│   ├── platform/               # keymap, padmap, CSD font, keyboard state
+│   ├── installer.rs            # headless verify + atomic rootless install
+│   ├── sources.rs              # archive/disk data source
+│   ├── settings.rs, startup.rs, pacer.rs, crashlog.rs, joystick.rs
+└── tools/
+    ├── bin/datdump.rs          # list/extract th10.dat entries
+    ├── bin/anmview.rs          # inspect/disassemble .anm files
+    ├── bin/eclview.rs          # inspect .ecl/SCPT scripts
+    ├── bin/th10-replay.rs      # inspect .rpy replays
+    └── cli.rs                  # end-to-end CLI/installer tests
+```
+
+## Usage & controls
+
+Direct launch reads `th10.dat` from `--assets`, `TH10_ASSETS_DIR`, the installed
+`$XDG_DATA_HOME/th10-rs`, or the current directory. Saves (`th10.cfg`,
+`scoreth10.dat`, `replay/`) live beside the data, exactly like the original.
+
+| Action | Keyboard | Gamepad |
+| --- | --- | --- |
+| Move | Arrows / WASD (or Numpad) | Left stick / D-pad |
+| Shot / Confirm | Z or J | A |
+| Bomb / Cancel | X or K | B |
+| Focus | Shift or L | RB |
+| Pause / Menu | Esc | Start |
+| Skip | Ctrl or I | X |
+| Fullscreen | F11 (or Alt+Enter) | — |
+
+Developer switches use `TH10_*` environment variables: `TH10_NO_AUDIO`,
+`TH10_NO_GAMEPAD`, `TH10_TURBO`, `TH10_INPUT` (scripted input words),
+`TH10_SHOT` + `TH10_SHOT_SIZE` (capture PNG to `/tmp/th10_shot.png` and exit),
+`TH10_FONT`, `TH10_SEED`, `TH10_DIR`.
+
+## Testing
+
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+Unit tests cover cipher round-trips and archive building, LZSS round-trips, ANM
+container/THTX parsing, ANM VM execution and draw emission, ECL call/frame and
+host variable semantics, score save/load, replay save/parse, stage parsing,
+SHT parsing, RNG sequence, input repeat/mapping, installer staging, and CLI
+integration (`verify`/`install`/help).
+
+## License
+
+MIT. This is an independent clean-room translation; Touhou Project and all game
+assets are © Team Shanghai Alice (ZUN). The C++ reconstruction reference is
+© N0zoM1z0 under the MIT license.

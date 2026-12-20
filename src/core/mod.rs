@@ -1,0 +1,14 @@
+//! Deterministic TH10 gameplay core (no windowing, GPU, audio device or filesystem).
+
+pub mod anm;
+pub mod chain;
+pub mod config;
+pub mod ecl;
+pub mod fmath;
+pub mod frontend;
+pub mod game_state;
+pub mod input;
+pub mod rng;
+pub mod stage;
+pub mod timer;
+pub mod types;
