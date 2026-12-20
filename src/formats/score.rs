@@ -437,6 +437,58 @@ impl Statistics {
         stats
     }
 
+    /// `PlayerHudStartSpell.cpp` StartSpell statistics update: copy the
+    /// decoded spell name and increment attempts for the selected group and
+    /// the combined spell-history row.
+    pub fn note_spell_attempt(
+        &mut self,
+        record_index: usize,
+        spell_id: i32,
+        name: &[u8],
+    ) {
+        if spell_id < 0 || spell_id as usize >= SPELL_COUNT {
+            return;
+        }
+        let spell_index = spell_id as usize;
+        for index in [record_index, 6usize] {
+            let Some(record) = self.records.get_mut(index) else {
+                continue;
+            };
+            let Some(entry) = record.spell_history.get_mut(spell_index) else {
+                continue;
+            };
+            let copy_len = entry.name.len().saturating_sub(1);
+            for byte in entry.name.iter_mut() {
+                *byte = 0;
+            }
+            let count = name.len().min(copy_len);
+            entry.name[..count].copy_from_slice(&name[..count]);
+            if entry.attempts < 99_999 {
+                entry.attempts += 1;
+            }
+        }
+    }
+
+    /// `GuiSpellNotice.cpp` EnemyEndSpell captured-bonus statistics update
+    /// (selected group and combined row).
+    pub fn note_spell_capture(&mut self, record_index: usize, spell_id: i32) {
+        if spell_id < 0 || spell_id as usize >= SPELL_COUNT {
+            return;
+        }
+        let spell_index = spell_id as usize;
+        for index in [record_index, 6usize] {
+            let Some(record) = self.records.get_mut(index) else {
+                continue;
+            };
+            let Some(entry) = record.spell_history.get_mut(spell_index) else {
+                continue;
+            };
+            if entry.captures < 99_999 {
+                entry.captures += 1;
+            }
+        }
+    }
+
     /// `GameStatisticsOwner::Load42B030`. Errors fall back to a fresh header
     /// while keeping whatever records/tail were loaded.
     pub fn load(&mut self, data: &[u8]) {
@@ -782,4 +834,22 @@ mod tests {
         assert_eq!(stats.header.unknown_00c, DEFAULT_UNKNOWN_0C);
         assert!(stats.save().is_ok());
     }
+    #[test]
+    fn spell_history_attempt_and_capture_updates_selected_and_combined() {
+        let mut rng = Rng::default();
+        let mut stats = Statistics::new(&mut rng);
+        stats.note_spell_attempt(2, 5, b"Test Spell");
+        assert_eq!(stats.records[2].spell_history[5].attempts, 1);
+        assert_eq!(stats.records[6].spell_history[5].attempts, 1);
+        assert_eq!(
+            &stats.records[2].spell_history[5].name[..10],
+            b"Test Spell"
+        );
+        stats.note_spell_capture(2, 5);
+        assert_eq!(stats.records[2].spell_history[5].captures, 1);
+        assert_eq!(stats.records[6].spell_history[5].captures, 1);
+        // Out-of-range ids are ignored.
+        stats.note_spell_capture(2, 200);
+    }
+
 }

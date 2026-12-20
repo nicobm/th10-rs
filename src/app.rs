@@ -733,6 +733,7 @@ impl Running {
                 enemy.update(&mut enemy_world);
             }
             let events = std::mem::take(&mut enemy.events);
+            let mut spell_captured = false;
             for event in events {
                 match event {
                     EnemyEvent::FireBulletPattern { mut pattern, position } => {
@@ -843,6 +844,22 @@ impl Running {
                     EnemyEvent::LaserSetScalar { id, field, value } => {
                         lasers.set_scalar(id, field, value);
                     }
+                    EnemyEvent::SpellStart { id, name, .. } => {
+                        stats.note_spell_attempt(record_index, id, &name);
+                        hud.begin_spell(anm);
+                    }
+                    EnemyEvent::SpellBonus { score } => {
+                        stats.note_spell_capture(record_index, enemy.globals.spell_id);
+                        hud.show_spell_notice(anm, Some(score));
+                        spell_captured = true;
+                    }
+                    EnemyEvent::SpellEnd => {
+                        if !spell_captured {
+                            hud.show_spell_notice(anm, None);
+                        }
+                        spell_captured = false;
+                        hud.end_spell();
+                    }
                     EnemyEvent::ItemSpawn {
                         position,
                         kind,
@@ -913,7 +930,29 @@ impl Running {
                     ItemEvent::SoundCue { .. } | ItemEvent::SoundSample(_) => {}
                 }
             }
-            hud.update_stage_elements(anm, &frontend.game_state);
+            let spell_id = enemy.globals.spell_id;
+            let (captures, attempts) = if let Some(record) = stats.records.get(record_index) {
+                record
+                    .spell_history
+                    .get(spell_id.max(0) as usize)
+                    .map_or((0, 0), |entry| (entry.captures, entry.attempts))
+            } else {
+                (0, 0)
+            };
+            hud.update_spell_panel(
+                anm,
+                player.draw_position,
+                &mut enemy.globals,
+                captures,
+                attempts,
+            );
+            let boss_present = enemy.boss_position().is_some();
+            hud.update_stage_elements(
+                anm,
+                &frontend.game_state,
+                &enemy.globals,
+                boss_present,
+            );
             anm.update_primary();
             anm.update_secondary();
             if let Some(mode) = session.pending_mode.take() {

@@ -60,9 +60,12 @@ are also live: the 723-record popup pool wraps insertions at 720, drifts and
 expires records, selects ascii.anm digit sprites across the flash phases, and
 fades/renders them by distance to the player. The core HUD is live on
 `front.anm`: rolling score/high-score digits, score extends, life icons and
-power/percent sprites use the original embedded script ranges. Boss gauge,
-spell countdown, GUI message/caption VMs, Ending and Result state machines,
-plus the remaining front-end screens
+power/percent sprites use the original embedded script ranges. Spell-card
+state is also active: spell bonus decay after 300 frames, capture/attempt
+statistics updates, embedded spell score/count digits, countdown digits with
+warning interrupts, and bonus/miss score-notice VMs. Boss gauge, spell-name
+text/panel VFX animations, GUI message/caption VMs, Ending and Result state
+machines, plus the remaining front-end screens
 (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
 translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
@@ -93,7 +96,8 @@ Translated so far:
   type-1 timed lasers, player contact/graze, cancellation/splitting,
   embedded beam/tip VMs), `PopupManager` (723-record value-popup pool,
   drift/expiry, digit sprite/alpha drawing), `Hud` (score/high-score digit VMs,
-  rolling score/extends, life icons and power display), and
+  rolling score/extends, life icons, power display, spell panel digits,
+  countdown, bonus/miss notices and spell-timer bonus decay), and
   `FrontEndController` (cursor, main menu, options, key config,
   difficulty/character/shot type/stage selection, score profile helpers).
 - **Platform** — Wayland-only `winit` window/input, `wgpu` 30 Vulkan 640×480

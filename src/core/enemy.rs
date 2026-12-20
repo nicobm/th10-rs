@@ -436,7 +436,7 @@ impl Default for EnemyGlobals {
             dialogue_waiting: false,
             boss_gauge_segment_count: 0,
             gauge_markers: [(0.0, 0); 4],
-            spell_seconds: 0,
+            spell_seconds: -1,
             timeout_value: 0,
         }
     }

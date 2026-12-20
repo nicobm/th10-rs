@@ -100,11 +100,13 @@ texture table entries and caches linear and point-filter bind groups.
   the GUI layer is still being translated. `PopupManager` consumes the
   `ValuePopup` events, maintains the 723-record/720-wrap pool and renders
   drifting digit sprites from `ascii.anm` after the gameplay layers.
-- `Hud` owns the embedded `front.anm` score/high-score/life/power VMs outside
-  the ANM slot lists, executes them explicitly like `GuiView`, and is reset by
-  the stage-reset host hook. `GameManagerHost::update_gui` passes the live
-  score state for rolling score/extends, while item/player power events update
-  the power display sprites.
+- `Hud` owns the embedded `front.anm` score/high-score/life/power/spell VMs
+  outside the ANM slot lists, executes them explicitly like `GuiView`, and is
+  reset by the stage-reset host hook. `GameManagerHost::update_gui` passes the
+  live score state for rolling score/extends, while item/player power events
+  update the power display sprites. After the item update, the spell-panel
+  slice ticks `EnemyGlobals.spell_timer`, decays the bonus, updates count/capture
+  digits, and advances spell-countdown HUD state from enemy callback seconds.
 - Player death/respawn, bomb input and shot/field-effect interactions publish
   ordered `PlayerEvent`s (item bursts, bullet/laser cancellation requests,
   spell-bonus invalidation, sound cues, power display updates, game-over); the

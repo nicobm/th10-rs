@@ -8,14 +8,24 @@
 //! logic, while stage-element updates tick embedded life/power VMs.
 
 use crate::core::anm::{AnmManager, AnmVm, F_DRAW_ENABLED};
+use crate::core::enemy::EnemyGlobals;
 use crate::core::game_state::GameScoreState;
 use crate::core::timer::Timer;
+use crate::core::types::Float3;
 use crate::out::drawlist::Recorder;
 
 pub const HUD_HIGH_SCORE_SCRIPT_BASE: i32 = 10;
 pub const HUD_SCORE_SCRIPT_BASE: i32 = 20;
 pub const HUD_LIFE_SCRIPT_BASE: i32 = 30;
 pub const HUD_POWER_SCRIPT_BASE: i32 = 47;
+pub const HUD_SPELL_SCORE_SCRIPT_BASE: i32 = 58;
+pub const HUD_SPELL_COUNT_SCRIPT_BASE: i32 = 66;
+pub const HUD_SPELL_COUNTDOWN_SCRIPT_BASE: i32 = 80;
+pub const HUD_SPELL_BONUS_DIGIT_SCRIPT_BASE: i32 = 0x27;
+pub const HUD_SPELL_DIGIT_SPRITE_BASE: i32 = 30;
+pub const HUD_SPELL_MISS_SPRITE: i32 = 41;
+pub const HUD_SPELL_NOTICE_SCRIPT: i32 = 0x47;
+pub const HUD_SPELL_MISS_NOTICE_SCRIPT: i32 = 0x48;
 pub const HUD_DIGIT_SPRITE_BASE: i32 = 8;
 pub const HUD_SCORE_DIGIT_BOUNDARY: i32 = 100_000_000;
 pub const HUD_NORMAL_EXTEND_SCORES: [i32; 5] = [
@@ -37,6 +47,13 @@ pub struct Hud {
     pub score_vms: [AnmVm; 10],
     pub life_vms: [AnmVm; 9],
     pub power_vms: [AnmVm; 4],
+    pub spell_score_vms: [AnmVm; 8],
+    pub spell_count_vms: [AnmVm; 5],
+    pub spell_countdown_vms: [AnmVm; 2],
+    pub spell_panel_visible: bool,
+    pub spell_countdown_visible: bool,
+    pub spell_notice_vm_id: u32,
+    pub spell_notice_digit_ids: [u32; 8],
     pub displayed_score: i32,
     pub score_step: i32,
     pub high_score_displayed: i32,
@@ -60,6 +77,13 @@ impl Hud {
             score_vms: std::array::from_fn(|_| AnmVm::default()),
             life_vms: std::array::from_fn(|_| AnmVm::default()),
             power_vms: std::array::from_fn(|_| AnmVm::default()),
+            spell_score_vms: std::array::from_fn(|_| AnmVm::default()),
+            spell_count_vms: std::array::from_fn(|_| AnmVm::default()),
+            spell_countdown_vms: std::array::from_fn(|_| AnmVm::default()),
+            spell_panel_visible: false,
+            spell_countdown_visible: false,
+            spell_notice_vm_id: 0,
+            spell_notice_digit_ids: [0; 8],
             displayed_score: 0,
             score_step: 0,
             high_score_displayed: 0,
@@ -90,7 +114,27 @@ impl Hud {
             self.previous_spell_seconds = -1;
             self.initialized = true;
         }
+        if self.spell_notice_vm_id != 0 {
+            anm.mark_for_deletion(self.spell_notice_vm_id);
+            self.spell_notice_vm_id = 0;
+        }
+        for id in &mut self.spell_notice_digit_ids {
+            if *id != 0 {
+                anm.mark_for_deletion(*id);
+                *id = 0;
+            }
+        }
+        self.spell_panel_visible = false;
+        self.spell_countdown_visible = false;
         if let Some(loaded) = self.front_anm {
+            for (i, vm) in self.spell_countdown_vms.iter_mut().enumerate() {
+                *vm = AnmVm::default();
+                anm.load_script_ref(
+                    vm,
+                    loaded,
+                    HUD_SPELL_COUNTDOWN_SCRIPT_BASE + i as i32,
+                );
+            }
             for i in 0..10 {
                 self.high_score_vms[i] = AnmVm::default();
                 anm.load_script_ref(
@@ -155,6 +199,183 @@ impl Hud {
     fn execute_vm(anm: &mut AnmManager, vm: &mut AnmVm) {
         if vm.anm_file.is_some() {
             anm.execute_standalone_vm(vm);
+        }
+    }
+
+    /// `PlayerHudStartSpell.cpp` StartSpell HUD embedded VM setup.
+    pub fn begin_spell(&mut self, anm: &mut AnmManager) {
+        if let Some(loaded) = self.front_anm {
+            for (i, vm) in self.spell_score_vms.iter_mut().enumerate() {
+                *vm = AnmVm::default();
+                anm.load_script_ref(
+                    vm,
+                    loaded,
+                    HUD_SPELL_SCORE_SCRIPT_BASE + i as i32,
+                );
+            }
+            for (i, vm) in self.spell_count_vms.iter_mut().enumerate() {
+                *vm = AnmVm::default();
+                anm.load_script_ref(
+                    vm,
+                    loaded,
+                    HUD_SPELL_COUNT_SCRIPT_BASE + i as i32,
+                );
+            }
+        }
+        self.spell_panel_visible = true;
+    }
+
+    /// `EnemyEndSpell` panel VM interrupt/cleanup subset.
+    pub fn end_spell(&mut self) {
+        for vm in &mut self.spell_score_vms {
+            if vm.anm_file.is_some() {
+                vm.pending_interrupt = 1;
+            }
+        }
+        for vm in &mut self.spell_count_vms {
+            if vm.anm_file.is_some() {
+                vm.pending_interrupt = 1;
+            }
+        }
+        self.spell_panel_visible = false;
+    }
+
+    /// `GuiShowScoreNotice` case 0 (captured spell bonus) or miss notice
+    /// script. Manager-owned VMs are placed on render layer 15.
+    pub fn show_spell_notice(
+        &mut self,
+        anm: &mut AnmManager,
+        value: Option<i32>,
+    ) {
+        if self.spell_notice_vm_id != 0 {
+            anm.mark_for_deletion(self.spell_notice_vm_id);
+            self.spell_notice_vm_id = 0;
+        }
+        for id in &mut self.spell_notice_digit_ids {
+            if *id != 0 {
+                anm.mark_for_deletion(*id);
+                *id = 0;
+            }
+        }
+        let Some(loaded) = self.front_anm else {
+            return;
+        };
+        let Some(value) = value else {
+            self.spell_notice_vm_id =
+                anm.create_vm_variant0(loaded, HUD_SPELL_MISS_NOTICE_SCRIPT, 15);
+            return;
+        };
+        self.spell_notice_vm_id =
+            anm.create_vm_variant0(loaded, HUD_SPELL_NOTICE_SCRIPT, 15);
+        let mut remaining = value;
+        let mut divisor = 10_000_000i32;
+        let mut visible = false;
+        for (i, slot) in self.spell_notice_digit_ids.iter_mut().enumerate() {
+            let id = anm.create_vm_variant0(
+                loaded,
+                HUD_SPELL_BONUS_DIGIT_SCRIPT_BASE + i as i32,
+                15,
+            );
+            *slot = id;
+            let digit = if divisor != 0 { remaining / divisor } else { 0 };
+            let remainder = if divisor != 0 { remaining % divisor } else { 0 };
+            if digit != 0 {
+                visible = true;
+            }
+            if id != 0 {
+                let _ = anm.set_vm_sprite_by_id(id, digit + HUD_DIGIT_SPRITE_BASE);
+                anm.set_vm_flag_by_id(id, F_DRAW_ENABLED, visible);
+            }
+            remaining = remainder;
+            divisor /= 10;
+        }
+    }
+
+    /// `EnemyGameStateView::UpdateSpellPanel` (0x408D60) HUD slice: bonus
+    /// timer decay, embedded score/count VMs, player-position panel visibility
+    /// interrupts and statistics digit sprites. Managed effect/name VMs are a
+    /// later text/panel slice.
+    pub fn update_spell_panel(
+        &mut self,
+        anm: &mut AnmManager,
+        player_position: Float3,
+        globals: &mut EnemyGlobals,
+        captures: i32,
+        attempts: i32,
+    ) {
+        if globals.flags_378c & 1 == 0 {
+            self.spell_panel_visible = false;
+            return;
+        }
+        self.spell_panel_visible = true;
+        if globals.spell_timer.current >= 300 && globals.flags_378c & 8 == 0 {
+            let denominator = globals.spell_duration - 300;
+            if denominator != 0 {
+                let decay = (globals.initial_spell_bonus
+                    - globals.initial_spell_bonus / 10)
+                    / denominator;
+                globals.current_spell_bonus =
+                    globals.current_spell_bonus.wrapping_sub(decay);
+                globals.current_spell_bonus -= globals.current_spell_bonus % 10;
+            }
+        }
+        let bonus_visible = globals.flags_378c & 2 != 0;
+        if bonus_visible {
+            let mut value = globals.current_spell_bonus;
+            let mut divisor = 10_000_000i32;
+            for vm in &mut self.spell_score_vms {
+                let digit = if divisor != 0 { value / divisor } else { 0 };
+                value %= divisor.max(1);
+                divisor /= 10;
+                let _ = anm.set_sprite(vm, digit + HUD_SPELL_DIGIT_SPRITE_BASE);
+                Self::execute_vm(anm, vm);
+            }
+        } else {
+            let _ = anm.set_sprite(&mut self.spell_score_vms[2], HUD_SPELL_MISS_SPRITE);
+            Self::execute_vm(anm, &mut self.spell_score_vms[2]);
+        }
+        let captures = captures.clamp(0, 99);
+        let attempts = attempts.clamp(0, 99);
+        let _ = anm.set_sprite(
+            &mut self.spell_count_vms[0],
+            captures / 10 + HUD_SPELL_DIGIT_SPRITE_BASE,
+        );
+        let _ = anm.set_sprite(
+            &mut self.spell_count_vms[1],
+            captures % 10 + HUD_SPELL_DIGIT_SPRITE_BASE,
+        );
+        let _ = anm.set_sprite(
+            &mut self.spell_count_vms[3],
+            attempts / 10 + HUD_SPELL_DIGIT_SPRITE_BASE,
+        );
+        let _ = anm.set_sprite(
+            &mut self.spell_count_vms[4],
+            attempts % 10 + HUD_SPELL_DIGIT_SPRITE_BASE,
+        );
+        for vm in &mut self.spell_count_vms {
+            Self::execute_vm(anm, vm);
+        }
+        globals.spell_timer.tick();
+        if globals.spell_timer.current >= 120 {
+            if globals.flags_378c & 4 == 0 {
+                if player_position.y < 96.0 {
+                    for vm in &mut self.spell_score_vms {
+                        vm.pending_interrupt = 3;
+                    }
+                    for vm in &mut self.spell_count_vms {
+                        vm.pending_interrupt = 3;
+                    }
+                    globals.flags_378c |= 4;
+                }
+            } else if player_position.y > 128.0 {
+                for vm in &mut self.spell_score_vms {
+                    vm.pending_interrupt = 2;
+                }
+                for vm in &mut self.spell_count_vms {
+                    vm.pending_interrupt = 2;
+                }
+                globals.flags_378c &= !4;
+            }
         }
     }
 
@@ -256,6 +477,8 @@ impl Hud {
         &mut self,
         anm: &mut AnmManager,
         game_state: &GameScoreState,
+        globals: &EnemyGlobals,
+        boss_present: bool,
     ) {
         self.set_lives_display_count(game_state.lives);
         for vm in &mut self.life_vms {
@@ -264,11 +487,52 @@ impl Hud {
         for vm in &mut self.power_vms {
             Self::execute_vm(anm, vm);
         }
+        for vm in &mut self.spell_countdown_vms {
+            Self::execute_vm(anm, vm);
+        }
+        self.spell_seconds = globals.spell_seconds;
+        self.spell_countdown_visible = boss_present && self.spell_seconds >= 0;
+        if self.spell_countdown_visible {
+            if self.spell_seconds < self.previous_spell_seconds {
+                if self.spell_seconds <= 5 {
+                    for vm in &mut self.spell_countdown_vms {
+                        vm.pending_interrupt = 9;
+                    }
+                } else if self.spell_seconds <= 10 {
+                    for vm in &mut self.spell_countdown_vms {
+                        vm.pending_interrupt = 8;
+                    }
+                }
+            } else if self.spell_seconds > self.previous_spell_seconds {
+                for vm in &mut self.spell_countdown_vms {
+                    vm.pending_interrupt = 7;
+                }
+            }
+            if self.spell_seconds != self.previous_spell_seconds {
+                let _ = anm.set_sprite(
+                    &mut self.spell_countdown_vms[0],
+                    self.spell_seconds / 10 + HUD_DIGIT_SPRITE_BASE,
+                );
+                let _ = anm.set_sprite(
+                    &mut self.spell_countdown_vms[1],
+                    self.spell_seconds % 10 + HUD_DIGIT_SPRITE_BASE,
+                );
+            }
+            self.previous_spell_seconds = self.spell_seconds;
+        }
         self.frame_timer.tick();
     }
 
     /// `GuiView::DrawStageElements` HUD VM drawing portion (0x415800).
     pub fn draw(&mut self, anm: &mut AnmManager, rec: &mut Recorder) {
+        if self.spell_panel_visible {
+            for vm in &mut self.spell_score_vms {
+                anm.draw_external_vm(vm, rec);
+            }
+            for vm in &mut self.spell_count_vms {
+                anm.draw_external_vm(vm, rec);
+            }
+        }
         for i in 0..10 {
             anm.draw_external_vm(&mut self.high_score_vms[i], rec);
             anm.draw_external_vm(&mut self.score_vms[i], rec);
@@ -278,6 +542,11 @@ impl Hud {
         }
         for vm in &mut self.power_vms {
             anm.draw_external_vm(vm, rec);
+        }
+        if self.spell_countdown_visible {
+            for vm in &mut self.spell_countdown_vms {
+                anm.draw_external_vm(vm, rec);
+            }
         }
     }
 }
@@ -345,4 +614,118 @@ mod tests {
         hud.update_power_display(&mut anm, 4, 25);
         assert_eq!(hud.power_vms[0].active_sprite_index, -1);
     }
+    #[test]
+    fn spell_bonus_decays_after_300_frames_and_respects_flag8() {
+        let mut anm = AnmManager::new();
+        let mut hud = Hud::new(None);
+        let mut globals = EnemyGlobals {
+            flags_378c: 3,
+            spell_duration: 600,
+            initial_spell_bonus: 10005,
+            current_spell_bonus: 10005,
+            ..EnemyGlobals::default()
+        };
+        globals.spell_timer.set_current(300);
+        hud.update_spell_panel(
+            &mut anm,
+            Float3::new(0.0, 200.0, 0.0),
+            &mut globals,
+            3,
+            7,
+        );
+        // decay = (10005 - 1000) / 300 = 30; then align to multiple of 10.
+        assert_eq!(globals.current_spell_bonus, 9970);
+        assert_eq!(globals.spell_timer.current, 301);
+        assert!(hud.spell_panel_visible);
+
+        // Flag 8 skips bonus decay.
+        globals.flags_378c = 0b1011;
+        globals.spell_timer.set_current(400);
+        let before = globals.current_spell_bonus;
+        hud.update_spell_panel(
+            &mut anm,
+            Float3::new(0.0, 200.0, 0.0),
+            &mut globals,
+            3,
+            7,
+        );
+        assert_eq!(globals.current_spell_bonus, before);
+        // Inactive spell hides the panel and does not tick.
+        globals.flags_378c &= !1;
+        globals.spell_timer.set_current(10);
+        hud.update_spell_panel(
+            &mut anm,
+            Float3::new(0.0, 200.0, 0.0),
+            &mut globals,
+            3,
+            7,
+        );
+        assert!(!hud.spell_panel_visible);
+        assert_eq!(globals.spell_timer.current, 10);
+    }
+
+    #[test]
+    fn spell_panel_hide_show_interrupts_follow_player_y() {
+        let mut anm = AnmManager::new();
+        let mut hud = Hud::new(None);
+        let mut globals = EnemyGlobals {
+            flags_378c: 3,
+            spell_timer: Timer::new(),
+            ..EnemyGlobals::default()
+        };
+        globals.spell_timer.set_current(119);
+        // Ticks to 120 in the same update, then hides when player y < 96.
+        hud.update_spell_panel(
+            &mut anm,
+            Float3::new(0.0, 90.0, 0.0),
+            &mut globals,
+            0,
+            0,
+        );
+        assert_ne!(globals.flags_378c & 4, 0);
+        // Showing again requires player y > 128.
+        globals.flags_378c |= 4;
+        globals.spell_timer.set_current(200);
+        hud.update_spell_panel(
+            &mut anm,
+            Float3::new(0.0, 100.0, 0.0),
+            &mut globals,
+            0,
+            0,
+        );
+        assert_ne!(globals.flags_378c & 4, 0);
+        hud.update_spell_panel(
+            &mut anm,
+            Float3::new(0.0, 140.0, 0.0),
+            &mut globals,
+            0,
+            0,
+        );
+        assert_eq!(globals.flags_378c & 4, 0);
+    }
+
+    #[test]
+    fn spell_countdown_visibility_and_interrupt_thresholds() {
+        let mut anm = AnmManager::new();
+        let mut hud = Hud::new(None);
+        let state = GameScoreState::default();
+        let mut globals = EnemyGlobals {
+            spell_seconds: 12,
+            ..EnemyGlobals::default()
+        };
+        hud.update_stage_elements(&mut anm, &state, &globals, true);
+        assert!(hud.spell_countdown_visible);
+        assert_eq!(hud.previous_spell_seconds, 12);
+        assert_eq!(hud.spell_countdown_vms[0].pending_interrupt, 7);
+        globals.spell_seconds = 10;
+        hud.update_stage_elements(&mut anm, &state, &globals, true);
+        assert_eq!(hud.spell_countdown_vms[0].pending_interrupt, 8);
+        globals.spell_seconds = 5;
+        hud.update_stage_elements(&mut anm, &state, &globals, true);
+        assert_eq!(hud.spell_countdown_vms[1].pending_interrupt, 9);
+        // No boss hides the countdown without updating previous.
+        hud.update_stage_elements(&mut anm, &state, &globals, false);
+        assert!(!hud.spell_countdown_visible);
+    }
+
 }
