@@ -42,10 +42,13 @@ render on their gameplay layers, and player shots damage/kill enemies with
 faith/score/drop handling. Enemy firing events now feed the translated
 2000-slot bullet manager: pattern spawning, aim modes, all transform-program
 opcodes, wrap/bounce/homing/cull updates, player collision, cancellation and
-bullet ANM rendering all run in the playfield. Item pickup, lasers, Gui,
-player death/bomb transitions, Ending and Result state machines, plus the
-remaining front-end screens (Replay, Practice, Music Room, Score Entry, Replay
-Save), are the next translation phase. Without title ANMs the app keeps a diagnostic
+bullet ANM rendering all run in the playfield. The item manager now consumes
+enemy and bullet drop events: point/power/faith/life items, delayed kind-8
+items, gravity/attraction, focused/unfocused collection boxes, pickup rewards
+and item VM rendering are active. Lasers, Gui popups/HUD, player death/bomb
+transitions, Ending and Result state machines, plus the remaining front-end
+screens (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
+translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
 mapping against the C++ source.
 
@@ -66,7 +69,8 @@ Translated so far:
   target damage/collision queries), `EnemyManager`/enemy ECL host (spawns,
   motion/interpolation, callbacks, patterns/drops/boss-spell dispatcher),
   `BulletManager` (pool, spawn patterns, transform program, collisions,
-  cancellation and draw buckets), and `FrontEndController` (cursor, main menu, options, key config,
+  cancellation and draw buckets), `ItemManager` (150 normal + 2048 delayed
+  pool, attraction/pickup rewards, item VMs), and `FrontEndController` (cursor, main menu, options, key config,
   difficulty/character/shot type/stage selection, score profile helpers).
 - **Platform** — Wayland-only `winit` window/input, `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
@@ -154,6 +158,7 @@ th10-rs/
 │   │   ├── player.rs           # Player movement/options/shots/damage
 │   │   ├── enemy.rs            # Enemy manager/runtime + ECL host
 │   │   ├── bullet.rs           # Enemy bullet pool/transforms/cancellation
+│   │   ├── item.rs             # Item pool/attraction/pickup/rewards
 │   │   ├── input.rs            # PollInputFrame / InputBindingSet / repeat
 │   │   ├── rng.rs, fmath.rs, timer.rs, types.rs, chain.rs, config.rs
 │   ├── formats/                # pure parsers/writers, byte slices only

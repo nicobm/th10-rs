@@ -15,7 +15,8 @@ use std::time::Instant;
 
 use crate::audio::audio::Audio;
 use crate::core::anm::{AnmManager, F_DRAW_ENABLED, LoadedId};
-use crate::core::bullet::BulletManager;
+use crate::core::bullet::{BulletEvent, BulletManager};
+use crate::core::item::ItemManager;
 use crate::core::config::Config;
 use crate::core::frontend::{
     FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost,
@@ -83,6 +84,7 @@ struct GameSession {
     player: Player,
     enemy: EnemyManager,
     bullets: BulletManager,
+    items: ItemManager,
     pending_mode: Option<i32>,
     transition_effects: Vec<(i32, i32)>,
 }
@@ -92,6 +94,7 @@ struct GameRuntimeHost<'a> {
     player: &'a mut Player,
     enemy: &'a mut EnemyManager,
     bullets: &'a mut BulletManager,
+    items: &'a mut ItemManager,
     anm: &'a mut AnmManager,
     audio: &'a mut Audio,
     stats: &'a mut Statistics,
@@ -113,6 +116,7 @@ impl GameManagerHost for GameRuntimeHost<'_> {
         self.bullets.reset_pool(self.anm);
         self.player
             .reset_for_stage(self.anm, self.power, self.character, self.shot_type);
+        self.items.reset();
         let camera = self.stage.camera;
         let mut world = EnemyWorld {
             anm: self.anm,
@@ -489,6 +493,7 @@ impl Running {
         }
         let enemy = EnemyManager::new(db, resources);
         let bullets = BulletManager::new(self.bullet_loaded);
+        let items = ItemManager::new(self.bullet_loaded);
 
         let mut manager = GameManager::new(0, stage_index);
         manager.finish_initialize(true);
@@ -507,6 +512,7 @@ impl Running {
             player,
             enemy,
             bullets,
+            items,
             pending_mode: None,
             transition_effects: Vec::new(),
         });
@@ -542,6 +548,7 @@ impl Running {
                 player,
                 enemy,
                 bullets,
+                items,
                 pending_mode,
                 transition_effects,
                 ..
@@ -551,6 +558,7 @@ impl Running {
                 player,
                 enemy,
                 bullets,
+                items,
                 anm,
                 audio,
                 stats,
@@ -610,11 +618,58 @@ impl Running {
                             0,
                         );
                     }
+                    EnemyEvent::ItemSpawn {
+                        position,
+                        kind,
+                        color,
+                        angle,
+                        magnitude,
+                    } => {
+                        items.spawn(
+                            anm,
+                            frontend.game_state.power,
+                            position,
+                            kind,
+                            color,
+                            angle,
+                            magnitude,
+                        );
+                    }
                     _ => {}
                 }
             }
             bullets.update(anm, player);
-            bullets.events.clear();
+            let bullet_events = std::mem::take(&mut bullets.events);
+            for event in bullet_events {
+                if let BulletEvent::ItemSpawn {
+                    position,
+                    kind,
+                    color,
+                    angle,
+                    magnitude,
+                } = event
+                {
+                    items.spawn(
+                        anm,
+                        frontend.game_state.power,
+                        position,
+                        kind,
+                        color,
+                        angle,
+                        magnitude,
+                    );
+                }
+            }
+            let difficulty = frontend.game_state.difficulty;
+            items.update(
+                anm,
+                player,
+                &mut frontend.game_state,
+                input.current,
+                difficulty,
+                false,
+            );
+            items.events.clear();
             anm.update_primary();
             anm.update_secondary();
             if let Some(mode) = session.pending_mode.take() {
@@ -689,7 +744,11 @@ impl Running {
                 self.anm.draw_layer(layer, &mut self.recorder);
             }
             session.player.draw(&mut self.anm, &mut self.recorder);
-            for layer in 9..=12 {
+            for layer in 9..=10 {
+                self.anm.draw_layer(layer, &mut self.recorder);
+            }
+            session.items.draw(&mut self.anm, &mut self.recorder);
+            for layer in 11..=12 {
                 self.anm.draw_layer(layer, &mut self.recorder);
             }
             session
@@ -707,14 +766,15 @@ impl Running {
                     40.0,
                     24.0,
                     format!(
-                        "Stage {}  {}  frame {}  active {}  draw {}  enemies {}  bullets {}",
+                        "Stage {}  {}  frame {}  active {}  draw {}  enemies {}  bullets {}  items {}",
                         session.stage_index,
                         descriptor.std_path,
                         session.manager.stage_timer.current,
                         session.stage.visible_object_count,
                         session.stage.draw_count,
                         session.enemy.enemies.len(),
-                        session.bullets.active_bullet_count
+                        session.bullets.active_bullet_count,
+                        session.items.active_count()
                     ),
                     [255, 255, 0, 255],
                     0.7,

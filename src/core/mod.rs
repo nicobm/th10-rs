@@ -11,6 +11,7 @@ pub mod frontend;
 pub mod game_manager;
 pub mod game_state;
 pub mod input;
+pub mod item;
 pub mod player;
 pub mod rng;
 pub mod stage;
