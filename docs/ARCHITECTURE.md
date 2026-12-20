@@ -46,14 +46,17 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
    `GameManager` drives the stage timer/object VMs. Each gameplay frame runs
    `GameManager` → stage update → player update → player event dispatch →
    bomb update → enemy runtime/ECL update (receiving the bomb for auxiliary
-   damage) → enemy firing/cancel/drop event dispatch into the bullet/item pools
-   → bullet update → item update → ANM primary/secondary updates. Mode 3 exits cleanly;
+   damage) → enemy firing/cancel/drop/laser event dispatch into the
+   bullet/laser/item pools → laser update (with the synchronized ECL laser-id
+   allocator) → bullet update → item update → ANM primary/secondary updates.
+   Mode 3 exits cleanly;
    a failed stage load falls back to the mode-7 placeholder.
 3. The frame is emitted into a `Recorder` (`Clear`, `Quad`, `Text`) — the front
    end draws ANM layers 0..19 from `title.anm`/`title_v.anm`; in a stage the
    app calls `Stage::draw_early`, layer 0 effects, `Stage::draw_late`, enemy/
    effect layers 1..8, the player main VM, layers 9..10, item VMs, layers
-   11..12, the six bullet draw buckets, layers 13..14, and layer 15/16/19
+   11..12, laser beam/tip VMs, the six bullet draw buckets, layers 13..14,
+   and layer 15/16/19
    (shots/options/screen effects) over the active stage camera and renders
    ANM modes 4–8 as camera-facing/projected/3D quads; the stage drawing sets a
    `Scissor(PLAYFIELD)` draw command so the Vulkan renderer clips projected
@@ -96,9 +99,15 @@ texture table entries and caches linear and point-filter bind groups.
   emits ordered HUD/sound events for popups, power display and pickups while
   the GUI layer is still being translated.
 - Player death/respawn, bomb input and shot/field-effect interactions publish
-  ordered `PlayerEvent`s (item bursts, bullet cancellation requests,
+  ordered `PlayerEvent`s (item bursts, bullet/laser cancellation requests,
   spell-bonus invalidation, sound cues, power display updates, game-over); the
-  app forwards them to the item/bullet/enemy managers before the enemy update of
-  the same frame. `BombController` mirrors the original 0x48-byte owner and is
-  also passed read-only into enemy damage resolution for the auxiliary
-  `GetDamageAtPosition` contribution.
+  app forwards them to the item/bullet/laser/enemy managers before the enemy
+  update of the same frame. `BombController` mirrors the original 0x48-byte
+  owner and is also passed read-only into enemy damage resolution for the
+  auxiliary `GetDamageAtPosition` contribution.
+- `LaserManager` mirrors the original single linked pool and embedded beam/tip
+  VMs; enemy ECL allocates laser ids from a snapshot synchronized immediately
+  before the enemy update so beam creation can write its id back to the script
+  synchronously while the app-owned pool remains the single storage owner.
+  Pattern cancellation/reflection emits child straight-laser requests in the
+  original order and publishes item/sound events through `LaserEvent`.

@@ -22,6 +22,7 @@ use crate::core::bomb::BombController;
 use crate::core::ecl::{CodePtr, EclHost, EclVmContext};
 use crate::core::fmath;
 use crate::core::game_state::GameScoreState;
+use crate::core::laser::LASER_POOL_SIZE;
 use crate::core::player::{Player, PLAYER_VM_LAYER};
 use crate::core::rng::Rng;
 use crate::core::stage::StageCamera;
@@ -340,6 +341,7 @@ pub enum EnemyEvent {
         param2: i32,
     },
     LaserLine {
+        id: u32,
         position: Float3,
         kind: i32,
         color: i32,
@@ -353,6 +355,7 @@ pub enum EnemyEvent {
         transforms: [BulletTransform; 18],
     },
     LaserBeam {
+        id: u32,
         position: Float3,
         bullet_type: i32,
         color: i32,
@@ -602,6 +605,10 @@ pub struct EnemyManager {
     pub globals: EnemyGlobals,
     pub events: Vec<EnemyEvent>,
     pub next_enemy_id: u64,
+    /// Snapshot of the laser manager allocator synchronized before each
+    /// enemy update so synchronous ECL laser ids match the app-owned pool.
+    pub laser_count: usize,
+    pub laser_next_id: u32,
 }
 
 impl EnemyManager {
@@ -619,6 +626,8 @@ impl EnemyManager {
             globals: EnemyGlobals::default(),
             events: Vec::new(),
             next_enemy_id: 1,
+            laser_count: 0,
+            laser_next_id: 0,
         }
     }
 
@@ -638,6 +647,35 @@ impl EnemyManager {
 
     pub fn primary_resource(&self) -> Option<LoadedId> {
         self.resources.first().copied().flatten()
+    }
+
+    /// Synchronize the laser id allocator snapshot from the app-owned
+    /// `LaserManager` before running enemy scripts.
+    pub fn sync_laser_allocator(&mut self, count: usize, next_id: u32) {
+        self.laser_count = count;
+        self.laser_next_id = next_id;
+    }
+
+    /// Reserve the next laser id exactly like `EnemyLaserManagerStorageView::Spawn`.
+    pub fn allocate_laser_id(&mut self) -> Option<u32> {
+        if self.laser_count >= LASER_POOL_SIZE {
+            return None;
+        }
+        self.laser_count += 1;
+        self.laser_next_id = self.laser_next_id.wrapping_add(1);
+        if self.laser_next_id == 0 {
+            self.laser_next_id = 1;
+        }
+        Some(self.laser_next_id)
+    }
+
+    /// Current primary boss position for timed lasers that follow `boss[0]`.
+    pub fn boss_position(&self) -> Option<Float3> {
+        let id = self.special_enemy_slots[0]?;
+        self.enemies
+            .iter()
+            .find(|enemy| enemy.id == id)
+            .map(|enemy| enemy.world_motion.position)
     }
 
     /// Immutable enemy snapshot for player-shot tracking callbacks.
@@ -3103,19 +3141,22 @@ impl EclHost for EnemyEclHost<'_, '_> {
                 } else {
                     [BulletTransform::default(); 18]
                 };
-                self.manager.events.push(EnemyEvent::LaserLine {
-                    position,
-                    kind,
-                    color,
-                    f0c,
-                    f20,
-                    f14,
-                    f10,
-                    f18,
-                    f1c,
-                    flags: u32::from(flagged),
-                    transforms,
-                });
+                if let Some(id) = self.manager.allocate_laser_id() {
+                    self.manager.events.push(EnemyEvent::LaserLine {
+                        id,
+                        position,
+                        kind,
+                        color,
+                        f0c,
+                        f20,
+                        f14,
+                        f10,
+                        f18,
+                        f1c,
+                        flags: u32::from(flagged),
+                        transforms,
+                    });
+                }
             }
             0x19d | 0x1b0 | 0x1ad | 0x1b2 => {
                 let flagged = matches!(opcode, 0x19d | 0x1b0);
@@ -3143,21 +3184,26 @@ impl EclHost for EnemyEclHost<'_, '_> {
                 } else {
                     [BulletTransform::default(); 18]
                 };
-                self.manager.events.push(EnemyEvent::LaserBeam {
-                    position,
-                    bullet_type,
-                    color,
-                    f18,
-                    f24,
-                    f20,
-                    f30,
-                    f34,
-                    f38,
-                    f3c,
-                    f28,
-                    flags,
-                    transforms,
-                });
+                let id = self.manager.allocate_laser_id().unwrap_or(0);
+                self.write_int_arg(vm, db, ins, 0, id as i32);
+                if id != 0 {
+                    self.manager.events.push(EnemyEvent::LaserBeam {
+                        id,
+                        position,
+                        bullet_type,
+                        color,
+                        f18,
+                        f24,
+                        f20,
+                        f30,
+                        f34,
+                        f38,
+                        f3c,
+                        f28,
+                        flags,
+                        transforms,
+                    });
+                }
             }
             0x19e => {
                 let id = self.arg_int(vm, db, ins, 0);

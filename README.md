@@ -50,10 +50,14 @@ hit/death transitions, respawn rise/state 0, invulnerability timers, field
 effect rows, shot tracking/option-origin callbacks and death item bursts.
 The bomb/power-transition controller is now wired as well: bomb input consumes
 power, updates the power display and faith, spawns the bomb VM (including the
-special spell scripts), drifts/cancels enemy bullets around the expanding
-radius and contributes auxiliary bomb damage to enemies. Lasers, Gui
-popups/HUD, Ending and Result state machines, plus the remaining front-end
-screens (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
+special spell scripts), drifts/cancels enemy bullets and lasers around the
+expanding radius and contributes auxiliary bomb damage to enemies. The enemy
+laser manager is live too: ECL line/timed laser creation and control opcodes,
+the 18-command straight-laser program, timed wait/grow/hold/shrink phases,
+player contact/graze checks, pattern cancellation with beam splitting, item
+drops and embedded beam/tip ANM rendering are all translated. Gui popups/HUD,
+Ending and Result state machines, plus the remaining front-end screens
+(Replay, Practice, Music Room, Score Entry, Replay Save), are the next
 translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
 mapping against the C++ source.
@@ -78,8 +82,11 @@ Translated so far:
   `BulletManager` (pool, spawn patterns, transform program, collisions,
   cancellation and draw buckets), `ItemManager` (150 normal + 2048 delayed
   pool, attraction/pickup rewards, item VMs), `BombController`
-  (power-transition input, bomb VM lifecycle, auxiliary bullet cancellation
-  and damage), and `FrontEndController` (cursor, main menu, options, key config,
+  (power-transition input, bomb VM lifecycle, auxiliary bullet/laser
+  cancellation and damage), `LaserManager` (type-0 command-program and
+  type-1 timed lasers, player contact/graze, cancellation/splitting,
+  embedded beam/tip VMs), and `FrontEndController` (cursor, main menu,
+  options, key config,
   difficulty/character/shot type/stage selection, score profile helpers).
 - **Platform** — Wayland-only `winit` window/input, `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
@@ -169,6 +176,7 @@ th10-rs/
 │   │   ├── enemy.rs            # Enemy manager/runtime + ECL host
 │   │   ├── bullet.rs           # Enemy bullet pool/transforms/cancellation
 │   │   ├── item.rs             # Item pool/attraction/pickup/rewards
+│   │   ├── laser.rs            # Enemy laser manager/commands/cancellation
 │   │   ├── input.rs            # PollInputFrame / InputBindingSet / repeat
 │   │   ├── rng.rs, fmath.rs, timer.rs, types.rs, chain.rs, config.rs
 │   ├── formats/                # pure parsers/writers, byte slices only

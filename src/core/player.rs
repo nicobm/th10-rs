@@ -295,6 +295,11 @@ pub enum PlayerEvent {
     CancelAllBullets {
         mode: i32,
     },
+    CancelLaserPattern {
+        position: Float3,
+        radius: f32,
+        mode: i32,
+    },
     SoundSample(i32),
     SoundCue { cue: i32, position_x: f32 },
     PowerDisplay { value: i32, percent: i32 },
@@ -1414,6 +1419,11 @@ impl Player {
                 mode: 0,
                 flags: 0,
             });
+            self.events.push(PlayerEvent::CancelLaserPattern {
+                position: self.saved_draw_position,
+                radius: value,
+                mode: 0,
+            });
         }
     }
 
@@ -1755,6 +1765,57 @@ impl Player {
             }
         }
         damage
+    }
+
+    /// `Player::CheckLaserContact` (0x4267F0): oriented rectangle contact
+    /// test against the player's `extent0` hitbox. Returns 1 on hit (and
+    /// invokes `PlayerHandleCollisionHit`), 2 for graze, 0 otherwise.
+    #[allow(clippy::too_many_arguments, clippy::neg_cmp_op_on_partial_ord)]
+    pub fn check_laser_contact(
+        &mut self,
+        mgr: &mut AnmManager,
+        primary_resource: Option<LoadedId>,
+        origin: Float3,
+        angle: f32,
+        width: f32,
+        length: f32,
+        gui_message_active: bool,
+    ) -> i32 {
+        let dx = self.draw_position.x - origin.x;
+        let dy = self.draw_position.y - origin.y;
+        let sine = fmath::sin_f(-angle);
+        let cosine = fmath::cos_f(-angle);
+        let rotated_x = dx * cosine - dy * sine;
+        let rotated_y = dx * sine + dy * cosine;
+        let lower_x = rotated_x - self.extent0.x;
+        let lower_y = rotated_y - self.extent0.y;
+        let upper_x = rotated_x + self.extent0.x;
+        let upper_y = rotated_y + self.extent0.y;
+        if !(lower_x > length)
+            && !(width * 0.5 < lower_y)
+            && !(upper_x < 0.0)
+            && !(width * -0.5 > upper_y)
+        {
+            if gui_message_active {
+                return 0;
+            }
+            if self.runtime_state == 2 || self.runtime_state == 4 || self.runtime_state == 3 {
+                return 0;
+            }
+            if self.highlight_timer.current > 0 {
+                return 0;
+            }
+            self.handle_collision_hit(mgr, primary_resource);
+            return 1;
+        }
+        if !(lower_x > length)
+            && !(upper_x < 0.0)
+            && !(width * 1.5 < lower_y)
+            && !(width * -1.5 > lower_y)
+        {
+            return 2;
+        }
+        0
     }
 
     /// `PlayerHandleCollisionHit` (0x426CF0's direct-hit branch).

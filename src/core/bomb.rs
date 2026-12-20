@@ -6,6 +6,7 @@ use crate::core::anm::{AnmManager, LoadedId};
 use crate::core::bullet::BulletManager;
 use crate::core::enemy::EnemyGlobals;
 use crate::core::game_state::GameScoreState;
+use crate::core::laser::LaserManager;
 use crate::core::player::{Player, PlayerEvent};
 use crate::core::timer::Timer;
 use crate::core::types::Float3;
@@ -152,6 +153,7 @@ impl BombController {
         &mut self,
         anm: &mut AnmManager,
         bullets: &mut BulletManager,
+        mut lasers: Option<&mut LaserManager>,
         player: &mut Player,
         globals: &EnemyGlobals,
     ) {
@@ -169,6 +171,14 @@ impl BombController {
             mode,
             flags,
         );
+        if let Some(lasers) = lasers.as_mut() {
+            lasers.apply_pattern_cancel(
+                anm,
+                self.position,
+                self.collision_radius,
+                mode,
+            );
+        }
     }
 
     /// `ScriptViewerBombOwnerView::Update` (0x405750).
@@ -176,6 +186,7 @@ impl BombController {
         &mut self,
         anm: &mut AnmManager,
         bullets: &mut BulletManager,
+        lasers: Option<&mut LaserManager>,
         player: &mut Player,
         score: &GameScoreState,
         globals: &EnemyGlobals,
@@ -203,7 +214,7 @@ impl BombController {
             );
             anm.set_vm_position(self.vm_id, screen);
             self.collision_radius = anm.vms[slot].vm.scale_y;
-            self.emit_auxiliary(anm, bullets, player, globals);
+            self.emit_auxiliary(anm, bullets, lasers, player, globals);
         }
         self.timer.tick();
     }
@@ -287,7 +298,7 @@ mod tests {
             ..GameScoreState::default()
         };
         let globals = EnemyGlobals::default();
-        bomb.update(&mut anm, &mut bullets, &mut player, &score, &globals);
+        bomb.update(&mut anm, &mut bullets, None, &mut player, &score, &globals);
         assert_eq!(bomb.position.y, 99.0);
         assert_eq!(bomb.collision_radius, 24.0);
         assert_eq!(bomb.timer.current, 1);
@@ -305,7 +316,7 @@ mod tests {
         let mut player = test_player();
         let score = GameScoreState::default();
         let globals = EnemyGlobals::default();
-        bomb.update(&mut anm, &mut bullets, &mut player, &score, &globals);
+        bomb.update(&mut anm, &mut bullets, None, &mut player, &score, &globals);
         assert_eq!(bomb.mode, 0);
         assert_eq!(bomb.vm_id, 0);
     }
@@ -330,7 +341,7 @@ mod tests {
             character: 0,
             ..GameScoreState::default()
         };
-        bomb.emit_auxiliary(&mut anm, &mut bullets, &mut player, &globals);
+        bomb.emit_auxiliary(&mut anm, &mut bullets, None, &mut player, &globals);
         assert_eq!(bullets.bullets[0].state, 1);
 
         // Special spell IDs use flags=0 (cancel everything), drift by 0.5 and
@@ -339,13 +350,13 @@ mod tests {
         globals.spell_id = 93;
         globals.spell_timer.set_current(60);
         bomb.damage_mode = 1;
-        bomb.emit_auxiliary(&mut anm, &mut bullets, &mut player, &globals);
+        bomb.emit_auxiliary(&mut anm, &mut bullets, None, &mut player, &globals);
         assert_eq!(bullets.bullets[0].state, 3);
         let mut second = BombController::new(None);
         second.mode = BOMB_MODE_ACTIVE;
         second.vm_id = vm_id;
         second.position = Float3::new(0.0, 100.0, 0.0);
-        second.update(&mut anm, &mut bullets, &mut player, &score, &globals);
+        second.update(&mut anm, &mut bullets, None, &mut player, &score, &globals);
         assert_eq!(second.position.y, 100.0 - 0.5);
 
         // Spell id 109 is also special even when its spell flag is clear.
@@ -358,7 +369,7 @@ mod tests {
         third.mode = BOMB_MODE_ACTIVE;
         third.vm_id = vm_id;
         third.position = Float3::new(0.0, 100.0, 0.0);
-        third.update(&mut anm, &mut bullets, &mut player, &score, &globals_109);
+        third.update(&mut anm, &mut bullets, None, &mut player, &score, &globals_109);
         assert_eq!(third.position.y, 100.0 - 0.5);
     }
 
@@ -430,6 +441,41 @@ mod tests {
             bomb.get_damage_at_position(far, &globals, 0, true),
             0
         );
+    }
+
+    #[test]
+    fn bomb_auxiliary_cancels_lasers_and_emits_items() {
+        let mut anm = AnmManager::new();
+        let mut bullets = BulletManager::new(None);
+        let mut lasers = LaserManager::new(None);
+        let mut player = test_player();
+        let globals = EnemyGlobals::default();
+        let request = crate::core::laser::StraightLaserRequest {
+            position: Float3::new(0.0, 20.0, 0.0),
+            angle: 0.0,
+            maximum_length: 40.0,
+            initial_length: 40.0,
+            terminal_distance: 0.0,
+            width: 8.0,
+            speed: 0.0,
+            sprite_type: 0,
+            color: 0,
+            flags: 0,
+            commands: [crate::core::enemy::BulletTransform::default(); 18],
+        };
+        lasers.spawn_line(1, request, &mut anm);
+        let mut bomb = BombController::new(None);
+        bomb.mode = BOMB_MODE_ACTIVE;
+        bomb.collision_radius = 32.0;
+        bomb.position = Float3::new(0.0, 20.0, 0.0);
+        bomb.damage_mode = 0;
+        bomb.emit_auxiliary(&mut anm, &mut bullets, Some(&mut lasers), &mut player, &globals);
+        let laser = lasers.find(1).unwrap();
+        assert_eq!(laser.removal_phase, 1);
+        assert!(lasers
+            .events
+            .iter()
+            .any(|event| matches!(event, crate::core::laser::LaserEvent::ItemSpawn { .. })));
     }
 
 }

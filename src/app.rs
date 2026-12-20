@@ -18,6 +18,9 @@ use crate::core::anm::{AnmManager, F_DRAW_ENABLED, LoadedId};
 use crate::core::bomb::BombController;
 use crate::core::bullet::{BulletEvent, BulletManager};
 use crate::core::item::ItemManager;
+use crate::core::laser::{
+    LaserEvent, LaserManager, StraightLaserRequest, TimedLaserRequest,
+};
 use crate::core::config::Config;
 use crate::core::frontend::{
     FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost,
@@ -87,6 +90,7 @@ struct GameSession {
     bullets: BulletManager,
     items: ItemManager,
     bomb: BombController,
+    lasers: LaserManager,
     pending_mode: Option<i32>,
     transition_effects: Vec<(i32, i32)>,
 }
@@ -98,6 +102,7 @@ struct GameRuntimeHost<'a> {
     bullets: &'a mut BulletManager,
     items: &'a mut ItemManager,
     bomb: &'a mut BombController,
+    lasers: &'a mut LaserManager,
     anm: &'a mut AnmManager,
     audio: &'a mut Audio,
     stats: &'a mut Statistics,
@@ -108,6 +113,28 @@ struct GameRuntimeHost<'a> {
     descriptor: StageDescriptor,
     pending_mode: &'a mut Option<i32>,
     transition_effects: &'a mut Vec<(i32, i32)>,
+}
+
+fn route_laser_events(
+    lasers: &mut LaserManager,
+    items: &mut ItemManager,
+    anm: &mut AnmManager,
+    power: i16,
+) {
+    let events = std::mem::take(&mut lasers.events);
+    for event in events {
+        if let LaserEvent::ItemSpawn { position } = event {
+            items.spawn(
+                anm,
+                power,
+                position,
+                8,
+                u32::MAX,
+                -crate::core::fmath::PI * 0.5,
+                0.6,
+            );
+        }
+    }
 }
 
 impl GameManagerHost for GameRuntimeHost<'_> {
@@ -121,6 +148,10 @@ impl GameManagerHost for GameRuntimeHost<'_> {
             .reset_for_stage(self.anm, self.power, self.character, self.shot_type);
         self.items.reset();
         self.bomb.reset(self.anm);
+        self.lasers.clear();
+        self.lasers.events.clear();
+        self.enemy
+            .sync_laser_allocator(self.lasers.lasers.len(), self.lasers.next_id);
         let camera = self.stage.camera;
         let mut world = EnemyWorld {
             anm: self.anm,
@@ -507,6 +538,7 @@ impl Running {
         let bullets = BulletManager::new(self.bullet_loaded);
         let items = ItemManager::new(self.bullet_loaded);
         let bomb = BombController::new(self.bullet_loaded);
+        let lasers = LaserManager::new(self.bullet_loaded);
 
         let mut manager = GameManager::new(0, stage_index);
         manager.finish_initialize(true);
@@ -527,6 +559,7 @@ impl Running {
             bullets,
             items,
             bomb,
+            lasers,
             pending_mode: None,
             transition_effects: Vec::new(),
         });
@@ -564,6 +597,7 @@ impl Running {
                 bullets,
                 items,
                 bomb,
+                lasers,
                 pending_mode,
                 transition_effects,
                 ..
@@ -575,6 +609,7 @@ impl Running {
                 bullets,
                 items,
                 bomb,
+                lasers,
                 anm,
                 audio,
                 stats,
@@ -633,8 +668,16 @@ impl Running {
                             anm, player, position, radius, mode, flags,
                         );
                     }
-                    PlayerEvent::CancelAllBullets { .. } => {
+                    PlayerEvent::CancelAllBullets { mode } => {
                         bullets.cancel_all_bullets_for_respawn(anm, player);
+                        lasers.cancel_all(anm, mode);
+                    }
+                    PlayerEvent::CancelLaserPattern {
+                        position,
+                        radius,
+                        mode,
+                    } => {
+                        lasers.apply_pattern_cancel(anm, position, radius, mode);
                     }
                     PlayerEvent::InvalidateSpellBonus => enemy.invalidate_spell_bonus(),
                     PlayerEvent::GameOver => log::info!("player game over requested"),
@@ -643,13 +686,17 @@ impl Running {
                     | PlayerEvent::PowerDisplay { .. } => {}
                 }
             }
+            route_laser_events(lasers, items, anm, frontend.game_state.power);
             bomb.update(
                 anm,
                 bullets,
+                Some(lasers),
                 player,
                 &frontend.game_state,
                 &enemy.globals,
             );
+            route_laser_events(lasers, items, anm, frontend.game_state.power);
+            enemy.sync_laser_allocator(lasers.lasers.len(), lasers.next_id);
             let camera = stage.camera;
             {
                 let mut enemy_world = EnemyWorld {
@@ -670,6 +717,7 @@ impl Running {
                     }
                     EnemyEvent::ClearBullets { to_items } => {
                         bullets.cancel_bullets_in_area(anm, i32::from(to_items));
+                        lasers.cancel_all(anm, i32::from(to_items));
                     }
                     EnemyEvent::ClearRadius {
                         position,
@@ -684,6 +732,92 @@ impl Running {
                             i32::from(to_items),
                             0,
                         );
+                        lasers.apply_pattern_cancel(
+                            anm,
+                            position,
+                            radius,
+                            i32::from(to_items),
+                        );
+                    }
+                    EnemyEvent::LaserLine {
+                        id,
+                        position,
+                        kind,
+                        color,
+                        f0c,
+                        f20,
+                        f14,
+                        f10,
+                        f18,
+                        f1c,
+                        flags,
+                        transforms,
+                    } => {
+                        lasers.spawn_line(
+                            id,
+                            StraightLaserRequest {
+                                position,
+                                angle: f0c,
+                                maximum_length: f10,
+                                initial_length: f14,
+                                terminal_distance: f18,
+                                width: f1c,
+                                speed: f20,
+                                sprite_type: kind as i16,
+                                color: color as i16,
+                                flags,
+                                commands: transforms,
+                            },
+                            anm,
+                        );
+                    }
+                    EnemyEvent::LaserBeam {
+                        id,
+                        position,
+                        bullet_type,
+                        color,
+                        f18,
+                        f24,
+                        f20,
+                        f30,
+                        f34,
+                        f38,
+                        f3c,
+                        f28,
+                        flags,
+                        transforms,
+                    } => {
+                        lasers.spawn_timed(
+                            id,
+                            TimedLaserRequest {
+                                position,
+                                velocity: crate::core::types::Float3::ZERO,
+                                angle: f18,
+                                angular_velocity: 0.0,
+                                maximum_length: f20,
+                                initial_length: f24,
+                                width: f28,
+                                grow_speed: 8.0,
+                                wait_frames: f30,
+                                grow_frames: f34,
+                                hold_frames: f38,
+                                shrink_frames: f3c,
+                                sprite_type: bullet_type as i16,
+                                color: color as i16,
+                                flags,
+                                commands: transforms,
+                            },
+                            anm,
+                        );
+                    }
+                    EnemyEvent::LaserSetPosition { id, x, y } => {
+                        lasers.set_position(id, x, y);
+                    }
+                    EnemyEvent::LaserSetVector { id, x, y } => {
+                        lasers.set_vector(id, x, y);
+                    }
+                    EnemyEvent::LaserSetScalar { id, field, value } => {
+                        lasers.set_scalar(id, field, value);
                     }
                     EnemyEvent::ItemSpawn {
                         position,
@@ -705,6 +839,11 @@ impl Running {
                     _ => {}
                 }
             }
+            route_laser_events(lasers, items, anm, frontend.game_state.power);
+            let boss_position = enemy.boss_position();
+            let enemy_primary = enemy.primary_resource();
+            lasers.update(anm, player, boss_position, enemy_primary, false);
+            route_laser_events(lasers, items, anm, frontend.game_state.power);
             bullets.update(anm, player);
             let bullet_events = std::mem::take(&mut bullets.events);
             for event in bullet_events {
@@ -818,6 +957,7 @@ impl Running {
             for layer in 11..=12 {
                 self.anm.draw_layer(layer, &mut self.recorder);
             }
+            session.lasers.draw(&mut self.anm, &mut self.recorder);
             session
                 .bullets
                 .draw(&mut self.anm, &mut self.recorder);
@@ -833,7 +973,7 @@ impl Running {
                     40.0,
                     24.0,
                     format!(
-                        "Stage {}  {}  frame {}  active {}  draw {}  enemies {}  bullets {}  items {}",
+                        "Stage {}  {}  frame {}  active {}  draw {}  enemies {}  bullets {}  items {}  lasers {}",
                         session.stage_index,
                         descriptor.std_path,
                         session.manager.stage_timer.current,
@@ -841,7 +981,8 @@ impl Running {
                         session.stage.draw_count,
                         session.enemy.enemies.len(),
                         session.bullets.active_bullet_count,
-                        session.items.active_count()
+                        session.items.active_count(),
+                        session.lasers.lasers.len()
                     ),
                     [255, 255, 0, 255],
                     0.7,
