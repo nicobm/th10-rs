@@ -90,6 +90,11 @@ text VMs with scale-in interpolation, proximity alpha fading tracks the player,
 death cautions and automatic entries are recorded, and hint mode 2 exports the
 regenerated auto hint file on exit.
 
+All front-end screens are now translated: the score-entry screen registers
+the completed run at stage 8, tracks the 30-row cursor and alphabet keyboard
+grid, edits/erases names with profile last-name persistence, draws the
+ranking/name/keyboard rows, and hands off to replay-save.
+
 Front-end practice and music-room screens are translated as well: practice
 mode tracks difficulty/page/shot cursors, paginates the 110 spell-history
 records per difficulty, builds the 10 text-row VMs, draws score-table/session
@@ -166,7 +171,8 @@ Translated so far:
   ordering, shake RNG and app screen-shake publication), and
   `FrontEndController` (cursor, main menu, options, key config,
   difficulty/character/shot type/stage selection, score profile helpers, practice mode/pagination/spell rows, music room
-  track parsing/rows/comments/locked warning/unlock hook)..
+  track parsing/rows/comments/locked warning/unlock hook, score-entry screen
+  with run-score insertion and name editing)..
 - **Platform** — Wayland-only `winit` window/input (starts borderless
   fullscreen; windowed mode restores 1024×768), `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`

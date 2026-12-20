@@ -1482,6 +1482,7 @@ impl Running {
                 crate::core::frontend::FrontEndScreen::Replay
                     | crate::core::frontend::FrontEndScreen::ReplaySave
                     | crate::core::frontend::FrontEndScreen::Practice
+                    | crate::core::frontend::FrontEndScreen::ScoreEntry
             ) {
                 let rows = match self.frontend.screen {
                     crate::core::frontend::FrontEndScreen::Replay => {
@@ -1489,6 +1490,9 @@ impl Running {
                     }
                     crate::core::frontend::FrontEndScreen::ReplaySave => {
                         self.frontend.draw_replay_save_rows()
+                    }
+                    crate::core::frontend::FrontEndScreen::ScoreEntry => {
+                        self.frontend.draw_score_entry_rows(&self.stats)
                     }
                     _ => self.frontend.draw_practice_rows(&self.stats),
                 };

@@ -376,6 +376,12 @@ pub trait FrontEndHost {
         Float3::ZERO
     }
     fn set_vm_position(&mut self, _vm_id: u32, _position: Float3) {}
+    fn score_entry_startup_suffix(&mut self) -> i8 {
+        0
+    }
+    fn score_entry_slowdown_rate(&mut self) -> f32 {
+        0.0
+    }
 }
 
 /// Shared cursor/screen controller. The original owner is 0x5ACC bytes and
@@ -658,10 +664,7 @@ impl FrontEndController {
             FrontEndScreen::ReplaySave => self.update_replay_save(input, stats, host),
             FrontEndScreen::Practice => self.update_practice(input, stats, host),
             FrontEndScreen::MusicRoom => self.update_music_room(input, stats, host),
-            FrontEndScreen::ScoreEntry => {
-                // This screen is scheduled for a later translation slice;
-                // leave the frame stable instead of inventing behavior.
-            }
+            FrontEndScreen::ScoreEntry => self.update_score_entry(input, stats, host),
         }
         self.state_timer.tick();
     }
@@ -2943,6 +2946,340 @@ impl FrontEndController {
         }
     }
 
+    fn score_entry_write_char(&mut self, value: u8) {
+        let alphabet_len = RESULT_ALPHABET.len() as i32;
+        if self.score_entry_name_cursor < 8 {
+            self.score_entry_name[self.score_entry_name_cursor as usize] = value;
+            self.score_entry_name_cursor += 1;
+            if self.score_entry_name_cursor >= 8 {
+                self.score_entry_keyboard_cursor.set_current(alphabet_len - 1);
+            }
+        } else {
+            self.score_entry_name[(self.score_entry_name_cursor - 1) as usize] = value;
+        }
+    }
+
+    fn score_entry_erase_char(&mut self) {
+        let cursor = (self.score_entry_name_cursor - 1).max(0);
+        self.score_entry_name_cursor = cursor;
+        self.score_entry_name[cursor as usize] = b' ';
+    }
+
+    /// `UpdateScoreEntryScreen` / `DrawScoreEntry` (0x432CB0 / 0x433230).
+    fn update_score_entry<H: FrontEndHost>(
+        &mut self,
+        input: &InputBinding,
+        stats: &mut Statistics,
+        host: &mut H,
+    ) {
+        match self.screen_state {
+            0 => {
+                self.cursor.count = 30;
+                host.queue_music_load("bgm/th10_17.wav", 0);
+                host.queue_music_play(0, 17);
+                let existing = self.vm_ids.get(0x5e).copied().unwrap_or(0);
+                if existing == 0 || !host.vm_exists(existing) {
+                    self.create_vm(0x5e, host);
+                    self.difficulty_aux_vm_id = host.create_ascii_vm(8, FRONT_END_RENDER_LAYER);
+                }
+                self.create_vm(0x68, host);
+                self.set_screen_state(1);
+                let character = self.game_state.character.clamp(0, 1);
+                let shot_type = self.game_state.shot_type.clamp(0, 2);
+                let difficulty = self.game_state.difficulty.clamp(0, 4);
+                self.create_vm(0x98 + character, host);
+                self.create_vm(0x9a + character * 3 + shot_type, host);
+                self.create_vm(0xa0 + difficulty, host);
+                let shot = (character * 3 + shot_type) as usize;
+                let suffix = host.score_entry_startup_suffix();
+                let slowdown = host.score_entry_slowdown_rate();
+                let timestamp = host.timestamp_now();
+                // InsertCompletedRunScore temporarily selects stage 8.
+                self.selected_stage = 8;
+                self.selected_stage_mirror = 8;
+                let inserted_row = crate::core::result::ResultMenu::front_end_insert_score(
+                    stats,
+                    shot,
+                    difficulty as usize,
+                    self.game_state.score,
+                    8,
+                    suffix,
+                    timestamp,
+                    slowdown,
+                );
+                self.selected_stage = 0;
+                self.selected_stage_mirror = 0;
+                if inserted_row >= 0 {
+                    self.state_timer.set_current(0);
+                    self.cursor.wraps = 1;
+                    self.cursor.set_current(inserted_row);
+                    self.score_entry_keyboard_cursor.select(0);
+                    self.score_entry_keyboard_cursor.count = RESULT_ALPHABET.len() as i32;
+                    self.score_entry_keyboard_cursor.wraps = 1;
+                    for (i, slot) in self.score_entry_name.iter_mut().enumerate() {
+                        *slot = stats.profile_byte(0x1d878 + i);
+                    }
+                    self.score_entry_name[8] = 0;
+                    if self.score_entry_name_string() != "        " {
+                        self.score_entry_keyboard_cursor.move_by(-1);
+                    }
+                    let mut cursor = 8i32;
+                    while cursor > 0 && self.score_entry_name[(cursor - 1) as usize] == b' ' {
+                        cursor -= 1;
+                    }
+                    self.score_entry_name_cursor = cursor;
+                    self.score_entry_unavailable = 0;
+                } else {
+                    Self::select_practice_stage_cursor(&mut self.cursor, -1);
+                    self.score_entry_unavailable = 1;
+                }
+                if self.state_timer.current > 6 {
+                    self.set_screen_state(2);
+                }
+            }
+            1 => {
+                if self.state_timer.current > 6 {
+                    self.set_screen_state(2);
+                }
+            }
+            2 => {
+                if self.score_entry_unavailable == 0 {
+                    self.score_entry_keyboard_cursor.previous =
+                        self.score_entry_keyboard_cursor.current;
+                    if input.is_repeated(FRONT_END_INPUT_UP) {
+                        self.score_entry_keyboard_cursor.move_by(-13);
+                    }
+                    if input.is_repeated(FRONT_END_INPUT_DOWN) {
+                        self.score_entry_keyboard_cursor.move_by(13);
+                    }
+                    if input.is_repeated(FRONT_END_INPUT_LEFT) {
+                        if self.score_entry_keyboard_cursor.current % 13 != 0 {
+                            self.score_entry_keyboard_cursor.move_by(-1);
+                        } else {
+                            self.score_entry_keyboard_cursor.move_by(12);
+                        }
+                    }
+                    if input.is_repeated(FRONT_END_INPUT_RIGHT) {
+                        if self.score_entry_keyboard_cursor.current % 13 != 12 {
+                            self.score_entry_keyboard_cursor.move_by(1);
+                        } else {
+                            self.score_entry_keyboard_cursor.move_by(-12);
+                        }
+                    }
+                    if self.score_entry_keyboard_cursor.previous
+                        != self.score_entry_keyboard_cursor.current
+                    {
+                        host.play_se(FRONT_END_SOUND_MOVE);
+                    }
+                }
+                if input.pressed & FRONT_END_INPUT_CONFIRM != 0 {
+                    if self.score_entry_unavailable == 0 {
+                        let length = RESULT_ALPHABET.len() as i32;
+                        let key = self.score_entry_keyboard_cursor.current;
+                        if key < length - 3 {
+                            let ch = RESULT_ALPHABET.as_bytes()[key as usize];
+                            self.score_entry_write_char(ch);
+                            host.play_se(FRONT_END_SOUND_SELECT);
+                        } else if key == length - 3 {
+                            self.score_entry_write_char(b' ');
+                            host.play_se(FRONT_END_SOUND_SELECT);
+                        } else if key == length - 2 {
+                            if self.score_entry_name_cursor == 0 {
+                                return;
+                            }
+                            self.score_entry_erase_char();
+                            host.play_se(FRONT_END_SOUND_SELECT);
+                        } else if key == length - 1 {
+                            let shot = (self.game_state.character.clamp(0, 1) * 3
+                                + self.game_state.shot_type.clamp(0, 2))
+                                as usize;
+                            let difficulty = self.game_state.difficulty.clamp(0, 4) as usize;
+                            let row = self.cursor.current.clamp(0, 9) as usize;
+                            if let Some(record) = stats.records.get_mut(shot)
+                                && let Some(slots) = record.rank_scores.get_mut(difficulty)
+                                && let Some(slot) = slots.get_mut(row)
+                            {
+                                let len = self
+                                    .score_entry_name
+                                    .iter()
+                                    .position(|&b| b == 0)
+                                    .unwrap_or(8)
+                                    .min(8);
+                                for (i, byte) in slot.player_name.iter_mut().enumerate() {
+                                    if i < len {
+                                        *byte = self.score_entry_name[i];
+                                    } else if i == len {
+                                        *byte = 0;
+                                        break;
+                                    }
+                                }
+                            }
+                            for (i, byte) in self.score_entry_name.iter().copied().enumerate() {
+                                stats.set_profile_byte(0x1d878 + i, byte);
+                                if byte == 0 {
+                                    break;
+                                }
+                            }
+                            self.set_screen_state(3);
+                            host.play_se(FRONT_END_SOUND_SELECT);
+                        } else {
+                            host.play_se(FRONT_END_SOUND_SELECT);
+                        }
+                    } else {
+                        self.set_screen_state(3);
+                        host.play_se(FRONT_END_SOUND_SELECT);
+                    }
+                }
+                if input.pressed & FRONT_END_INPUT_CANCEL != 0 {
+                    if self.score_entry_unavailable == 0 {
+                        if self.score_entry_name_cursor == 0 {
+                            return;
+                        }
+                        host.play_se(FRONT_END_SOUND_CANCEL);
+                        self.score_entry_erase_char();
+                    } else {
+                        self.set_screen_state(3);
+                        host.play_se(FRONT_END_SOUND_SELECT);
+                    }
+                }
+            }
+            3 => {
+                if self.state_timer.current >= 6 {
+                    let character = self.game_state.character.clamp(0, 1);
+                    let shot_type = self.game_state.shot_type.clamp(0, 2);
+                    let difficulty = self.game_state.difficulty.clamp(0, 4);
+                    self.delete_vm(0x68, host);
+                    self.delete_vm((0x98 + character).max(0) as usize, host);
+                    self.delete_vm((0x9a + character * 3 + shot_type).max(0) as usize, host);
+                    self.delete_vm((0xa0 + difficulty).max(0) as usize, host);
+                    self.set_screen(FrontEndScreen::ReplaySave);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn draw_score_entry_rows(&self, stats: &Statistics) -> Vec<FrontEndTextRow> {
+        let mut rows = Vec::new();
+        if self.screen_state != 2 {
+            return rows;
+        }
+        let shot = (self.game_state.character.clamp(0, 1) * 3
+            + self.game_state.shot_type.clamp(0, 2)) as usize;
+        let difficulty = self.game_state.difficulty.clamp(0, 4) as usize;
+        let mut position = Float3::new(48.0, 160.0, 0.0);
+        if let Some(record) = stats.records.get(shot)
+            && let Some(slots) = record.rank_scores.get(difficulty)
+        {
+            for (row, slot) in slots.iter().enumerate() {
+                let shade = 0xffu32 - (row as u32) * 0x10;
+                let color = if self.score_entry_unavailable != 0 {
+                    ((shade << 8 | shade) << 8) | 0xff00_00ff
+                } else if self.cursor.current != row as i32 {
+                    0xff40_4040
+                } else {
+                    0xffff_ffff
+                };
+                let mut name_bytes = Vec::new();
+                for byte in slot
+                    .player_name
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once(slot.reserved_0f))
+                {
+                    if byte == 0 {
+                        break;
+                    }
+                    name_bytes.push(byte);
+                }
+                let name = String::from_utf8_lossy(&name_bytes);
+                let suffix = slot.status as i8;
+                let text = if slot.extra != 0 {
+                    let (year, month, day, hour, minute) = timestamp_parts(slot.extra as i32);
+                    let stage = (slot.active as i8).clamp(0, 9) as usize;
+                    format!(
+                        "{:2}  {}  {:9}{}  {:04}/{:02}/{:02} {:02}:{:02}  {}  {:.1}%",
+                        row + 1,
+                        name,
+                        slot.score,
+                        suffix,
+                        year,
+                        month,
+                        day,
+                        hour,
+                        minute,
+                        FRONT_END_STAGE_NAMES[stage],
+                        f32::from_bits(slot.padding)
+                    )
+                } else {
+                    format!(
+                        "{:2}  {}  {:9}{}  ----/--/-- --:--  Stage -  ---%",
+                        row + 1,
+                        name,
+                        slot.score,
+                        suffix
+                    )
+                };
+                rows.push(FrontEndTextRow {
+                    position,
+                    color,
+                    text,
+                    shadow: true,
+                });
+                position.y += 18.0;
+            }
+        }
+        if self.score_entry_unavailable == 0 {
+            rows.push(FrontEndTextRow {
+                position: Float3::new(84.0, self.cursor.current as f32 * 18.0 + 160.0, 0.0),
+                color: 0xffff_ffff,
+                text: self.score_entry_name_string(),
+                shadow: true,
+            });
+            let mut cursor_x = self.score_entry_name_cursor as f32 * 9.0 + 84.0;
+            if self.score_entry_name_cursor == 8 {
+                cursor_x -= 9.0;
+            }
+            rows.push(FrontEndTextRow {
+                position: Float3::new(cursor_x, self.cursor.current as f32 * 18.0 + 160.0, 0.0),
+                color: 0xffff_ff00,
+                text: "_".to_owned(),
+                shadow: true,
+            });
+            let alphabet_len = RESULT_ALPHABET.len();
+            let mut key_pos = Float3::new(212.0, 360.0, 0.0);
+            for key in 0..alphabet_len {
+                let color = if self.score_entry_keyboard_cursor.current == key as i32 {
+                    0xffff_ff00
+                } else {
+                    0xff80_8080
+                };
+                let glyph = if key < alphabet_len - 3 {
+                    RESULT_ALPHABET.as_bytes()[key] as char
+                } else if key == alphabet_len - 3 {
+                    ' '
+                } else if key == alphabet_len - 2 {
+                    '<'
+                } else {
+                    '>'
+                };
+                rows.push(FrontEndTextRow {
+                    position: key_pos,
+                    color,
+                    text: glyph.to_string(),
+                    shadow: true,
+                });
+                if key % 13 == 12 {
+                    key_pos.x = 212.0;
+                    key_pos.y += 16.0;
+                } else {
+                    key_pos.x += 18.0;
+                }
+            }
+        }
+        rows
+    }
+
     fn select_practice_stage_cursor(cursor: &mut FrontEndCursor, index: i32) {
         if cursor.count != 0 {
             cursor.current = if index >= cursor.count {
@@ -3270,6 +3607,12 @@ mod tests {
             _mode: i32,
         ) {
             self.vm_positions.insert(vm_id, final_position);
+        }
+        fn score_entry_startup_suffix(&mut self) -> i8 {
+            2
+        }
+        fn score_entry_slowdown_rate(&mut self) -> f32 {
+            88.5
         }
     }
 
@@ -3837,5 +4180,94 @@ mod tests {
         assert_eq!(fe.screen, FrontEndScreen::MainMenuReturn);
         assert!(host.music_loaded.iter().any(|p| p == "bgm/th10_02.wav"));
         assert!(host.music_played.contains(&(0, 0)));
+    }
+
+    #[test]
+    fn score_entry_screen_inserts_score_edits_name_and_opens_replay_save() {
+        let mut host = MockHost {
+            timestamp: 1_700_000_000,
+            ..MockHost::default()
+        };
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut cfg = Config::default();
+        let mut fe = FrontEndController::new();
+        fe.game_state.score = 2_000_000;
+        fe.game_state.character = 1;
+        fe.game_state.shot_type = 2;
+        fe.game_state.difficulty = 2;
+        fe.set_screen(FrontEndScreen::ScoreEntry);
+        fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 1);
+        assert_eq!(fe.cursor.count, 30);
+        assert_eq!(fe.cursor.current, 0);
+        assert_eq!(fe.score_entry_unavailable, 0);
+        let shot = 1 * 3 + 2;
+        let slot = &stats.records[shot].rank_scores[2][0];
+        assert_eq!(slot.score, 2_000_000);
+        assert_eq!(slot.active, 8);
+        assert_eq!(slot.status as i8, 2);
+        assert_eq!(slot.extra, 1_700_000_000);
+        assert_eq!(f32::from_bits(slot.padding), 88.5);
+        assert_eq!(host.music_loaded, vec!["bgm/th10_17.wav".to_owned()]);
+        assert!(host.music_played.contains(&(0, 17)));
+        assert_eq!(fe.selected_stage, 0);
+        for _ in 0..7 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen_state, 2);
+        let rows = fe.draw_score_entry_rows(&stats);
+        assert!(rows.iter().any(|r| r.text.contains("2000000")));
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r.text == "_" && r.position.y < 300.0)
+                .count(),
+            1
+        );
+        // Type "Z", then backspace it, then type "Z" and accept.
+        let alphabet_len = RESULT_ALPHABET.len() as i32;
+        fe.score_entry_keyboard_cursor.select(25);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.score_entry_name_string(), "Z       ");
+        fe.score_entry_keyboard_cursor.select(alphabet_len - 2);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.score_entry_name_string(), "        ");
+        fe.score_entry_keyboard_cursor.select(25);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        fe.score_entry_keyboard_cursor.select(alphabet_len - 1);
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 3);
+        assert_eq!(stats.records[shot].rank_scores[2][0].player_name[0], b'Z');
+        assert_eq!(stats.profile_byte(0x1d878), b'Z');
+        for _ in 0..6 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen, FrontEndScreen::ReplaySave);
+        assert_eq!(fe.screen_state, 0);
+    }
+
+    #[test]
+    fn score_entry_unavailable_closes_on_confirm() {
+        let mut host = MockHost::default();
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut cfg = Config::default();
+        let mut fe = FrontEndController::new();
+        fe.game_state.score = -1;
+        fe.game_state.difficulty = 0;
+        fe.set_screen(FrontEndScreen::ScoreEntry);
+        fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.score_entry_unavailable, 1);
+        for _ in 0..7 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen_state, 2);
+        let rows = fe.draw_score_entry_rows(&stats);
+        assert_eq!(rows.len(), 10);
+        assert!(!rows.iter().any(|r| r.text == "_"));
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 3);
+        for _ in 0..6 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen, FrontEndScreen::ReplaySave);
     }
 }
