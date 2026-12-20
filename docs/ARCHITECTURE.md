@@ -118,8 +118,10 @@ texture table entries and caches linear and point-filter bind groups.
   smooth toward the boss position and stop on SpellEnd.
 - `ReplayRuntime` wraps the wire-format `Replay` with the original stage
   lifecycle: record mode allocates stage frame buffers and snapshots
-  score/RNG/timer/rank header values, playback mode restores those values and
-  streams input records until exhaustion. The app owns one runtime across a
+  score/RNG/timer/rank/lives/rank-reset header values plus player position,
+  position history, option mode and option replay pairs, playback mode restores
+  those state values and player snapshot (rebuilding options and applying the
+  shot-5 pair3 alias) and streams input records until exhaustion. The app owns one runtime across a
   run: mode 7 creates a recording, stage starts begin stage snapshots, gameplay
   appends masked input/auxiliary/flags records and FPS samples, Result/ReplaySave
   stamp completion/timestamp/name and write `replay/th10_XX.rpy`, and mode 12

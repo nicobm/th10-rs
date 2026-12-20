@@ -1010,6 +1010,24 @@ impl Running {
         let power = self.frontend.game_state.power;
         let mut player = Player::new(option_data, character, shot_type, power);
         player.attach_resource(&mut self.anm, loaded_player, power);
+        if replay_playback {
+            if let Some(header) = self
+                .replay
+                .as_ref()
+                .and_then(|replay| replay.active_stage_header())
+                .cloned()
+            {
+                let _ = header;
+                if let Some(replay) = self.replay.as_ref() {
+                    replay.restore_player_from_active_stage(
+                        &mut player,
+                        &mut self.anm,
+                        power,
+                        shot_index,
+                    );
+                }
+            }
+        }
 
         let raw_ecl = self
             .source
@@ -1091,6 +1109,7 @@ impl Running {
                 stage_index,
                 new_session,
             );
+            replay.capture_record_player(&player);
         }
         log::info!(
             "started stage {stage_index}: {} ({} ANM, {} / {}, {} enemy animations)",

@@ -149,6 +149,11 @@ script-switch events are emitted. The 900-frame idle attract loop is also wired:
 recorded stage, sets character/shot/difficulty, starts playback mode 12 and
 resets the idle timer on any start input.
 
+Replay playback restores the recorded player position, 33-frame position
+history, option mode and four option replay pairs from the stage header
+(including the MarisaC pair3 alias), and recording captures the same data at
+stage start.
+
 Replay playback/recording is wired into the game loop as well: normal runs
 record per-frame input/FPS records and stage headers, the Replay and
 Replay-Save screens load/save `.rpy` files in `replay/`, and mode 12 replays a

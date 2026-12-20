@@ -2,7 +2,9 @@
 //! lifecycle and frame records), layered over the pure wire format in
 //! [`crate::formats::replay`].
 
+use crate::core::anm::AnmManager;
 use crate::core::game_state::GameScoreState;
+use crate::core::player::{Player, PositionPair};
 use crate::core::rng::Rng;
 use crate::formats::replay::{
     Record, Replay, ReplayError, Stage, StageHeader, new_record_replay,
@@ -69,8 +71,9 @@ impl ReplayRuntime {
         header.power = score.power as u16;
         header.faith = score.faith as u32;
         header.timer = score.timer.current as u32;
-        header.unknown_01c = score.unknown38 as u32;
+        header.unknown_01c = score.lives as u32;
         header.rank = score.rank as u32;
+        header.unknown_1b8 = score.rank_reset_counter as u32;
         header.unknown_024 = 0;
         header.unknown_028 = 0;
         let v1b4 = u32::from_le_bytes([
@@ -150,8 +153,9 @@ impl ReplayRuntime {
         score.power = stage.header.power as i16;
         score.set_faith(stage.header.faith as i32 * 10);
         score.set_timer_current(stage.header.timer as i32);
-        score.unknown38 = stage.header.unknown_01c as i32;
+        score.lives = stage.header.unknown_01c as i32;
         score.rank = stage.header.rank as i32;
+        score.rank_reset_counter = stage.header.unknown_1b8 as i32;
         let bytes = stage.header.unknown_1b4.to_le_bytes();
         score.unknown44[12..16].copy_from_slice(&bytes);
         rng.seed = stage.header.seed;
@@ -159,6 +163,115 @@ impl ReplayRuntime {
         self.active_stage = Some(index);
         self.record_cursor = 0;
         self.finished = false;
+        true
+    }
+
+    pub fn active_stage_header(&self) -> Option<&StageHeader> {
+        let index = self.active_stage?;
+        self.replay.stages.get(index).map(|stage| &stage.header)
+    }
+
+    /// Capture the recording player's position/history/option pairs into the
+    /// active stage header (`ReplayManager::BeginStage` record path).
+    pub fn capture_record_player(&mut self, player: &Player) {
+        if self.mode != ReplayMode::Record {
+            return;
+        }
+        let Some(index) = self.active_stage else {
+            return;
+        };
+        let Some(stage) = self.replay.stages.get_mut(index) else {
+            return;
+        };
+        let header = &mut stage.header;
+        header.unknown_024 = player.position_x as u32;
+        header.unknown_028 = player.position_y as u32;
+        for (i, pair) in player.replay_position_history.iter().enumerate() {
+            let off = i * 8;
+            header.runtime_snapshot[off..off + 4].copy_from_slice(&pair.x.to_le_bytes());
+            header.runtime_snapshot[off + 4..off + 8].copy_from_slice(&pair.y.to_le_bytes());
+        }
+        for (group_index, group) in header.runtime_pairs.iter_mut().enumerate() {
+            for (option_index, runtime_pair) in group.iter_mut().enumerate() {
+                let pair = &player.options[option_index];
+                let value = match group_index {
+                    0 => pair.replay_pair0,
+                    1 => pair.replay_pair1,
+                    2 => pair.replay_pair2,
+                    _ => pair.replay_pair3,
+                };
+                runtime_pair.first = value.x as u32;
+                runtime_pair.second = value.y as u32;
+            }
+        }
+        header.unknown_1bc = player.option_mode as u32;
+    }
+
+    /// Restore the playback player from the active stage header
+    /// (`ReplayRestoreStagePosition` + `RebuildPlayerOptions` + pair restore).
+    pub fn restore_player_from_active_stage(
+        &self,
+        player: &mut Player,
+        anm: &mut AnmManager,
+        power: i16,
+        shot_slot: usize,
+    ) -> bool {
+        let Some(header) = self.active_stage_header() else {
+            return false;
+        };
+        player.position_x = header.unknown_024 as i32;
+        player.position_y = header.unknown_028 as i32;
+        player.draw_position.x = player.position_x as f32 * 0.01;
+        player.draw_position.y = player.position_y as f32 * 0.01;
+        player.draw_position.z = 0.0;
+        player.saved_draw_position = player.draw_position;
+        for option in &mut player.options {
+            option.reset_flag = 1;
+        }
+        for (i, pair) in player.replay_position_history.iter_mut().enumerate() {
+            let off = i * 8;
+            let x = i32::from_le_bytes([
+                header.runtime_snapshot[off],
+                header.runtime_snapshot[off + 1],
+                header.runtime_snapshot[off + 2],
+                header.runtime_snapshot[off + 3],
+            ]);
+            let y = i32::from_le_bytes([
+                header.runtime_snapshot[off + 4],
+                header.runtime_snapshot[off + 5],
+                header.runtime_snapshot[off + 6],
+                header.runtime_snapshot[off + 7],
+            ]);
+            *pair = PositionPair::new(x, y);
+        }
+        player.option_mode = header.unknown_1bc as i32;
+        player.rebuild_options(anm, power);
+        for i in 0..4 {
+            let pair0 = PositionPair::new(
+                header.runtime_pairs[0][i].first as i32,
+                header.runtime_pairs[0][i].second as i32,
+            );
+            let pair1 = PositionPair::new(
+                header.runtime_pairs[1][i].first as i32,
+                header.runtime_pairs[1][i].second as i32,
+            );
+            let pair2 = PositionPair::new(
+                header.runtime_pairs[2][i].first as i32,
+                header.runtime_pairs[2][i].second as i32,
+            );
+            let mut pair3 = PositionPair::new(
+                header.runtime_pairs[3][i].first as i32,
+                header.runtime_pairs[3][i].second as i32,
+            );
+            if shot_slot == 5 {
+                pair3 = pair0;
+            }
+            player.options[i].replay_pair0 = pair0;
+            player.options[i].replay_pair1 = pair1;
+            player.options[i].replay_pair2 = pair2;
+            player.options[i].replay_pair3 = pair3;
+            player.options[i].reset_flag = 0;
+        }
         true
     }
 
@@ -222,6 +335,8 @@ mod tests {
             power: 75,
             faith: 12_000,
             rank: 123,
+            lives: 4,
+            rank_reset_counter: 55,
             character: 1,
             shot_type: 2,
             difficulty: 3,
@@ -251,6 +366,8 @@ mod tests {
         assert_eq!(stage.header.faith, 12_000);
         assert_eq!(stage.header.timer, 456);
         assert_eq!(stage.header.rank, 123);
+        assert_eq!(stage.header.unknown_01c, 4);
+        assert_eq!(stage.header.unknown_1b8, 55);
         assert_eq!(stage.header.unknown_1b4, 777);
         assert_eq!(stage.header.flags_1c0 & 1, 1);
         assert_eq!(
@@ -278,6 +395,8 @@ mod tests {
             power: 30,
             faith: 8000,
             rank: 50,
+            lives: 4,
+            rank_reset_counter: 55,
             character: 1,
             shot_type: 0,
             difficulty: 2,
@@ -301,6 +420,8 @@ mod tests {
         assert_eq!(target.faith, 8000);
         assert_eq!(target.timer.current, 77);
         assert_eq!(target.rank, 50);
+        assert_eq!(target.lives, 4);
+        assert_eq!(target.rank_reset_counter, 55);
         assert_eq!(rng.seed, 0x4242);
         assert_eq!(rng.generation_count, 0);
         assert_eq!(playback.next_playback_input(), Some(0x0011));
