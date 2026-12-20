@@ -669,6 +669,24 @@ impl EnemyManager {
         Some(self.laser_next_id)
     }
 
+    /// Boss runtime snapshot for HUD gauge/marker updates:
+    /// (position, life, gauge reference, life to next callback, flags).
+    pub fn boss_state(&self) -> Option<(Float3, i32, i32, i32, u32)> {
+        let id = self.special_enemy_slots[0]?;
+        self.enemies
+            .iter()
+            .find(|enemy| enemy.id == id)
+            .map(|enemy| {
+                (
+                    enemy.world_motion.position,
+                    enemy.life,
+                    enemy.life_gauge_reference,
+                    enemy.life_to_next_callback,
+                    enemy.flags,
+                )
+            })
+    }
+
     /// Current primary boss position for timed lasers that follow `boss[0]`.
     pub fn boss_position(&self) -> Option<Float3> {
         let id = self.special_enemy_slots[0]?;

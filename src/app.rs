@@ -575,7 +575,8 @@ impl Running {
         let items = ItemManager::new(self.bullet_loaded);
         let bomb = BombController::new(self.bullet_loaded);
         let lasers = LaserManager::new(self.bullet_loaded);
-        let hud = Hud::new(self.front_loaded);
+        let mut hud = Hud::new(self.front_loaded, self.ascii_loaded);
+        hud.stage = stage_index;
 
         let mut manager = GameManager::new(0, stage_index);
         manager.finish_initialize(true);
@@ -1024,7 +1025,14 @@ impl Running {
                 captures,
                 attempts,
             );
-            let boss_present = enemy.boss_position().is_some();
+            let boss_state = enemy.boss_state();
+            hud.update_boss_gauge(
+                anm,
+                player.draw_position,
+                &enemy.globals,
+                boss_state,
+            );
+            let boss_present = boss_state.is_some();
             hud.update_stage_elements(
                 anm,
                 &frontend.game_state,

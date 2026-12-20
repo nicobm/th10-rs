@@ -68,9 +68,12 @@ now flow through the 12-slot original sound queue (47 cue definitions with
 sample/volume/lifetime mapping and world-X pan quantization) and are mixed on
 the Pulse output. Transition effects are active too: screen/playfield fades,
 dim/pulse overlays, linear/envelope screen shake driven by the shared RNG,
-stage fade-out spawning and ECL screen-effect shake events. Boss gauge,
-spell-name text/panel VFX animations, GUI message/caption VMs, Ending and
-Result state machines, plus the remaining front-end screens
+stage fade-out spawning and ECL screen-effect shake events. The boss gauge
+and boss-position marker are live as well: target/displayed life bar
+smoothing, gauge marker colors from ECL, segment VMs, player-position hide
+phases and the warning marker VM driven by boss life thresholds. Spell-name
+text/panel VFX animations, GUI message/caption VMs, Ending and Result state
+machines, plus the remaining front-end screens
 (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
 translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
@@ -102,7 +105,8 @@ Translated so far:
   embedded beam/tip VMs), `PopupManager` (723-record value-popup pool,
   drift/expiry, digit sprite/alpha drawing), `Hud` (score/high-score digit VMs,
   rolling score/extends, life icons, power display, spell panel digits,
-  countdown, bonus/miss notices and spell-timer bonus decay), `SoundQueue`
+  countdown, bonus/miss notices, spell-timer bonus decay, boss gauge/marker
+  states), `SoundQueue`
   (12-slot pan batching, cue definitions and volume scaling),
   `TransitionManager` (fade/pulse/dim/shake effect kinds, priority draw
   ordering, shake RNG and app screen-shake publication), and

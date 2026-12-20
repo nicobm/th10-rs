@@ -106,7 +106,9 @@ texture table entries and caches linear and point-filter bind groups.
   live score state for rolling score/extends, while item/player power events
   update the power display sprites. After the item update, the spell-panel
   slice ticks `EnemyGlobals.spell_timer`, decays the bonus, updates count/capture
-  digits, and advances spell-countdown HUD state from enemy callback seconds.
+  digits, advances spell-countdown HUD state from enemy callback seconds and
+  updates the boss gauge/marker from `EnemyManager::boss_state` and ECL gauge
+  markers (gauge segments and bar are manager VMs/draw rectangles on layer 15).
 - `TransitionManager` owns the calc-priority-14 transition effect list and
   draws priority-sorted fade/dim/pulse rectangles (stage playfield fades
   below HUD/popups, screen fades above HUD); its shake offsets are published
