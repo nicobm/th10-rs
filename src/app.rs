@@ -93,6 +93,8 @@ struct Running {
     save_dir: Option<std::path::PathBuf>,
     pacer: Pacer,
     pending_frames: u32,
+    pad_buttons: u32,
+    new_pad_buttons: u32,
     title_loaded: Option<LoadedId>,
     title_v_loaded: Option<LoadedId>,
     ascii_loaded: Option<LoadedId>,
@@ -273,6 +275,7 @@ struct RuntimeHost<'a> {
     title_v_loaded: Option<LoadedId>,
     ascii_loaded: Option<LoadedId>,
     text_loaded: Option<LoadedId>,
+    new_pad_buttons: u32,
 }
 
 impl FrontEndHost for RuntimeHost<'_> {
@@ -353,7 +356,11 @@ impl FrontEndHost for RuntimeHost<'_> {
     }
 
     fn pressed_controller_button(&mut self) -> Option<i32> {
-        None
+        if self.new_pad_buttons == 0 {
+            None
+        } else {
+            Some(self.new_pad_buttons.trailing_zeros() as i32)
+        }
     }
 
     fn selection_transition_started(&mut self) {}
@@ -874,6 +881,8 @@ impl Running {
             save_dir,
             pacer: Pacer::new(settings_turbo),
             pending_frames: 0,
+            pad_buttons: 0,
+            new_pad_buttons: 0,
             title_loaded,
             title_v_loaded,
             ascii_loaded,
@@ -897,6 +906,8 @@ impl Running {
         let (mut pad, _start_held) = self.joystick.poll();
         pad.x_threshold = i32::from(self.cfg.stick_threshold_x);
         pad.y_threshold = i32::from(self.cfg.stick_threshold_y);
+        self.new_pad_buttons = pad.buttons & !self.pad_buttons;
+        self.pad_buttons = pad.buttons;
         let mut word = self.keyboard.word();
         if let Some((script, index)) = &mut self.input_script {
             word = script.get(*index).copied().unwrap_or(0);
@@ -1747,6 +1758,7 @@ impl Running {
                                 *front_loaded,
                                 player.resource,
                                 enemy.resources.get(2).copied().flatten(),
+                                hud.stage_ui_anm,
                                 hud.stage,
                                 character,
                             ));
@@ -1845,6 +1857,7 @@ impl Running {
                     *front_loaded,
                     player.resource,
                     enemy.resources.get(2).copied().flatten(),
+                    hud.stage_ui_anm,
                     hud.stage,
                     character,
                     input.current,
@@ -1856,6 +1869,14 @@ impl Running {
                 }
                 complete_stage_requested = active_dialogue.complete_stage_requested;
                 active_dialogue.complete_stage_requested = false;
+                if active_dialogue.event18_requested {
+                    active_dialogue.event18_requested = false;
+                    audio.play_bgm_name(descriptor.music_paths[1]);
+                }
+                if active_dialogue.event21_requested {
+                    active_dialogue.event21_requested = false;
+                    log::debug!("dialogue event21 stage-clear sound command");
+                }
                 if finished {
                     active_dialogue.close(anm);
                     *dialogue = None;
@@ -2015,6 +2036,7 @@ impl Running {
                     ascii_loaded,
                     text_loaded,
                     replay,
+                    new_pad_buttons,
                     game_requested,
                     quit,
                     ..
@@ -2028,6 +2050,7 @@ impl Running {
                     title_v_loaded: *title_v_loaded,
                     ascii_loaded: *ascii_loaded,
                     text_loaded: *text_loaded,
+                    new_pad_buttons: *new_pad_buttons,
                 };
                 frontend.update(input, stats, cfg, &mut host);
                 if let Some(mode) = frontend.take_mode_request() {

@@ -114,6 +114,17 @@ VMs per track, shows locked-track warnings, handles confirmation double-press
 before playing, and restores title music on close. ANM VMs can now carry
 left/centered/right text overlays rasterized by the renderer.
 
+Key-config controller binding capture is wired to Linux joystick newly-pressed
+buttons (edge-detected each poll), so controller assignments can be recorded
+and swapped through the same binding table used by input polling.
+
+Dialogue presentation is more complete: enemy portraits choose the stage-6 /
+Extra / player-resource script sets correctly, portrait sprite commands set the
+per-stage child sprites for player/enemy portraits, event18 creates the stage
+UI caption VM and switches to the boss BGM, event21 is reported as a sound
+command hook, and hide commands only mark pending interrupts as in the
+original.
+
 Front-end replay and replay-save screens are translated: replay slot loading
 (25 slots plus `replay/th10_ud????.rpy` extras), file selection with header
 metadata rows, stage selection with availability masking and per-stage score

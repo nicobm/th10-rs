@@ -133,6 +133,8 @@ pub struct Dialogue {
     pub text_colors: [u32; 2],
     pub text_lines: [String; 2],
     pub complete_stage_requested: bool,
+    pub event18_requested: bool,
+    pub event21_requested: bool,
     pub finished: bool,
 }
 
@@ -146,6 +148,7 @@ impl Dialogue {
         _front_anm: Option<LoadedId>,
         player_anm: Option<LoadedId>,
         enemy_anm: Option<LoadedId>,
+        _stage_ui_anm: Option<LoadedId>,
         stage: i32,
         character: i32,
     ) -> Self {
@@ -189,6 +192,8 @@ impl Dialogue {
             text_colors: [0x00f8_f08f, 0x0080_88ff],
             text_lines: [String::new(), String::new()],
             complete_stage_requested: false,
+            event18_requested: false,
+            event21_requested: false,
             finished: false,
         };
         dialogue.setup_portrait_resources(anm, player_anm, enemy_anm, stage);
@@ -225,15 +230,6 @@ impl Dialogue {
         }
     }
 
-    fn delete_vm(&mut self, anm: &mut AnmManager, slot: usize, interrupt: i16) {
-        let id = self.vm_ids[slot];
-        if id != 0 {
-            anm.set_pending_interrupt(id, interrupt);
-            anm.mark_for_deletion(id);
-        }
-        self.vm_ids[slot] = 0;
-    }
-
     fn create_vm(
         &mut self,
         anm: &mut AnmManager,
@@ -259,6 +255,7 @@ impl Dialogue {
         front_anm: Option<LoadedId>,
         player_anm: Option<LoadedId>,
         enemy_anm: Option<LoadedId>,
+        stage_ui_anm: Option<LoadedId>,
         stage: i32,
         character: i32,
         input_current: u16,
@@ -289,11 +286,13 @@ impl Dialogue {
                 true
             }
             OP_SHOW_ENEMY_PORTRAIT => {
-                let script = match stage {
-                    7 => 0x25,
-                    _ => 0x20,
-                };
-                self.create_vm(anm, GUI_MESSAGE_ENEMY_PORTRAIT, enemy_anm, script);
+                if stage == 6 {
+                    self.create_vm(anm, GUI_MESSAGE_ENEMY_PORTRAIT, enemy_anm, 0x20);
+                } else if stage == 7 && self.message_index < 1 {
+                    self.create_vm(anm, GUI_MESSAGE_ENEMY_PORTRAIT, enemy_anm, 0x25);
+                } else {
+                    self.create_vm(anm, GUI_MESSAGE_ENEMY_PORTRAIT, player_anm, 0x1e);
+                }
                 true
             }
             OP_SHOW_TEXT_BOX => {
@@ -301,12 +300,12 @@ impl Dialogue {
                 true
             }
             OP_HIDE_PLAYER_PORTRAIT => {
-                self.delete_vm(anm, GUI_MESSAGE_PLAYER_PORTRAIT, 1);
+                self.mark_interrupt(anm, GUI_MESSAGE_PLAYER_PORTRAIT, 1);
                 true
             }
             OP_HIDE_ENEMY_PORTRAIT => {
-                self.delete_vm(anm, GUI_MESSAGE_ENEMY_PORTRAIT, 1);
-                self.delete_vm(anm, GUI_MESSAGE_ENEMY_NAME, 1);
+                self.mark_interrupt(anm, GUI_MESSAGE_ENEMY_PORTRAIT, 1);
+                self.mark_interrupt(anm, GUI_MESSAGE_ENEMY_NAME, 1);
                 true
             }
             OP_HIDE_TEXT => {
@@ -369,7 +368,52 @@ impl Dialogue {
                 self.input_cooldown = 1;
                 true
             }
-            OP_PLAYER_PORTRAIT_SPRITES | OP_ENEMY_PORTRAIT_SPRITES => true,
+            OP_PLAYER_PORTRAIT_SPRITES => {
+                let portrait = self.vm_ids[GUI_MESSAGE_PLAYER_PORTRAIT];
+                let (s1, s2) = if character == 0 {
+                    (0x34, 0x3c)
+                } else {
+                    (0x2d, 0x35)
+                };
+                if portrait != 0 {
+                    let first = anm.find_child_vm_id(portrait, 0x17);
+                    if first != 0 {
+                        anm.set_vm_sprite_by_id(first, int_arg.wrapping_add(s1));
+                    }
+                    let second = anm.find_child_vm_id(portrait, 0x1a);
+                    if second != 0 {
+                        anm.set_vm_sprite_by_id(second, int_arg.wrapping_add(s2));
+                    }
+                }
+                true
+            }
+            OP_ENEMY_PORTRAIT_SPRITES => {
+                let portrait = self.vm_ids[GUI_MESSAGE_ENEMY_PORTRAIT];
+                let scripts = match stage {
+                    1 => Some((0x18, 0x0f, 0x1b, 0x17)),
+                    2 => Some((0x18, 0x15, 0x1b, 0x1e)),
+                    3 => Some((0x18, 0x22, 0x1b, 0x2b)),
+                    4 => Some((0x18, 0x25, 0x1b, 0x2e)),
+                    5 => Some((0x18, 0x16, 0x1b, 0x1f)),
+                    6 => Some((0x1c, 0x30, 0x1f, 0x39)),
+                    7 if self.message_index < 1 => Some((0x21, 0x44, 0x24, 0x4d)),
+                    7 => Some((0x18, 0x2e, 0x1b, 0x37)),
+                    _ => None,
+                };
+                if portrait != 0
+                    && let Some((script1, base1, script2, base2)) = scripts
+                {
+                    let first = anm.find_child_vm_id(portrait, script1);
+                    if first != 0 {
+                        anm.set_vm_sprite_by_id(first, int_arg.wrapping_add(base1));
+                    }
+                    let second = anm.find_child_vm_id(portrait, script2);
+                    if second != 0 {
+                        anm.set_vm_sprite_by_id(second, int_arg.wrapping_add(base2));
+                    }
+                }
+                true
+            }
             OP_TEXT_LINE_0 | OP_TEXT_LINE_1 => {
                 let slot = if ins.opcode == OP_TEXT_LINE_0 {
                     GUI_MESSAGE_TEXT_LINE_0
@@ -401,7 +445,13 @@ impl Dialogue {
                 self.mark_interrupt(anm, GUI_MESSAGE_TEXT_LINE_1, 3);
                 true
             }
-            OP_EVENT_18 => true,
+            OP_EVENT_18 => {
+                if let Some(loaded) = stage_ui_anm {
+                    let _ = anm.create_vm_variant0(loaded, 2, GUI_VM_RENDER_LAYER);
+                }
+                self.event18_requested = true;
+                true
+            }
             OP_ENEMY_NAME => {
                 let script = match stage {
                     1 => 0x0d,
@@ -421,7 +471,7 @@ impl Dialogue {
                 true
             }
             OP_EVENT_21 => {
-                sound_events.push(if stage == 6 { 8 } else { 2 });
+                self.event21_requested = true;
                 true
             }
             OP_PLAYER_PORTRAIT_EXIT | OP_ENEMY_PORTRAIT_EXIT => {
@@ -444,6 +494,7 @@ impl Dialogue {
         front_anm: Option<LoadedId>,
         player_anm: Option<LoadedId>,
         enemy_anm: Option<LoadedId>,
+        stage_ui_anm: Option<LoadedId>,
         stage: i32,
         character: i32,
         input_current: u16,
@@ -480,6 +531,7 @@ impl Dialogue {
                 front_anm,
                 player_anm,
                 enemy_anm,
+                stage_ui_anm,
                 stage,
                 character,
                 input_current,
@@ -577,11 +629,12 @@ mod tests {
     fn dialogue_runs_text_wait_and_end_sequence() {
         let raw = make_message("テスト");
         let mut anm = AnmManager::new();
-        let mut dialogue = Dialogue::open(raw, 0, &mut anm, None, None, None, None, 1, 0);
+        let mut dialogue = Dialogue::open(raw, 0, &mut anm, None, None, None, None, None, 1, 0);
         let mut sounds = Vec::new();
         // Process text line (time 0), then wait completes and end closes.
         let finished = dialogue.update(
             &mut anm,
+            None,
             None,
             None,
             None,
@@ -619,12 +672,32 @@ mod tests {
         data.push(OP_END);
         data.push(0);
         let mut anm = AnmManager::new();
-        let mut dialogue = Dialogue::open(Arc::new(data), 0, &mut anm, None, None, None, None, 1, 0);
+        let mut dialogue = Dialogue::open(Arc::new(data), 0, &mut anm, None, None, None, None, None, 1, 0);
         let mut sounds = Vec::new();
-        assert!(!dialogue.update(&mut anm, None, None, None, 1, 0, 0, 0, &mut sounds));
+        assert!(!dialogue.update(&mut anm, None, None, None, None, 1, 0, 0, 0, &mut sounds));
         assert_eq!(dialogue.text_lines[0], "待機");
         assert_eq!(dialogue.wait_timer.current, 19);
-        assert!(!dialogue.update(&mut anm, None, None, None, 1, 0, 0, 0, &mut sounds));
+        assert!(!dialogue.update(&mut anm, None, None, None, None, 1, 0, 0, 0, &mut sounds));
         assert_eq!(dialogue.wait_timer.current, 18);
+    }
+
+    #[test]
+    fn complete_stage_and_event_flags_are_reported() {
+        let mut raw = vec![0u8; 16];
+        raw[4..8].copy_from_slice(&16i32.to_le_bytes());
+        for opcode in [OP_EVENT_18, OP_EVENT_21, OP_COMPLETE_STAGE, OP_END] {
+            raw.extend_from_slice(&0u16.to_le_bytes());
+            raw.push(opcode);
+            raw.push(0);
+        }
+        let mut anm = AnmManager::new();
+        let mut dialogue =
+            Dialogue::open(Arc::new(raw), 0, &mut anm, None, None, None, None, None, 6, 1);
+        let mut sounds = Vec::new();
+        assert!(dialogue.update(&mut anm, None, None, None, None, 6, 1, 0, 0, &mut sounds));
+        assert!(dialogue.event18_requested);
+        assert!(dialogue.event21_requested);
+        assert!(dialogue.complete_stage_requested);
+        assert!(sounds.is_empty());
     }
 }
