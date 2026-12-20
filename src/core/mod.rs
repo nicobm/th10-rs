@@ -7,6 +7,7 @@ pub mod bullet;
 pub mod chain;
 pub mod config;
 pub mod ecl;
+pub mod ending;
 pub mod enemy;
 pub mod fmath;
 pub mod frontend;

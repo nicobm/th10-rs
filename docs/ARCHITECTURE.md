@@ -119,6 +119,11 @@ texture table entries and caches linear and point-filter bind groups.
   score/RNG/timer/rank header values, playback mode restores those values and
   streams input records until exhaustion. Front-end replay selection/saving
   screens still need to be wired to it.
+- `EndingRuntime` executes `ending/end*.txt` streams: five text-row VMs on
+  layer 15 receive decoded Shift-JIS rows, waits/skips follow the original
+  frame gates, opcodes 7/8/15..17 preload ANM banks and spawn animation VMs,
+  and music/transition/sound/script-switch requests are emitted as events for
+  the app layer; seen/alternate unlock bits are tracked per ending index.
 - `Dialogue` owns the stage message VM: `.msg` text payloads decode through
   the original XOR stream, portraits/name/text-box VMs live on layer 15 and
   text lines are emitted as renderer text overlays. ECL ECL_STAGE_CLEAR_BONUS

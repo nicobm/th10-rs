@@ -84,9 +84,12 @@ active: `.msg` files load per character, ECL stage-clear dialog events open
 the message VM, encrypted text payloads decode and render, text boxes and
 portrait/name VMs are created, wait/skip/cooldown/side/alternating-line
 opcodes run, and ECL dialogue-wait checks block until the message closes.
-Spell-name text drawing, remaining GUI message portrait-sprite/complete-stage
-side effects, Ending and Result state machines, plus the remaining front-end
-screens
+The ending script VM is also translated: `ending/end*.txt` streams run through
+their instruction interpreter, text rows decode/color/wait/skip, animation
+banks and difficulty-specific commands load VMs, and music/transition/sound/
+script-switch events are emitted. Spell-name text drawing, remaining GUI
+message portrait-sprite/complete-stage side effects, the Result state machine,
+Ending view/app wiring, plus the remaining front-end screens
 (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
 translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
@@ -124,7 +127,9 @@ Translated so far:
   `Dialogue` (`.msg` index table/instruction stream, encrypted text
   decoding, opcode runtime, wait/skip and text overlay), `ReplayRuntime`
   (record/playback stage frame buffers, stage-header state snapshots and
-  input record streaming over the `.rpy` wire format), `SoundQueue`
+  input record streaming over the `.rpy` wire format), `EndingRuntime`
+  (ending script interpreter, text rows, wait/skip gates, animation/bank
+  commands, music/transition events and ending unlock flags), `SoundQueue`
   (12-slot pan batching, cue definitions and volume scaling),
   `TransitionManager` (fade/pulse/dim/shake effect kinds, priority draw
   ordering, shake RNG and app screen-shake publication), and
@@ -223,6 +228,7 @@ th10-rs/
 │   │   ├── popup.rs            # Item value popup records + sprite digits
 │   │   ├── message.rs          # Stage dialogue .msg VM/interpreter
 │   │   ├── replay_runtime.rs   # Replay record/playback stage runtime
+│   │   ├── ending.rs           # Ending script VM / text / unlocks
 │   │   ├── hud.rs              # Score/lives/power HUD embedded VMs
 │   │   ├── sound.rs            # Sound cue definitions + 12-slot SE queue
 │   │   ├── transition.rs       # Screen/stage fade/dim/pulse/shake effects
