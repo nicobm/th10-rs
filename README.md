@@ -133,11 +133,13 @@ row layout.
 The ending script VM is also translated: `ending/end*.txt` streams run through
 their instruction interpreter, text rows decode/color/wait/skip, animation
 banks and difficulty-specific commands load VMs, and music/transition/sound/
-script-switch events are emitted. Spell-name text drawing, remaining GUI
-message portrait-sprite/complete-stage side effects, the Result state machine,
-Ending view/app wiring, plus the remaining front-end screens
-(Replay, Practice, Music Room, Score Entry, Replay Save), are the next
-translation phase. Without title ANMs the app keeps a diagnostic
+script-switch events are emitted. Replay playback/recording is wired into the game loop as well: normal runs
+record per-frame input/FPS records and stage headers, the Replay and
+Replay-Save screens load/save `.rpy` files in `replay/`, and mode 12 replays a
+chosen stage with recorded input fed back into the input binding. Remaining
+translation work centers on full supervisor-mode character/shot selection
+paths, GUI message portrait sprites and remaining side effects, and polishing
+demo/idle playback. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
 mapping against the C++ source.
 

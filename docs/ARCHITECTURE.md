@@ -119,8 +119,11 @@ texture table entries and caches linear and point-filter bind groups.
 - `ReplayRuntime` wraps the wire-format `Replay` with the original stage
   lifecycle: record mode allocates stage frame buffers and snapshots
   score/RNG/timer/rank header values, playback mode restores those values and
-  streams input records until exhaustion. Front-end replay selection/saving
-  screens still need to be wired to it.
+  streams input records until exhaustion. The app owns one runtime across a
+  run: mode 7 creates a recording, stage starts begin stage snapshots, gameplay
+  appends masked input/auxiliary/flags records and FPS samples, Result/ReplaySave
+  stamp completion/timestamp/name and write `replay/th10_XX.rpy`, and mode 12
+  starts a playback stage with recorded inputs fed through the input binding.
 - `Dialogue` opcode 20 raises a stage-clear request consumed by the app: it
   updates stage clear profile counters/practice availability, applies the
   stage-6/Extra bonuses, advances stages 1–5, starts the stage-6 ending

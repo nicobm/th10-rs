@@ -39,6 +39,7 @@ use crate::core::ending::{EndingEvent, EndingRuntime};
 use crate::core::enemy::{EnemyEvent, EnemyManager, EnemyWorld, load_ecl_database};
 use crate::core::input::{PAUSE, poll_input_frame};
 use crate::core::player::{Player, PlayerEvent};
+use crate::core::replay_runtime::{ReplayMode, ReplayRuntime};
 use crate::core::popup::PopupManager;
 use crate::core::rng::Rng;
 use crate::core::sound::SoundQueue;
@@ -104,6 +105,7 @@ struct Running {
     ascii_manager: AsciiManager,
     hint: HintOwner,
     ending: Option<EndingSession>,
+    replay: Option<ReplayRuntime>,
     frontend: FrontEndController,
     game_requested: Option<i32>,
     game: Option<GameSession>,
@@ -266,6 +268,7 @@ struct RuntimeHost<'a> {
     anm: &'a mut AnmManager,
     audio: &'a mut Audio,
     source: &'a Source,
+    replay: &'a mut Option<ReplayRuntime>,
     title_loaded: Option<LoadedId>,
     title_v_loaded: Option<LoadedId>,
     ascii_loaded: Option<LoadedId>,
@@ -400,12 +403,63 @@ impl FrontEndHost for RuntimeHost<'_> {
         header: &crate::formats::replay::DataHeader,
         stage: i32,
     ) {
-        log::info!(
-            "replay selected: {filename} stage {stage} char {} shot {} diff {}",
-            header.character,
-            header.shot_type,
-            header.difficulty
-        );
+        let path = format!("replay/{filename}");
+        let raw = self
+            .source
+            .read_disk(&path)
+            .or_else(|| self.source.read(filename));
+        let Some(raw) = raw else {
+            log::warn!("replay file missing: {filename}");
+            return;
+        };
+        match ReplayRuntime::new_playback(&raw) {
+            Ok(runtime) => {
+                log::info!(
+                    "replay selected: {filename} stage {stage} char {} shot {} diff {}",
+                    header.character,
+                    header.shot_type,
+                    header.difficulty
+                );
+                *self.replay = Some(runtime);
+            }
+            Err(e) => log::warn!("replay parse {filename}: {e}"),
+        }
+    }
+
+    fn stamp_active_replay(&mut self, timestamp: i32, completion_state: i32) {
+        if let Some(replay) = self.replay.as_mut() {
+            replay.replay.data.timestamp = timestamp;
+            replay.replay.data.completion_state = completion_state;
+        }
+    }
+
+    fn save_active_replay(
+        &mut self,
+        filename: &str,
+        name: &str,
+        header: &crate::formats::replay::DataHeader,
+    ) -> Option<ReplayPreview> {
+        let replay = self.replay.as_mut()?;
+        let bytes = crate::formats::sjis::encode(name);
+        let n = bytes.len().min(8);
+        replay.replay.data.replay_name = [0; 9];
+        replay.replay.data.replay_name[..n].copy_from_slice(&bytes[..n]);
+        for byte in replay.replay.data.replay_name.iter_mut().take(8).skip(n) {
+            *byte = b' ';
+        }
+        replay.replay.data.timestamp = header.timestamp;
+        replay.replay.data.completion_state = header.completion_state;
+        let saved = replay.save().ok()?;
+        let dir = self.source.dir.join("replay");
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            log::warn!("replay dir: {e}");
+            return None;
+        }
+        if let Err(e) = std::fs::write(dir.join(filename), &saved) {
+            log::warn!("replay save {filename}: {e}");
+            return None;
+        }
+        ReplayPreview::from_archive(filename, &saved)
     }
 
     fn create_text_vm(&mut self, script_index: i32, layer: u32) -> u32 {
@@ -498,6 +552,7 @@ struct ResultAppHost<'a> {
     anm: &'a mut AnmManager,
     audio: &'a mut Audio,
     source: &'a Source,
+    replay: &'a mut Option<ReplayRuntime>,
     front_loaded: Option<LoadedId>,
     capture_loaded: Option<LoadedId>,
     pending_mode: &'a mut Option<i32>,
@@ -602,9 +657,26 @@ impl ResultHost for ResultAppHost<'_> {
         ReplayPreview::from_archive(filename, &raw)
     }
 
-    fn save_replay(&mut self, _filename: &str, _name: &str) -> Option<ReplayPreview> {
-        log::warn!("replay saving from result menu requires active replay recording");
-        None
+    fn save_replay(&mut self, filename: &str, name: &str) -> Option<ReplayPreview> {
+        let replay = self.replay.as_mut()?;
+        let bytes = crate::formats::sjis::encode(name);
+        let n = bytes.len().min(8);
+        replay.replay.data.replay_name = [0; 9];
+        replay.replay.data.replay_name[..n].copy_from_slice(&bytes[..n]);
+        for byte in replay.replay.data.replay_name.iter_mut().take(8).skip(n) {
+            *byte = b' ';
+        }
+        let saved = replay.save().ok()?;
+        let dir = self.source.dir.join("replay");
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            log::warn!("replay dir: {e}");
+            return None;
+        }
+        if let Err(e) = std::fs::write(dir.join(filename), &saved) {
+            log::warn!("replay save {filename}: {e}");
+            return None;
+        }
+        ReplayPreview::from_archive(filename, &saved)
     }
 
     fn delete_replay(&mut self, _preview: &ReplayPreview) {}
@@ -634,7 +706,12 @@ impl ResultHost for ResultAppHost<'_> {
         unix_timestamp_now()
     }
 
-    fn stamp_active_replay(&mut self, _completion_state: i32, _timestamp: i32) {}
+    fn stamp_active_replay(&mut self, completion_state: i32, timestamp: i32) {
+        if let Some(replay) = self.replay.as_mut() {
+            replay.replay.data.timestamp = timestamp;
+            replay.replay.data.completion_state = completion_state;
+        }
+    }
 }
 
 fn current_hint_date() -> HintDate {
@@ -788,6 +865,7 @@ impl Running {
             ascii_manager,
             hint,
             ending: None,
+            replay: None,
             frontend: FrontEndController::new(),
             game_requested: None,
             game: None,
@@ -850,6 +928,19 @@ impl Running {
         .map_err(anyhow::Error::msg)?;
         let mut stage = Stage::from_data(data);
         stage.anm = Some(loaded_anm);
+        let mut replay_playback = false;
+        if let Some(replay) = self.replay.as_mut()
+            && replay.mode == ReplayMode::Playback
+        {
+            replay_playback = true;
+            if !replay.begin_playback_stage(
+                stage_index,
+                &mut self.frontend.game_state,
+                &mut self.anm.rng,
+            ) {
+                log::warn!("replay has no stage {stage_index}");
+            }
+        }
         let character = self.frontend.game_state.character.clamp(0, 1);
         let shot_type = self.frontend.game_state.shot_type.clamp(0, 2);
         if self.frontend.game_state.lives == 0 {
@@ -956,8 +1047,19 @@ impl Running {
         hud.stage_ui_anm = stage_ui_loaded;
         let msg_path = descriptor.msg_paths[character.clamp(0, 1) as usize];
         let message_file = self.source.read(msg_path).map(Arc::new);
-        let mut manager = GameManager::new(0, stage_index);
+        let mut manager = GameManager::new(i32::from(replay_playback), stage_index);
         manager.finish_initialize(true);
+        if let Some(replay) = self.replay.as_mut()
+            && replay.mode == ReplayMode::Record
+        {
+            let new_session = replay.replay.stages.is_empty();
+            replay.begin_record_stage(
+                &self.frontend.game_state,
+                self.anm.rng.seed,
+                stage_index,
+                new_session,
+            );
+        }
         log::info!(
             "started stage {stage_index}: {} ({} ANM, {} / {}, {} enemy animations)",
             descriptor.std_path,
@@ -1041,6 +1143,7 @@ impl Running {
                 anm: &mut self.anm,
                 audio: &mut self.audio,
                 source: &self.source,
+                replay: &mut self.replay,
                 front_loaded: self.front_loaded,
                 capture_loaded: self.capture_loaded,
                 pending_mode: &mut pending_mode,
@@ -1193,6 +1296,7 @@ impl Running {
                 ascii_loaded,
                 hint,
                 source,
+                replay,
                 ..
             } = self;
             let session = game.as_mut().expect("game session");
@@ -1223,6 +1327,19 @@ impl Running {
                 stage_clear_done,
                 ..
             } = session;
+            if result.state == 0
+                && let Some(replay) = replay.as_mut()
+                && replay.mode == ReplayMode::Playback
+            {
+                let pad = crate::core::input::PadState::default();
+                if let Some(record) = replay.next_playback_record() {
+                    crate::core::input::poll_input_frame(input, record.input, &pad);
+                    input.frame_mask_032 = record.auxiliary_input;
+                    input.frame_mask_034 = record.input_flags;
+                } else {
+                    crate::core::input::poll_input_frame(input, 0, &pad);
+                }
+            }
             result_ctx.selected_stage = if frontend.selected_stage > 0 {
                 frontend.selected_stage
             } else {
@@ -1249,6 +1366,7 @@ impl Running {
                     anm,
                     audio,
                     source,
+                    replay,
                     front_loaded: *front_loaded,
                     capture_loaded: *capture_loaded,
                     pending_mode,
@@ -1262,6 +1380,20 @@ impl Running {
                 );
             }
             if result.state == 0 {
+            if let Some(replay) = replay.as_mut()
+                && replay.mode == ReplayMode::Record
+            {
+                replay.append_record(
+                    input.current & 0x01f7,
+                    input.frame_mask_032,
+                    input.frame_mask_034,
+                );
+                replay.replay.data.slow_rate = 100.0;
+                if manager.frame_counter0 % 30 == 0 {
+                    replay.append_fps_sample(60);
+                }
+                replay.replay.data.score = frontend.game_state.score;
+            }
             let mut host = GameRuntimeHost {
                 stage,
                 player,
@@ -1354,6 +1486,7 @@ impl Running {
                             anm,
                             audio,
                             source,
+                            replay,
                             front_loaded: *front_loaded,
                             capture_loaded: *capture_loaded,
                             pending_mode,
@@ -1752,7 +1885,12 @@ impl Running {
             for cue in std::mem::take(&mut hud.pending_sounds) {
                 sound_queue.queue_effect(cue, 0);
             }
-            if complete_stage_requested && !*stage_clear_done {
+            let replay_playback = replay
+                .as_ref()
+                .is_some_and(|runtime| runtime.mode == ReplayMode::Playback);
+            if complete_stage_requested && replay_playback {
+                return_to_title = true;
+            } else if complete_stage_requested && !*stage_clear_done {
                 *stage_clear_done = true;
                 let stage_number = manager.stage_index;
                 let shot_slot = (character * 3 + shot_type) as usize;
@@ -1805,6 +1943,7 @@ impl Running {
                         anm,
                         audio,
                         source,
+                        replay,
                         front_loaded: *front_loaded,
                         capture_loaded: *capture_loaded,
                         pending_mode,
@@ -1854,6 +1993,7 @@ impl Running {
                     title_v_loaded,
                     ascii_loaded,
                     text_loaded,
+                    replay,
                     game_requested,
                     quit,
                     ..
@@ -1862,6 +2002,7 @@ impl Running {
                     anm,
                     audio,
                     source,
+                    replay,
                     title_loaded: *title_loaded,
                     title_v_loaded: *title_v_loaded,
                     ascii_loaded: *ascii_loaded,
@@ -1873,8 +2014,16 @@ impl Running {
                     if mode == 3 {
                         *quit = true;
                     } else if mode == 7 {
+                        *replay = Some(ReplayRuntime::new_record(
+                            "",
+                            frontend.game_state.character,
+                            frontend.game_state.shot_type,
+                            frontend.game_state.difficulty,
+                        ));
                         let selected = frontend.selected_stage.max(1);
                         start_stage_request = Some(selected);
+                    } else if mode == 12 {
+                        start_stage_request = Some(frontend.selected_stage.max(1));
                     } else {
                         *game_requested = Some(mode);
                     }
@@ -1890,6 +2039,7 @@ impl Running {
                     anm: &mut self.anm,
                     audio: &mut self.audio,
                     source: &self.source,
+                    replay: &mut self.replay,
                     front_loaded: self.front_loaded,
                     capture_loaded: self.capture_loaded,
                     pending_mode: &mut pending_mode,
