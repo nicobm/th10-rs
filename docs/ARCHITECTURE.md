@@ -121,6 +121,13 @@ texture table entries and caches linear and point-filter bind groups.
   score/RNG/timer/rank header values, playback mode restores those values and
   streams input records until exhaustion. Front-end replay selection/saving
   screens still need to be wired to it.
+- `FrontEndController` also runs the practice and music-room screens. Practice
+  builds its spell-history page through `RANK_KIND` and draws each row into
+  text VMs created from `text.anm`; a host hook exists for the hidden
+  keyboard-sequence unlock. The music room parses `musiccmt.txt` into path,
+  title and 8 comment lines per track, animates row VMs with position
+  interpolation, draws comment VMs (warning text for unseen tracks with the
+  double-confirm gate), and persists track-seen bytes.
 - `FrontEndController` now runs the replay menu and replay-save screens:
   `ReplayPreview` carries the parsed replay header plus per-stage
   `score`/`unknown1b4` summaries so stage availability, next-stage scores and

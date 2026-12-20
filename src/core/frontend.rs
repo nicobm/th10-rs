@@ -137,6 +137,19 @@ pub const REPLAY_DIFFICULTY_NAMES: [&str; 5] = [
     "Easy   ", "Normal ", "Hard   ", "Lunatic", "Extra  ",
 ];
 
+pub const MUSIC_WARNING_LINES: [&str; 8] = [
+    "　",
+    "　　＊＊選択した曲はまだゲーム中で再生されていません＊＊",
+    " ",
+    "　　　　曲のコメントがネタバレになる恐れがあります。",
+    "　　　　　　　　　それでも再生しますか？",
+    "　",
+    "　　　再生したい方はもう一度決定ボタンを押してください",
+    "　　　再生したくない方は、カーソルを移動してください",
+];
+
+pub const MUSIC_SEEN_OFFSET: usize = 0x1d892;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrontEndTextRow {
     pub position: Float3,
@@ -332,6 +345,7 @@ pub trait FrontEndHost {
         0
     }
     fn draw_text_left(&mut self, _vm_id: u32, _color: u32, _text: &str) {}
+    fn draw_text_centered(&mut self, _vm_id: u32, _color: u32, _text: &str) {}
     fn set_vm_draw_flag2(&mut self, _vm_id: u32, _enabled: bool) {}
     fn start_position_interpolation(
         &mut self,
@@ -354,6 +368,14 @@ pub trait FrontEndHost {
         None
     }
     fn destroy_active_replay(&mut self) {}
+    fn update_practice_secret(&mut self, _pressed_any_start: bool) {}
+    fn music_file(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+    fn get_vm_position(&self, _vm_id: u32) -> Float3 {
+        Float3::ZERO
+    }
+    fn set_vm_position(&mut self, _vm_id: u32, _position: Float3) {}
 }
 
 /// Shared cursor/screen controller. The original owner is 0x5ACC bytes and
@@ -405,6 +427,7 @@ pub struct FrontEndController {
     pub music_comment_vm_ids: [u32; 8],
     pub score_entry_unavailable: i32,
     pub score_entry_keyboard_cursor: FrontEndCursor,
+    pub supervisor_flags: u32,
 }
 
 impl Default for FrontEndController {
@@ -461,6 +484,7 @@ impl FrontEndController {
             music_comment_vm_ids: [0; 8],
             score_entry_unavailable: 0,
             score_entry_keyboard_cursor: FrontEndCursor::default(),
+            supervisor_flags: 0,
         }
     }
 
@@ -632,10 +656,10 @@ impl FrontEndController {
             FrontEndScreen::Stage => self.update_stage(input, stats, host),
             FrontEndScreen::Replay => self.update_replay(input, host),
             FrontEndScreen::ReplaySave => self.update_replay_save(input, stats, host),
-            FrontEndScreen::Practice
-            | FrontEndScreen::MusicRoom
-            | FrontEndScreen::ScoreEntry => {
-                // These screens are scheduled for a later translation slice;
+            FrontEndScreen::Practice => self.update_practice(input, stats, host),
+            FrontEndScreen::MusicRoom => self.update_music_room(input, stats, host),
+            FrontEndScreen::ScoreEntry => {
+                // This screen is scheduled for a later translation slice;
                 // leave the frame stable instead of inventing behavior.
             }
         }
@@ -2255,6 +2279,670 @@ impl FrontEndController {
         rows
     }
 
+    fn practice_count(difficulty: i32) -> i32 {
+        crate::formats::score::RANK_KIND
+            .iter()
+            .filter(|&&kind| i32::from(kind) == difficulty)
+            .count() as i32
+    }
+
+    fn refresh_practice_records<H: FrontEndHost>(
+        &mut self,
+        stats: &Statistics,
+        host: &mut H,
+    ) {
+        let difficulty = self.practice_difficulty_cursor.current;
+        let page = self.practice_page_cursor.current;
+        let mut record = 0usize;
+        let mut skipped = 0i32;
+        let target_skipped = page * 10 - 10;
+        while skipped < target_skipped && record < crate::formats::score::RANK_KIND.len() {
+            if i32::from(crate::formats::score::RANK_KIND[record]) == difficulty {
+                skipped += 1;
+            }
+            record += 1;
+        }
+        self.practice_displayed_entries = 0;
+        let shot_index = self.cursor.current.clamp(0, 5) as usize;
+        for row in 0..10usize {
+            while record < crate::formats::score::RANK_KIND.len()
+                && i32::from(crate::formats::score::RANK_KIND[record]) != difficulty
+            {
+                record += 1;
+            }
+            let vm_id = self.practice_row_vm_ids[row];
+            if record >= crate::formats::score::RANK_KIND.len() {
+                for id in self.practice_row_vm_ids.iter().skip(row).copied() {
+                    if id != 0 {
+                        host.draw_text_centered(id, 0xffff_ffff, " ");
+                    }
+                }
+                break;
+            }
+            let catalog_has_attempts = stats
+                .records
+                .get(6)
+                .and_then(|record_data| record_data.spell_history.get(record))
+                .is_some_and(|entry| entry.attempts != 0);
+            let (captures, attempts) = stats
+                .records
+                .get(shot_index)
+                .and_then(|record_data| record_data.spell_history.get(record))
+                .map_or((0, 0), |entry| (entry.captures, entry.attempts));
+            if catalog_has_attempts {
+                let catalog = &stats.records[6].spell_history[record];
+                let end = catalog
+                    .name
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(catalog.name.len());
+                let mut bytes = catalog.name[..end].to_vec();
+                if bytes.len() < 42 {
+                    bytes.resize(42, b' ');
+                }
+                let name = crate::formats::sjis::decode(&bytes);
+                let color = if captures != 0 { 0x00ff_ff80 } else { 0x00ef_efef };
+                if vm_id != 0 {
+                    host.draw_text_centered(
+                        vm_id,
+                        color,
+                        &format!("No.{:3} {} {:4}/{:4}", record + 1, name, captures, attempts),
+                    );
+                }
+                record += 1;
+            } else {
+                let filler = " ".repeat(42);
+                if vm_id != 0 {
+                    host.draw_text_centered(
+                        vm_id,
+                        0x0080_8080,
+                        &format!(
+                            "No.{:3} {} {:4}/{:4}",
+                            record + 1,
+                            filler,
+                            captures,
+                            attempts
+                        ),
+                    );
+                }
+                record += 1;
+            }
+            self.practice_displayed_entries += 1;
+        }
+    }
+
+    /// `FrontEndControllerView::UpdatePractice` (0x431EE0).
+    fn update_practice<H: FrontEndHost>(
+        &mut self,
+        input: &InputBinding,
+        stats: &Statistics,
+        host: &mut H,
+    ) {
+        match self.screen_state {
+            0 => {
+                self.cursor.count = 6;
+                Self::select_practice_stage_cursor(&mut self.cursor, 0);
+                self.practice_difficulty_cursor.count = 5;
+                Self::select_practice_stage_cursor(&mut self.practice_difficulty_cursor, 1);
+                self.practice_difficulty_cursor.wraps = 1;
+                let count = Self::practice_count(self.practice_difficulty_cursor.current);
+                self.practice_page_cursor.count = (count + 9) / 10 + 1;
+                Self::select_practice_stage_cursor(&mut self.practice_page_cursor, 0);
+                self.practice_page_cursor.wraps = 1;
+                let existing = self.vm_ids.get(0x5e).copied().unwrap_or(0);
+                if existing == 0 || !host.vm_exists(existing) {
+                    self.create_vm(0x5e, host);
+                    self.difficulty_aux_vm_id = host.create_ascii_vm(8, FRONT_END_RENDER_LAYER);
+                }
+                self.create_vm(0x66, host);
+                self.set_screen_state(1);
+                let character_group = self.cursor.current / 3;
+                let character = self.cursor.current;
+                let difficulty = self.practice_difficulty_cursor.current;
+                self.create_vm(0x98 + character_group, host);
+                self.create_vm(0x9a + character, host);
+                self.create_vm(0xa0 + difficulty, host);
+                for script in [0xa8, 0xa9, 0xaa, 0xab, 0xa5, 0xa6, 0xa7, 0xac] {
+                    self.create_vm(script, host);
+                }
+                if self.state_timer.current > 6 {
+                    self.set_screen_state(2);
+                }
+            }
+            1 => {
+                if self.state_timer.current > 6 {
+                    self.set_screen_state(2);
+                }
+            }
+            2 => {
+                self.cursor.previous = self.cursor.current;
+                self.practice_difficulty_cursor.previous = self.practice_difficulty_cursor.current;
+                self.practice_page_cursor.previous = self.practice_page_cursor.current;
+                if input.is_repeated(FRONT_END_INPUT_UP) {
+                    self.practice_difficulty_cursor.move_by(-1);
+                    self.interrupt_vm_now_two(0xaa, host);
+                }
+                if input.is_repeated(FRONT_END_INPUT_DOWN) {
+                    self.practice_difficulty_cursor.move_by(1);
+                    self.interrupt_vm_now_two(0xab, host);
+                }
+                if self.practice_difficulty_cursor.previous
+                    != self.practice_difficulty_cursor.current
+                {
+                    host.play_se(FRONT_END_SOUND_MOVE);
+                    let prev = self.practice_difficulty_cursor.previous;
+                    self.delete_vm((0xa0 + prev).max(0) as usize, host);
+                    let current = self.practice_difficulty_cursor.current;
+                    self.create_vm(0xa0 + current, host);
+                    if self.practice_page_cursor.current > 0 {
+                        Self::select_practice_stage_cursor(&mut self.practice_page_cursor, 1);
+                        self.refresh_practice_records(stats, host);
+                    }
+                    let count = Self::practice_count(current);
+                    self.practice_page_cursor.count = (count + 9) / 10 + 1;
+                }
+                if input.is_repeated(FRONT_END_INPUT_LEFT) {
+                    self.cursor.move_by(-1);
+                    self.interrupt_vm_now_two(0xa8, host);
+                }
+                if input.is_repeated(FRONT_END_INPUT_RIGHT) {
+                    self.cursor.move_by(1);
+                    self.interrupt_vm_now_two(0xa9, host);
+                }
+                if self.cursor.previous != self.cursor.current {
+                    host.play_se(FRONT_END_SOUND_MOVE);
+                    let prev = self.cursor.previous;
+                    let current = self.cursor.current;
+                    if current / 3 != prev / 3 {
+                        self.delete_vm((0x98 + prev / 3).max(0) as usize, host);
+                        self.create_vm(0x98 + current / 3, host);
+                    }
+                    self.delete_vm((0x9a + prev).max(0) as usize, host);
+                    self.create_vm(0x9a + current, host);
+                    if self.practice_page_cursor.current > 0 {
+                        self.refresh_practice_records(stats, host);
+                    }
+                }
+                if input.pressed & FRONT_END_INPUT_CONFIRM != 0 {
+                    if self.practice_page_cursor.current == 0 {
+                        for (row, slot) in self.practice_row_vm_ids.iter_mut().enumerate() {
+                            *slot =
+                                host.create_text_vm(row as i32 + 0x17, FRONT_END_RENDER_LAYER);
+                        }
+                    }
+                    self.practice_page_cursor.move_by(1);
+                    if self.practice_page_cursor.current == 0 {
+                        for id in self.practice_row_vm_ids {
+                            if id != 0 {
+                                host.mark_interrupt(id, 1);
+                            }
+                        }
+                    } else {
+                        self.refresh_practice_records(stats, host);
+                    }
+                    host.play_se(FRONT_END_SOUND_SELECT);
+                }
+                if self.practice_difficulty_cursor.current == 4 && self.cursor.current == 2 {
+                    let pressed_start = input.pressed & FRONT_END_INPUT_ANY_START != 0;
+                    if pressed_start {
+                        // Secret sequence reset hook.
+                    }
+                    host.update_practice_secret(pressed_start);
+                }
+                if input.pressed & FRONT_END_INPUT_CANCEL != 0 {
+                    self.set_screen_state(4);
+                    host.play_se(FRONT_END_SOUND_CANCEL);
+                    let difficulty = self.practice_difficulty_cursor.current;
+                    let character = self.cursor.current;
+                    self.delete_vm((0xa0 + difficulty).max(0) as usize, host);
+                    self.delete_vm((0x9a + character).max(0) as usize, host);
+                    self.delete_vm((0x98 + character / 3).max(0) as usize, host);
+                    for script in [0xa8, 0xa9, 0xaa, 0xab, 0xa5, 0xa6, 0xa7, 0xac] {
+                        self.delete_vm(script, host);
+                    }
+                    for id in self.practice_row_vm_ids {
+                        if id != 0 {
+                            host.mark_interrupt(id, 1);
+                        }
+                    }
+                }
+            }
+            4 => {
+                if self.state_timer.current >= 6 {
+                    self.delete_vm(0x66, host);
+                    self.mark_vm_interrupt(0x5a, 8, host);
+                    self.mark_vm_interrupt(0x5b, 8, host);
+                    self.delete_vm(0x5e, host);
+                    if self.difficulty_aux_vm_id != 0 {
+                        host.mark_interrupt(self.difficulty_aux_vm_id, 1);
+                    }
+                    self.set_screen(FrontEndScreen::MainMenuReturn);
+                    self.cursor.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `DrawPractice` (0x4329F0): score table and practice session stats.
+    pub fn draw_practice_rows(&self, stats: &Statistics) -> Vec<FrontEndTextRow> {
+        let mut rows = Vec::new();
+        if self.screen_state != 2 {
+            return rows;
+        }
+        let difficulty = self.practice_difficulty_cursor.current.clamp(0, 4) as usize;
+        let shot = self.cursor.current.clamp(0, 5) as usize;
+        let mut position = Float3::new(48.0, 160.0, 0.0);
+        if self.practice_page_cursor.current == 0 {
+            if let Some(record) = stats.records.get(shot)
+                && let Some(slots) = record.rank_scores.get(difficulty)
+            {
+                for (row, slot) in slots.iter().enumerate() {
+                    let shade = 0xffu32 - (row as u32) * 0x10;
+                    let color = 0xff00_00ff | ((shade << 8 | shade) << 8);
+                    let mut name_bytes = Vec::new();
+                    for byte in slot
+                        .player_name
+                        .iter()
+                        .copied()
+                        .chain(std::iter::once(slot.reserved_0f))
+                    {
+                        if byte == 0 {
+                            break;
+                        }
+                        name_bytes.push(byte);
+                    }
+                    let name = String::from_utf8_lossy(&name_bytes);
+                    let suffix = slot.status as i8;
+                    let text = if slot.extra != 0 {
+                        let (year, month, day, hour, minute) =
+                            timestamp_parts(slot.extra as i32);
+                        let stage = (slot.active as i8).clamp(0, 9) as usize;
+                        format!(
+                            "{:2}  {}  {:9}{}  {:04}/{:02}/{:02} {:02}:{:02}  {}  {:.1}%",
+                            row + 1,
+                            name,
+                            slot.score,
+                            suffix,
+                            year,
+                            month,
+                            day,
+                            hour,
+                            minute,
+                            FRONT_END_STAGE_NAMES[stage],
+                            f32::from_bits(slot.padding)
+                        )
+                    } else {
+                        format!(
+                            "{:2}  {}  {:9}{}  ----/--/-- --:--  Stage -  ---%",
+                            row + 1,
+                            name,
+                            slot.score,
+                            suffix
+                        )
+                    };
+                    rows.push(FrontEndTextRow {
+                        position,
+                        color,
+                        text,
+                        shadow: true,
+                    });
+                    position.y += 18.0;
+                }
+            }
+        }
+        let session_starts = stats.profile_i32(shot * crate::formats::score::RECORD_SIZE + 0x4c8);
+        let active_frames = stats.profile_i32(shot * crate::formats::score::RECORD_SIZE + 0x4cc);
+        let clears = stats.profile_i32(
+            shot * crate::formats::score::RECORD_SIZE + 0x4d0 + difficulty * 4,
+        );
+        rows.push(FrontEndTextRow {
+            position: Float3::new(328.0, 378.0, 0.0),
+            color: 0xffff_ffff,
+            text: format!("    {session_starts:5}"),
+            shadow: true,
+        });
+        rows.push(FrontEndTextRow {
+            position: Float3::new(328.0, 396.0, 0.0),
+            color: 0xffff_ffff,
+            text: format!(
+                "{:3}:{:02}:{:02}",
+                active_frames / 216_000,
+                active_frames / 3600 % 60,
+                active_frames / 60 % 60
+            ),
+            shadow: true,
+        });
+        rows.push(FrontEndTextRow {
+            position: Float3::new(328.0, 414.0, 0.0),
+            color: 0xffff_ffff,
+            text: format!("    {clears:5}"),
+            shadow: true,
+        });
+        rows
+    }
+
+    fn music_skip_line(raw: &[u8], cursor: &mut usize, remaining: &mut i32) {
+        while *cursor < raw.len() && raw[*cursor] != b'\n' && raw[*cursor] != b'\r' {
+            if *remaining <= 0 {
+                return;
+            }
+            *cursor += 1;
+            *remaining -= 1;
+        }
+        if *remaining > 0 {
+            while *cursor < raw.len()
+                && (raw[*cursor] == b'\n' || raw[*cursor] == b'\r')
+                && *remaining > 0
+            {
+                *cursor += 1;
+                *remaining -= 1;
+            }
+        }
+    }
+
+    fn music_copy_line(raw: &[u8], cursor: &mut usize, remaining: &mut i32) -> Vec<u8> {
+        let start = *cursor;
+        let mut end = *cursor;
+        while end < raw.len() && raw[end] != b'\n' && raw[end] != b'\r' {
+            if *remaining <= 0 {
+                *cursor = end;
+                return Vec::new();
+            }
+            end += 1;
+            *remaining -= 1;
+        }
+        let mut line = Vec::new();
+        if *remaining > 0 {
+            line = raw[start..end.min(raw.len())].to_vec();
+            if end < raw.len() {
+                end += 1;
+                *remaining -= 1;
+            }
+            while end < raw.len()
+                && (raw[end] == b'\n' || raw[end] == b'\r')
+                && *remaining > 0
+            {
+                end += 1;
+                *remaining -= 1;
+            }
+        }
+        *cursor = end;
+        line
+    }
+
+    fn parse_music_comment(raw: &[u8]) -> Vec<(String, String, [String; 8])> {
+        let mut cursor = 0usize;
+        let mut remaining = raw.len() as i32;
+        let mut tracks = Vec::new();
+        while remaining > 0 && cursor < raw.len() && tracks.len() < 32 {
+            if raw[cursor] != b'@' {
+                Self::music_skip_line(raw, &mut cursor, &mut remaining);
+                continue;
+            }
+            let mut path_cursor = cursor + 1;
+            let path_bytes = Self::music_copy_line(raw, &mut path_cursor, &mut remaining);
+            let title_bytes = Self::music_copy_line(raw, &mut path_cursor, &mut remaining);
+            let mut comments: [String; 8] = std::array::from_fn(|_| String::new());
+            for comment in &mut comments {
+                let bytes = Self::music_copy_line(raw, &mut path_cursor, &mut remaining);
+                *comment = crate::formats::sjis::decode(&bytes);
+            }
+            cursor = path_cursor;
+            tracks.push((
+                crate::formats::sjis::decode(&path_bytes),
+                crate::formats::sjis::decode(&title_bytes),
+                comments,
+            ));
+        }
+        tracks
+    }
+
+    fn draw_music_comment<H: FrontEndHost>(&mut self, stats: &Statistics, host: &mut H) {
+        if self.state_timer.current % 2 != 0 || self.music_comment_line >= 8 {
+            return;
+        }
+        let line = self.music_comment_line as usize;
+        let vm = self.music_comment_vm_ids[line];
+        let track = self.music_selected_track.max(0) as usize;
+        let seen = stats.profile_byte(MUSIC_SEEN_OFFSET + track) != 0;
+        let (color, text) = if !seen && self.music_warning != 0 {
+            (0x0080_80ff, MUSIC_WARNING_LINES[line].to_owned())
+        } else {
+            (
+                0xffff_ffff,
+                self.music_comments
+                    .get(track)
+                    .and_then(|comments| comments.get(line))
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        };
+        if vm != 0 {
+            host.draw_text_left(vm, color, &text);
+            host.mark_interrupt(vm, 2);
+        }
+        self.music_comment_line += 1;
+    }
+
+    fn close_music_room<H: FrontEndHost>(&mut self, host: &mut H) {
+        self.cursor.pop();
+        for index in 0..self.music_track_count.max(0) as usize {
+            if let Some(id) = self.music_row_vm_ids.get(index).copied() {
+                if id != 0 {
+                    host.mark_interrupt(id, 1);
+                }
+            }
+        }
+        for id in self.music_comment_vm_ids {
+            if id != 0 {
+                host.mark_interrupt(id, 1);
+            }
+        }
+        host.play_se(FRONT_END_SOUND_CANCEL);
+        self.set_screen_state(3);
+    }
+
+    /// `FrontEndUpdateMusicRoom` (0x431? in `FrontEnd.cpp`).
+    fn update_music_room<H: FrontEndHost>(
+        &mut self,
+        input: &InputBinding,
+        stats: &mut Statistics,
+        host: &mut H,
+    ) {
+        match self.screen_state {
+            0 => {
+                if self.state_timer.current == 1 {
+                    self.cursor.count = 6;
+                    self.cursor.select(0);
+                    let existing = self.vm_ids.get(0x5f).copied().unwrap_or(0);
+                    if existing == 0 || !host.vm_exists(existing) {
+                        self.create_vm(0x5f, host);
+                        self.difficulty_aux_vm_id = host.create_ascii_vm(8, 15);
+                    }
+                    self.create_vm(0x67, host);
+                    let Some(raw) = host.music_file() else {
+                        self.close_music_room(host);
+                        return;
+                    };
+                    let tracks = Self::parse_music_comment(&raw);
+                    let count = tracks.len() as i32;
+                    self.music_paths = tracks.iter().map(|(p, _, _)| p.clone()).collect();
+                    self.music_titles = tracks.iter().map(|(_, t, _)| t.clone()).collect();
+                    self.music_comments = tracks.into_iter().map(|(_, _, c)| c).collect();
+                    self.cursor.count = count;
+                    self.cursor.select(0);
+                    self.music_list_offset = 0;
+                    self.music_track_count = count;
+                    for (line, slot) in self.music_comment_vm_ids.iter_mut().enumerate() {
+                        *slot = host.create_text_vm(line as i32 + 0x27, 15);
+                    }
+                    self.music_comment_line = 0;
+                    self.music_selected_track = 0;
+                    self.music_warning = 0;
+                    self.music_row_vm_ids = [0; 20];
+                }
+                if self.state_timer.current < 10 {
+                    let selected = self.cursor.current;
+                    let mut position = Float3::new(
+                        64.0,
+                        96.0 - self.music_list_offset as f32 * 20.0
+                            + (self.state_timer.current * 40 - 40) as f32,
+                        0.0,
+                    );
+                    let start = (self.state_timer.current * 2 - 2).max(0) as usize;
+                    let end = (self.state_timer.current * 2).max(0) as usize;
+                    for index in start..end {
+                        if index >= self.music_track_count.max(0) as usize {
+                            break;
+                        }
+                        if index >= self.music_row_vm_ids.len() {
+                            break;
+                        }
+                        let id = host.create_front_resource_vm(index as i32 + 0xad);
+                        self.music_row_vm_ids[index] = id;
+                        if id == 0 {
+                            continue;
+                        }
+                        let seen = stats.profile_byte(MUSIC_SEEN_OFFSET + index) != 0;
+                        let title = if seen {
+                            self.music_titles
+                                .get(index)
+                                .cloned()
+                                .unwrap_or_default()
+                        } else {
+                            format!("No.{}  {}", index + 1, "\u{3000}".repeat(10))
+                        };
+                        host.draw_text_left(id, 0x00ff_ffff, &title);
+                        let visible = index >= self.music_list_offset.max(0) as usize
+                            && index < (self.music_list_offset.max(0) + 10) as usize;
+                        host.set_vm_draw_flag2(id, visible);
+                        if selected == index as i32 {
+                            position.x -= 4.0;
+                        }
+                        let initial = host.get_vm_position(id);
+                        host.start_position_interpolation(id, 4, initial, position, 0);
+                        if selected == index as i32 {
+                            position.x += 4.0;
+                        }
+                        position.y += 20.0;
+                        host.mark_interrupt(id, if selected == index as i32 { 2 } else { 3 });
+                    }
+                }
+                if self.state_timer.current >= 10 {
+                    self.set_screen_state(1);
+                }
+            }
+            1 => {
+                self.draw_music_comment(stats, host);
+                if self.state_timer.current > 4 {
+                    self.set_screen_state(2);
+                }
+            }
+            2 => {
+                self.draw_music_comment(stats, host);
+                self.cursor.previous = self.cursor.current;
+                if input.is_repeated(FRONT_END_INPUT_UP) {
+                    self.cursor.move_by(-1);
+                }
+                if input.is_repeated(FRONT_END_INPUT_DOWN) {
+                    self.cursor.move_by(1);
+                }
+                if self.cursor.previous != self.cursor.current {
+                    host.play_se(FRONT_END_SOUND_MOVE);
+                    let selection = self.cursor.current;
+                    if selection < self.music_list_offset {
+                        self.music_list_offset = selection;
+                    } else if selection >= self.music_list_offset + 10 {
+                        self.music_list_offset = selection - 9;
+                    }
+                    let mut position = Float3::new(
+                        64.0,
+                        96.0 - self.music_list_offset as f32 * 20.0,
+                        0.0,
+                    );
+                    for index in 0..self.music_track_count.max(0) as usize {
+                        let Some(id) = self.music_row_vm_ids.get(index).copied() else {
+                            break;
+                        };
+                        if id == 0 {
+                            continue;
+                        }
+                        let visible = index >= self.music_list_offset.max(0) as usize
+                            && index < (self.music_list_offset.max(0) + 10) as usize;
+                        host.set_vm_draw_flag2(id, visible);
+                        if selection == index as i32 {
+                            position.x -= 4.0;
+                        }
+                        let current = host.get_vm_position(id);
+                        if (current.y - position.y).abs() < 40.0 {
+                            host.start_position_interpolation(id, 4, current, position, 0);
+                        } else {
+                            host.set_vm_position(id, position);
+                        }
+                        if selection == index as i32 {
+                            position.x += 4.0;
+                        }
+                        position.y += 20.0;
+                        host.mark_interrupt(id, if selection == index as i32 { 2 } else { 3 });
+                    }
+                    self.music_warning = 0;
+                }
+                if input.pressed & FRONT_END_INPUT_CONFIRM != 0 {
+                    for id in self.music_comment_vm_ids {
+                        if id != 0 {
+                            host.mark_interrupt(id, 3);
+                        }
+                    }
+                    self.music_selected_track = self.cursor.current;
+                    self.music_comment_line = 0;
+                    self.state_timer.set_current(0);
+                    let selected = self.music_selected_track.max(0) as usize;
+                    let seen = stats.profile_byte(MUSIC_SEEN_OFFSET + selected) != 0;
+                    if !seen && self.music_warning == 0 {
+                        if self.supervisor_flags & 0x10 != 0 {
+                            host.queue_sound_command("dummy", 4, 0);
+                        } else {
+                            host.queue_sound_command("dummy", 3, 0);
+                        }
+                        self.music_warning = 1;
+                    } else {
+                        let path = self
+                            .music_paths
+                            .get(selected)
+                            .cloned()
+                            .unwrap_or_default();
+                        host.queue_music_load(&path, 0);
+                        if self.supervisor_flags & 0x10 != 0 {
+                            host.queue_sound_command("dummy", 4, 0);
+                        }
+                        host.queue_sound_command("dummy", 2, 0);
+                        stats.set_profile_byte(MUSIC_SEEN_OFFSET, 1);
+                        self.music_warning = 0;
+                    }
+                } else if input.pressed & FRONT_END_INPUT_CANCEL != 0 {
+                    self.close_music_room(host);
+                }
+            }
+            3 => {
+                if self.state_timer.current >= 10 {
+                    self.delete_vm(0x67, host);
+                    self.mark_vm_interrupt(0x5a, 8, host);
+                    self.mark_vm_interrupt(0x5b, 8, host);
+                    self.delete_vm(0x5f, host);
+                    if self.difficulty_aux_vm_id != 0 {
+                        host.mark_interrupt(self.difficulty_aux_vm_id, 1);
+                    }
+                    self.set_screen(FrontEndScreen::MainMenuReturn);
+                    host.queue_music_load("bgm/th10_02.wav", 0);
+                    host.queue_music_play(0, 0);
+                    self.cursor.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn select_practice_stage_cursor(cursor: &mut FrontEndCursor, index: i32) {
         if cursor.count != 0 {
             cursor.current = if index >= cursor.count {
@@ -2423,6 +3111,15 @@ mod tests {
         timestamp: i32,
         saved_replay: Option<(String, String)>,
         destroyed_replay: i32,
+        centered_texts: Vec<(u32, u32, String)>,
+        secret_updates: i32,
+        text_left: Vec<(u32, u32, String)>,
+        queue_commands: Vec<(String, i32, i32)>,
+        music_data: Option<Vec<u8>>,
+        music_loaded: Vec<String>,
+        music_played: Vec<(i32, i32)>,
+        vm_positions: std::collections::HashMap<u32, Float3>,
+        flag2: Vec<(u32, bool)>,
     }
 
     impl MockHost {
@@ -2442,7 +3139,9 @@ mod tests {
         fn start_title_music(&mut self) {
             self.bgm_started = true;
         }
-        fn queue_sound_command(&mut self, _cmd: &str, _op: i32, _arg: i32) {}
+        fn queue_sound_command(&mut self, cmd: &str, op: i32, arg: i32) {
+            self.queue_commands.push((cmd.to_owned(), op, arg));
+        }
         fn apply_volumes(&mut self, bgm: i32, sfx: i32) {
             self.volumes = Some((bgm, sfx));
         }
@@ -2528,6 +3227,49 @@ mod tests {
         }
         fn destroy_active_replay(&mut self) {
             self.destroyed_replay += 1;
+        }
+        fn create_text_vm(&mut self, script_index: i32, _layer: u32) -> u32 {
+            self.add_vm(-300 - script_index)
+        }
+        fn create_front_resource_vm(&mut self, script_index: i32) -> u32 {
+            self.add_vm(script_index)
+        }
+        fn draw_text_centered(&mut self, vm_id: u32, color: u32, text: &str) {
+            self.centered_texts.push((vm_id, color, text.to_owned()));
+        }
+        fn update_practice_secret(&mut self, _pressed_any_start: bool) {
+            self.secret_updates += 1;
+        }
+        fn draw_text_left(&mut self, vm_id: u32, color: u32, text: &str) {
+            self.text_left.push((vm_id, color, text.to_owned()));
+        }
+        fn music_file(&mut self) -> Option<Vec<u8>> {
+            self.music_data.clone()
+        }
+        fn queue_music_load(&mut self, path: &str, _slot: i32) {
+            self.music_loaded.push(path.to_owned());
+        }
+        fn queue_music_play(&mut self, slot: i32, track: i32) {
+            self.music_played.push((slot, track));
+        }
+        fn get_vm_position(&self, vm_id: u32) -> Float3 {
+            self.vm_positions.get(&vm_id).copied().unwrap_or(Float3::ZERO)
+        }
+        fn set_vm_position(&mut self, vm_id: u32, position: Float3) {
+            self.vm_positions.insert(vm_id, position);
+        }
+        fn set_vm_draw_flag2(&mut self, vm_id: u32, enabled: bool) {
+            self.flag2.push((vm_id, enabled));
+        }
+        fn start_position_interpolation(
+            &mut self,
+            vm_id: u32,
+            _duration: i32,
+            _initial: Float3,
+            final_position: Float3,
+            _mode: i32,
+        ) {
+            self.vm_positions.insert(vm_id, final_position);
         }
     }
 
@@ -2975,5 +3717,125 @@ mod tests {
         }
         assert_eq!(fe.screen, FrontEndScreen::MainMenuReturn);
         assert_eq!(host.destroyed_replay, 1);
+    }
+
+    #[test]
+    fn practice_screen_navigates_pages_and_refreshes_spell_rows() {
+        let mut host = MockHost::default();
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        // Give the catalog a couple of attempts so rows show captured entries.
+        stats.records[6].spell_history[2].attempts = 3;
+        stats.records[6].spell_history[2].name[..4].copy_from_slice(b"Test");
+        stats.records[1].spell_history[2].captures = 1;
+        stats.records[1].spell_history[2].attempts = 3;
+        let mut cfg = Config::default();
+        let mut fe = FrontEndController::new();
+        fe.set_screen(FrontEndScreen::Practice);
+        fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 1);
+        assert_eq!(fe.cursor.count, 6);
+        assert_eq!(fe.practice_difficulty_cursor.current, 1);
+        assert_eq!(fe.practice_difficulty_cursor.count, 5);
+        assert_eq!(fe.practice_difficulty_cursor.wraps, 1);
+        assert_eq!(fe.practice_page_cursor.current, 0);
+        assert_eq!(fe.practice_page_cursor.wraps, 1);
+        assert_eq!(fe.practice_page_cursor.count, 4); // 24 Normal + 9 / 10 + 1
+        for _ in 0..7 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen_state, 2);
+        // Move difficulty up to Easy, page count updates.
+        fe.update(&press(FRONT_END_INPUT_UP), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.practice_difficulty_cursor.current, 0);
+        assert_eq!(fe.practice_page_cursor.count, 4); // 23 Easy + 9 / 10 + 1
+        // Move cursor right and confirm page 0 -> creates row VMs and moves to page 1.
+        fe.update(&press(FRONT_END_INPUT_RIGHT), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.cursor.current, 1);
+        let rows = fe.draw_practice_rows(&stats);
+        assert!(rows.iter().any(|r| r.text.contains("Stage -") || r.text.contains("Stage ")));
+        assert!(rows.iter().any(|r| r.text.contains("    ")));
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.practice_page_cursor.current, 1);
+        assert!(fe.practice_row_vm_ids.iter().all(|id| *id != 0));
+        assert!(!host.centered_texts.is_empty());
+        assert!(host
+            .centered_texts
+            .iter()
+            .any(|(_, color, t)| *color == 0x00ff_ff80 && t.starts_with("No.  3 Test")));
+        let rows = fe.draw_practice_rows(&stats);
+        assert_eq!(rows.len(), 3);
+        // Cancel begins closing; after 6 frames returns to main menu.
+        fe.update(&press(FRONT_END_INPUT_CANCEL), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 4);
+        for _ in 0..6 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen, FrontEndScreen::MainMenuReturn);
+    }
+
+    #[test]
+    fn music_room_parses_comments_warns_locked_track_and_plays() {
+        let mut raw = Vec::new();
+        for (index, title) in ["Title One", "Title Two"].iter().enumerate() {
+            raw.extend_from_slice(format!("@bgm/th10_{:02}.wav\r\n", index + 1).as_bytes());
+            raw.extend_from_slice(title.as_bytes());
+            raw.extend_from_slice(b"\r\n");
+            for line in 1..=8 {
+                raw.extend_from_slice(format!("comment {index}-{line}\r\n").as_bytes());
+            }
+        }
+        let mut host = MockHost {
+            music_data: Some(raw),
+            ..MockHost::default()
+        };
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut cfg = Config::default();
+        let mut fe = FrontEndController::new();
+        fe.set_screen(FrontEndScreen::MusicRoom);
+        fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.music_track_count, 2);
+        assert_eq!(fe.music_paths[0], "bgm/th10_01.wav");
+        assert_eq!(fe.music_titles[1], "Title Two");
+        assert_eq!(fe.music_comments[1][7], "comment 1-8");
+        assert_eq!(fe.cursor.count, 2);
+        assert!(fe.music_comment_vm_ids.iter().all(|id| *id != 0));
+        for _ in 0..10 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen_state, 1);
+        for _ in 0..6 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen_state, 2);
+        assert!(fe.music_row_vm_ids[0] != 0);
+        assert!(host.text_left.iter().any(|(_, _, t)| t.starts_with("No.1")));
+        // First confirm on an unseen track shows the warning instead of playing.
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.music_warning, 1);
+        assert_eq!(host.music_loaded.len(), 0);
+        assert!(host.queue_commands.iter().any(|(c, op, _)| c == "dummy" && *op == 3));
+        // Comment rows draw warning lines while warning is active.
+        for _ in 0..17 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert!(host
+            .text_left
+            .iter()
+            .any(|(_, color, t)| *color == 0x0080_80ff && t.contains("選択した曲")));
+        // Second confirm plays and marks the profile byte.
+        fe.update(&press(FRONT_END_INPUT_CONFIRM), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.music_warning, 0);
+        assert_eq!(host.music_loaded, vec!["bgm/th10_01.wav".to_owned()]);
+        assert_eq!(stats.profile_byte(MUSIC_SEEN_OFFSET), 1);
+        // Cancel closes the room and restores title music.
+        fe.update(&press(FRONT_END_INPUT_CANCEL), &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen_state, 3);
+        for _ in 0..10 {
+            fe.update(&idle(), &mut stats, &mut cfg, &mut host);
+        }
+        assert_eq!(fe.screen, FrontEndScreen::MainMenuReturn);
+        assert!(host.music_loaded.iter().any(|p| p == "bgm/th10_02.wav"));
+        assert!(host.music_played.contains(&(0, 0)));
     }
 }

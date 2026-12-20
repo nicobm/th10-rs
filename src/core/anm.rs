@@ -405,6 +405,9 @@ pub struct AnmVm {
     pub loaded_sprite: Option<FlatSprite>,
     pub glyph_width: u8,
     pub glyph_height: u8,
+    pub drawn_text: Option<String>,
+    pub drawn_text_color: u32,
+    pub drawn_text_align: u8,
     pub script_data: Arc<Vec<u8>>,
     pub generated_vertex_count: i32,
     pub generated_vertices: Vec<Vertex>,
@@ -470,6 +473,9 @@ impl Default for AnmVm {
             loaded_sprite: None,
             glyph_width: 0x10,
             glyph_height: 0x10,
+            drawn_text: None,
+            drawn_text_color: 0xffff_ffff,
+            drawn_text_align: 0,
             script_data: Arc::new(Vec::new()),
             generated_vertex_count: 0,
             generated_vertices: Vec::new(),
@@ -911,6 +917,31 @@ impl AnmManager {
             }
         }
         0
+    }
+
+    pub fn set_vm_text_by_id(&mut self, id: u32, color: u32, text: &str, align: u8) -> bool {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return false;
+        };
+        let text: String = text.chars().take(127).collect();
+        let vm = &mut self.vms[slot].vm;
+        vm.drawn_text = Some(text);
+        vm.drawn_text_color = color;
+        vm.drawn_text_align = align;
+        vm.flags |= F_DRAW_ENABLED;
+        true
+    }
+
+    pub fn draw_text_left_vm(&mut self, id: u32, color: u32, text: &str) -> bool {
+        self.set_vm_text_by_id(id, color, text, 1)
+    }
+
+    pub fn draw_text_centered_vm(&mut self, id: u32, color: u32, text: &str) -> bool {
+        self.set_vm_text_by_id(id, color, text, 0)
+    }
+
+    pub fn draw_text_right_vm(&mut self, id: u32, color: u32, text: &str) -> bool {
+        self.set_vm_text_by_id(id, color, text, 2)
     }
 
     pub fn set_vm_sprite_by_id(&mut self, id: u32, sprite_index: i32) -> bool {
@@ -2493,10 +2524,51 @@ impl AnmManager {
         }
     }
 
-    pub fn draw_vm(&mut self, vm: &mut AnmVm, rec: &mut Recorder) {
-        if !vm.visible() || !vm.draw_enabled() || vm.primary_color.a == 0 {
+    fn draw_vm_text_overlay(&self, vm: &AnmVm, rec: &mut Recorder) {
+        let Some(text) = vm.drawn_text.as_deref() else {
+            return;
+        };
+        if text.is_empty() {
             return;
         }
+        let cx = vm.position.x
+            + vm.position_offset.x
+            + vm.alternate_position.x
+            + self.screen_shake_x;
+        let cy = vm.position.y
+            + vm.position_offset.y
+            + vm.alternate_position.y
+            + self.screen_shake_y;
+        let scale = vm.scale_y.max(0.01);
+        let glyph_w = if vm.glyph_width == 0 {
+            16.0
+        } else {
+            f32::from(vm.glyph_width)
+        };
+        let width = text.chars().count() as f32 * glyph_w * vm.scale_x;
+        let x = match vm.drawn_text_align {
+            1 => cx,
+            2 => cx - width,
+            _ => cx - width * 0.5,
+        };
+        let y = cy - 8.0 * vm.scale_y;
+        let raw = vm.drawn_text_color;
+        let rgb = raw & 0x00ff_ffff;
+        let alpha = if raw >> 24 == 0 { 0xff } else { raw >> 24 };
+        let env_alpha = u32::from(vm.primary_color.a);
+        let alpha = (alpha * env_alpha / 255).min(255);
+        let color = Color::from_argb((alpha << 24) | rgb);
+        rec.draw_text(x, y, text.to_owned(), color.to_bgra_bytes(), scale);
+    }
+
+    pub fn draw_vm(&mut self, vm: &mut AnmVm, rec: &mut Recorder) {
+        if !vm.visible() || !vm.draw_enabled() {
+            return;
+        }
+        if vm.primary_color.a == 0 {
+            return;
+        }
+        self.draw_vm_text_overlay(vm, rec);
         if vm.loaded_sprite.is_none() {
             return;
         }

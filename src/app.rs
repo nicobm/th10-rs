@@ -254,6 +254,7 @@ struct RuntimeHost<'a> {
     title_loaded: Option<LoadedId>,
     title_v_loaded: Option<LoadedId>,
     ascii_loaded: Option<LoadedId>,
+    text_loaded: Option<LoadedId>,
 }
 
 impl FrontEndHost for RuntimeHost<'_> {
@@ -391,6 +392,83 @@ impl FrontEndHost for RuntimeHost<'_> {
             header.difficulty
         );
     }
+
+    fn create_text_vm(&mut self, script_index: i32, layer: u32) -> u32 {
+        self.text_loaded.map_or(0, |loaded| {
+            self.anm.create_vm_variant0(loaded, script_index, layer)
+        })
+    }
+
+    fn create_front_resource_vm(&mut self, script_index: i32) -> u32 {
+        self.create_vm(script_index)
+    }
+
+    fn draw_text_left(&mut self, vm_id: u32, color: u32, text: &str) {
+        self.anm.draw_text_left_vm(vm_id, color, text);
+    }
+
+    fn draw_text_centered(&mut self, vm_id: u32, color: u32, text: &str) {
+        self.anm.draw_text_centered_vm(vm_id, color, text);
+    }
+
+    fn set_vm_draw_flag2(&mut self, vm_id: u32, enabled: bool) {
+        if enabled {
+            self.anm.set_vm_flag2(vm_id);
+        } else {
+            self.anm.clear_vm_flag2(vm_id);
+        }
+    }
+
+    fn start_position_interpolation(
+        &mut self,
+        vm_id: u32,
+        duration: i32,
+        initial: crate::core::types::Float3,
+        final_position: crate::core::types::Float3,
+        mode: i32,
+    ) {
+        if let Some(slot) = self.anm.find_vm_slot(vm_id) {
+            let vm = &mut self.anm.vms[slot].vm;
+            vm.position_interpolation.duration = duration;
+            vm.position_interpolation.initial_tangent = crate::core::types::Float3::ZERO;
+            vm.position_interpolation.final_tangent = crate::core::types::Float3::ZERO;
+            vm.position_interpolation.mode = mode;
+            vm.position_interpolation.initial = initial;
+            vm.position_interpolation.final_value = final_position;
+            vm.position_interpolation.timer.set_current(0);
+        }
+    }
+
+    fn get_vm_position(&self, vm_id: u32) -> crate::core::types::Float3 {
+        self.anm
+            .find_vm_slot(vm_id)
+            .map_or(crate::core::types::Float3::ZERO, |slot| self.anm.vms[slot].vm.position)
+    }
+
+    fn set_vm_position(&mut self, vm_id: u32, position: crate::core::types::Float3) {
+        if let Some(slot) = self.anm.find_vm_slot(vm_id) {
+            self.anm.vms[slot].vm.position = position;
+        }
+    }
+
+    fn music_file(&mut self) -> Option<Vec<u8>> {
+        self.source
+            .read("musiccmt.txt")
+            .or_else(|| self.source.read_disk("musiccmt.txt"))
+    }
+
+    fn queue_music_load(&mut self, path: &str, _slot: i32) {
+        let mut name = path.to_owned();
+        if let Some(dot) = name.rfind('.') {
+            name.truncate(dot + 1);
+            name.push_str("wav");
+        } else {
+            name.push_str(".wav");
+        }
+        self.audio.play_bgm_name(&name);
+    }
+
+    fn queue_music_play(&mut self, _slot: i32, _track: i32) {}
 }
 
 
@@ -1286,6 +1364,7 @@ impl Running {
                     title_loaded,
                     title_v_loaded,
                     ascii_loaded,
+                    text_loaded,
                     game_requested,
                     quit,
                     ..
@@ -1297,6 +1376,7 @@ impl Running {
                     title_loaded: *title_loaded,
                     title_v_loaded: *title_v_loaded,
                     ascii_loaded: *ascii_loaded,
+                    text_loaded: *text_loaded,
                 };
                 frontend.update(input, stats, cfg, &mut host);
                 if let Some(mode) = frontend.take_mode_request() {
@@ -1401,13 +1481,16 @@ impl Running {
                 self.frontend.screen,
                 crate::core::frontend::FrontEndScreen::Replay
                     | crate::core::frontend::FrontEndScreen::ReplaySave
+                    | crate::core::frontend::FrontEndScreen::Practice
             ) {
-                let rows = if self.frontend.screen
-                    == crate::core::frontend::FrontEndScreen::Replay
-                {
-                    self.frontend.draw_replay_rows()
-                } else {
-                    self.frontend.draw_replay_save_rows()
+                let rows = match self.frontend.screen {
+                    crate::core::frontend::FrontEndScreen::Replay => {
+                        self.frontend.draw_replay_rows()
+                    }
+                    crate::core::frontend::FrontEndScreen::ReplaySave => {
+                        self.frontend.draw_replay_save_rows()
+                    }
+                    _ => self.frontend.draw_practice_rows(&self.stats),
                 };
                 for row in rows {
                     self.ascii_manager.color = row.color;

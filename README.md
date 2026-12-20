@@ -90,6 +90,15 @@ text VMs with scale-in interpolation, proximity alpha fading tracks the player,
 death cautions and automatic entries are recorded, and hint mode 2 exports the
 regenerated auto hint file on exit.
 
+Front-end practice and music-room screens are translated as well: practice
+mode tracks difficulty/page/shot cursors, paginates the 110 spell-history
+records per difficulty, builds the 10 text-row VMs, draws score-table/session
+summary rows and unlocks practice records through the hidden key sequence hook;
+the music room parses `musiccmt.txt`, creates animated track rows and 8 comment
+VMs per track, shows locked-track warnings, handles confirmation double-press
+before playing, and restores title music on close. ANM VMs can now carry
+left/centered/right text overlays rasterized by the renderer.
+
 Front-end replay and replay-save screens are translated: replay slot loading
 (25 slots plus `replay/th10_ud????.rpy` extras), file selection with header
 metadata rows, stage selection with availability masking and per-stage score
@@ -156,7 +165,8 @@ Translated so far:
   `TransitionManager` (fade/pulse/dim/shake effect kinds, priority draw
   ordering, shake RNG and app screen-shake publication), and
   `FrontEndController` (cursor, main menu, options, key config,
-  difficulty/character/shot type/stage selection, score profile helpers).
+  difficulty/character/shot type/stage selection, score profile helpers, practice mode/pagination/spell rows, music room
+  track parsing/rows/comments/locked warning/unlock hook)..
 - **Platform** — Wayland-only `winit` window/input (starts borderless
   fullscreen; windowed mode restores 1024×768), `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
