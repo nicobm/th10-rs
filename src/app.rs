@@ -582,6 +582,24 @@ impl Running {
         let mut hud = Hud::new(self.front_loaded, self.ascii_loaded);
         hud.stage = stage_index;
 
+        if let Some(existing) = self.anm.loaded_slots.get(28).and_then(|slot| *slot) {
+            self.anm.release_anm(28);
+            let _ = existing;
+        }
+        let mut stage_ui_loaded = None;
+        if let Some(raw_logo) = self.source.read(descriptor.logo_anm_path) {
+            match self.anm.load_anm(
+                &mut self.recorder,
+                28,
+                descriptor.logo_anm_path,
+                raw_logo,
+                |ext| self.source.read_disk(ext).or_else(|| self.source.read(ext)),
+            ) {
+                Ok(id) => stage_ui_loaded = Some(id),
+                Err(e) => log::warn!("{}: {e}", descriptor.logo_anm_path),
+            }
+        }
+        hud.stage_ui_anm = stage_ui_loaded;
         let mut manager = GameManager::new(0, stage_index);
         manager.finish_initialize(true);
         log::info!(

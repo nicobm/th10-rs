@@ -47,6 +47,8 @@ pub const HUD_EXTRA_EXTEND_SCORES: [i32; 3] = [
 pub struct Hud {
     pub front_anm: Option<usize>,
     pub ascii_anm: Option<usize>,
+    pub stage_ui_anm: Option<usize>,
+    pub reset_vm_ids: Vec<u32>,
     pub stage: i32,
     pub message_state: i32,
     pub high_score_vms: [AnmVm; 10],
@@ -98,6 +100,8 @@ impl Hud {
         Self {
             front_anm,
             ascii_anm,
+            stage_ui_anm: None,
+            reset_vm_ids: Vec::new(),
             stage: 1,
             message_state: 0,
             high_score_vms: std::array::from_fn(|_| AnmVm::default()),
@@ -195,6 +199,13 @@ impl Hud {
             *vm = AnmVm::default();
         }
         self.spell_effect_position = Float3::ZERO;
+        for id in &mut self.reset_vm_ids {
+            if *id != 0 {
+                anm.mark_for_deletion(*id);
+                *id = 0;
+            }
+        }
+        self.reset_vm_ids.clear();
         self.spell_panel_visible = false;
         self.spell_countdown_visible = false;
         if self.boss_gauge_vm_id != 0 {
@@ -244,6 +255,20 @@ impl Hud {
                 *vm = AnmVm::default();
                 anm.load_script_ref(vm, loaded, HUD_LIFE_SCRIPT_BASE + i as i32);
             }
+            for script in [0, 1] {
+                let id = anm.create_vm_variant0(loaded, script, 15);
+                if id != 0 {
+                    self.reset_vm_ids.push(id);
+                }
+            }
+            let starting_stage = self.stage;
+            for base in [0x66, 0x6b] {
+                let id = anm.create_vm_variant0(loaded, base + starting_stage, 15);
+                if id != 0 {
+                    anm.set_pending_interrupt(id, 3);
+                    self.reset_vm_ids.push(id);
+                }
+            }
             for (i, vm) in self.power_vms.iter_mut().enumerate() {
                 *vm = AnmVm::default();
                 anm.load_script_ref(vm, loaded, HUD_POWER_SCRIPT_BASE + i as i32);
@@ -255,6 +280,14 @@ impl Hud {
                     loaded,
                     HUD_FAITH_COUNTER_SCRIPT_BASE + i as i32,
                 );
+            }
+        }
+        if let Some(loaded) = self.stage_ui_anm {
+            for script in [0, 1] {
+                let id = anm.create_vm_variant0(loaded, script, 15);
+                if id != 0 {
+                    self.reset_vm_ids.push(id);
+                }
             }
         }
         self.set_lives_display_count(game_state.lives);

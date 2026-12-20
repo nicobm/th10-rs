@@ -109,6 +109,8 @@ texture table entries and caches linear and point-filter bind groups.
   digits, advances spell-countdown HUD state from enemy callback seconds and
   updates the boss gauge/marker from `EnemyManager::boss_state` and ECL gauge
   markers (gauge segments and bar are manager VMs/draw rectangles on layer 15).
+  Hud reset also creates the GuiView reset/caption VMs (front scripts 0/1 and
+  stage logo slot-28 scripts 0/1 plus stage-title caption scripts).
   Spell starts also create the ascii panel frames, bullet panel/effect VMs,
   child duration values and stage-specific animation VMs; spell-panel effects
   smooth toward the boss position and stop on SpellEnd.

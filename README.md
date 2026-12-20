@@ -78,8 +78,10 @@ text-string queues plus ascii.anm glyph rendering are available for HUD and
 menu text. Spell panel graphics are wired as well: ascii panel frames, bullet
 panel/effect VMs, duration propagation to child VMs, stage-specific panel and
 stage VMs, and managed effect position smoothing accompany the numeric
-score/count panel. Spell-name text drawing, GUI message/caption VMs, Ending
-and Result state machines, plus the remaining front-end screens
+score/count panel. Stage logo/UI captions are loaded into ANM slot 28 and
+their reset/caption VMs are created with the HUD reset. Spell-name text
+drawing, GUI message/dialogue VMs, Ending and Result state machines, plus the
+remaining front-end screens
 (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
 translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
