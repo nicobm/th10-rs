@@ -1155,6 +1155,25 @@ impl BulletManager {
         }
     }
 
+    /// Player respawn/state-0 sweep: cancel active bullets whose
+    /// `cancelBehavior` is zero via `EnemyCancelBulletRecord`.
+    pub fn cancel_all_bullets_for_respawn(&mut self, anm: &mut AnmManager, player: &mut Player) {
+        let bullet_anm = self.bullet_anm;
+        let events = &mut self.events;
+        let mut ctx = BulletCtx {
+            anm,
+            player,
+            bullet_anm,
+            events,
+        };
+        for bullet in self.bullets.iter_mut().take(BULLET_POOL_SIZE) {
+            if bullet.state == 0 || bullet.state == 3 || bullet.cancel_behavior != 0 {
+                continue;
+            }
+            cancel_bullet_record(bullet, &mut ctx);
+        }
+    }
+
     /// `EnemyCancelManagerView::CancelBulletPattern`.
     pub fn cancel_bullet_pattern(
         &mut self,

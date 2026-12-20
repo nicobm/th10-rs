@@ -28,7 +28,7 @@ the C++ files translated so far and the remaining subsystems.
 | `core/game_state.rs` | `GameScoreState.hpp`, `GuiScoreDisplay.cpp`, `ItemManager.cpp`, `SupervisorModes.cpp` | Score/faith/power/lives/rank/timer state and methods; aliases `g_ReplayCharacter`/`g_ReplayShotType`/`g_ReplayDifficulty` |
 | `core/frontend.rs` | `FrontEnd.cpp`, `FrontEndLaunch.cpp`, `FrontEnd.hpp`, `FrontEndLifecycle.cpp` | Cursor (`0xd8` layout), main menu/title flow, options/volume display, key config swap/commit, difficulty/character/shot type/stage selection, mode requests, host trait for ANM/audio |
 | `core/game_manager.rs` | `GameManager.cpp`, `GameManager.hpp`, `GameStageDescriptor.hpp`, `SupervisorModes.cpp` route table | Mode flags, stage timer, reset/menu-transition/fail paths, frame counters, faith-decay gate, stage descriptor table (`stage01`–`stage07`, music/ECL paths) via host trait |
-| `core/player.rs` | `Player.cpp`, `Player.hpp`, `PlayerShotTracking.cpp`, `PlayerCollision.cpp` | `PlayerInitialize` state, `.sht` speed table math, 8-way movement/focus mode/clamping, option history + offsets + focus interpolation, Reimu/Marisa option rebuild (primary/secondary VMs), `PlayerEmitShotRows`/`SpawnShot`/`PlayerUpdateShots`, shot motion snapping, input shot cadence, draw VM and option/shot VM placement, `CalculateDamageToTarget` shot hit transition/scoring, direct `CheckPlayerCollision`/`PlayerHandleCollisionHit` state-4 entry |
+| `core/player.rs` | `Player.cpp`, `Player.hpp`, `PlayerShotTracking.cpp`, `PlayerCollision.cpp` | `PlayerInitialize` state, `.sht` speed table math, 8-way movement/focus mode/clamping, option history + offsets + focus interpolation, Reimu/Marisa option rebuild (primary/secondary VMs), `PlayerEmitShotRows`/`SpawnShot`/`PlayerUpdateShots`, shot motion snapping, input shot cadence, draw VM and option/shot VM placement, shot spawn/update callbacks (acquire target, track enemy, set option origin), `CalculateDamageToTarget` shot + field-effect-row damage/scoring, direct `CheckPlayerCollision`/`PlayerHandleCollisionHit`, state 4 death timer → state 2 power loss/items → state 0 respawn rise → state 1 recovery, respawn bullet-cancel events and game-over request |
 | `core/enemy.rs` | `Enemy.cpp`, `EnemyEclDispatcher.cpp`, `EnemyMotion.cpp`, `EnemyCallback.cpp` | `EnemyManager` spawn/update/destruction/clear, enemy runtime motion + position/scalar interpolations, visibility culling/bounds/facing animation, damage/callback threshold resolution, death finalize + item scatter RNG/events, full 0x100–0x1B4 ECL dispatcher (create/animation/motion/shooters/drops/life/boss-spell/rank/difficulty/laser events), managed VM creation and drawing setup |
 | `core/bullet.rs` | `BulletManager.cpp`, `BulletRuntime.cpp`, `BulletTransform.cpp`, `BulletLifecycle.cpp`, `BulletCancelArea.cpp`, `BulletDraw.cpp` | 2000-bullet rotating pool + sentinel, `SpawnBulletPattern`/`SpawnSingleBullet` aim modes and RNG, 18-record transform program (decelerate/accelerate/direction changes/bounce/wrap/wait/homing/child patterns/despawn/jump), player collision, cull/wrap updates, cancel-record/area/pattern with palettes and item events, bucket drawing |
 | `core/item.rs` | `ItemManager.cpp`, `ItemManagerUpdate.cpp`, `ItemManager.hpp` | 150 normal items + 2048 delayed kind-8 ring, clamped spawning and VM scripts, gravity/attraction/collection-box states, focused/unfocused pickup bounds, all pickup kinds (power/point/faith/life), power-item conversion, pickup/power/sound events and item sprite drawing |
@@ -55,11 +55,13 @@ Priority order for continuing the port:
    AsciiManager stage score drawing, idle demo playback, controller-button
    capture for key config, and the full supervisor mode counter paths.
 3. **Player remaining** (`Player.cpp`, `PlayerCollision.cpp`,
-   `PlayerShotTracking.cpp`, `PlayerHudStartSpell.cpp`): movement, focus,
-   option placement, `.sht` shot emission/update and target-damage/collision
-   queries are translated and drawn. Still pending: shot-update/callback
-   tables, player death/bomb state transitions (states 0/2/3/4), effect rows,
-   auxiliary gates, HUD power/option animations and spell declarations.
+   `PlayerShotTracking.cpp`, `PlayerHudStartSpell.cpp`,
+   `ScriptViewerBomb*.cpp`): movement, focus, option placement, `.sht` shot
+   emission/update, shot callbacks, field-effect rows, hit/death/respawn
+   states and target-damage/collision queries are translated. Still pending:
+   bomb controller (`ScriptViewerBombOwnerView` / power-transition input
+   branch), auxiliary gates, HUD power/option animations and spell
+   declarations.
 4. **Enemy + ECL dispatcher** (`Enemy.cpp`, `EnemyEclDispatcher.cpp`,
    `EnemyMotion.cpp`, `EnemyCallback.cpp`, `EnemyLaser*.cpp`): the manager,
    runtime, operands and 0x100..0x1B4 dispatcher are translated; bullet

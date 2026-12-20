@@ -620,12 +620,33 @@ impl EnemyManager {
         }
     }
 
+    /// `EnemyGameStateView::InvalidateSpellBonus` (0x409?): clear the active
+    /// spell bonus once the spell declaration has lasted 60 frames.
+    pub fn invalidate_spell_bonus(&mut self) {
+        if self.globals.spell_timer.current < 60 {
+            return;
+        }
+        self.globals.current_spell_bonus = 0;
+        self.globals.flags_378c &= !2;
+    }
+
     pub fn has_boss(&self) -> bool {
         self.special_enemy_slots[0].is_some()
     }
 
     pub fn primary_resource(&self) -> Option<LoadedId> {
         self.resources.first().copied().flatten()
+    }
+
+    /// Immutable enemy snapshot for player-shot tracking callbacks.
+    pub fn enemy_state(&self, id: u64) -> Option<(Float3, u32)> {
+        if id == 0 {
+            return None;
+        }
+        self.enemies
+            .iter()
+            .find(|enemy| enemy.id == id)
+            .map(|enemy| (enemy.world_motion.position, enemy.flags))
     }
 
     fn difficulty_mask(&self, world: &EnemyWorld<'_>) -> u8 {
@@ -711,7 +732,7 @@ impl EnemyManager {
             };
             if self.enemies[index].flags & 0x20000 != 0 {
                 let mut enemy = self.enemies.remove(index);
-                cleanup_enemy(&mut enemy, self, world.anm);
+                cleanup_enemy(&mut enemy, self, world.anm, world.player);
                 continue;
             }
             let mut enemy = std::mem::take(&mut self.enemies[index]);
@@ -719,7 +740,7 @@ impl EnemyManager {
             self.enemies[index] = enemy;
             if result != 0 {
                 let mut enemy = self.enemies.remove(index);
-                cleanup_enemy(&mut enemy, self, world.anm);
+                cleanup_enemy(&mut enemy, self, world.anm, world.player);
             } else if let Some(enemy) = self.enemies.get_mut(index) {
                 enemy.flags &= !ENEMY_FLAG_UNUSED_400;
             }
@@ -746,7 +767,22 @@ impl EnemyManager {
     }
 }
 
-fn cleanup_enemy(enemy: &mut Enemy, manager: &mut EnemyManager, anm: &mut AnmManager) {
+fn cleanup_enemy(
+    enemy: &mut Enemy,
+    manager: &mut EnemyManager,
+    anm: &mut AnmManager,
+    player: &mut Player,
+) {
+    if player.tracked_enemy == Some(enemy.id) {
+        player.tracked_enemy = None;
+        player.tracked_enemy_valid = false;
+        player.tracked_enemy_x = 0.0;
+    }
+    for shot in &mut player.shots {
+        if shot.tracked_enemy == Some(enemy.id) {
+            shot.tracked_enemy = None;
+        }
+    }
     if enemy.flags & ENEMY_FLAG_BOSS != 0 {
         let slot = enemy.manager_slot;
         if slot >= 0 && (slot as usize) < manager.special_enemy_slots.len() {
@@ -1154,6 +1190,8 @@ fn enemy_runtime_update(
         Some(tracked_id) => {
             if manager.enemy_position(tracked_id, enemy).is_none() {
                 world.player.tracked_enemy = None;
+                world.player.tracked_enemy_valid = false;
+                world.player.tracked_enemy_x = 0.0;
             }
         }
     }
@@ -1178,6 +1216,7 @@ fn enemy_runtime_update(
             }
             world.player.tracked_enemy = Some(enemy.id);
             world.player.tracked_enemy_valid = true;
+            world.player.tracked_enemy_x = enemy.world_motion.position.x;
         }
     }
 

@@ -94,3 +94,7 @@ texture table entries and caches linear and point-filter bind groups.
 - `ItemManager` keeps the original 150 normal + 2048 delayed ring layout and
   emits ordered HUD/sound events for popups, power display and pickups while
   the GUI layer is still being translated.
+- Player death/respawn and shot/field-effect interactions publish ordered
+  `PlayerEvent`s (item bursts, bullet cancellation requests, spell-bonus
+  invalidation, sound cues, game-over); the app forwards them to the item and
+  bullet managers before the enemy update of the same frame.

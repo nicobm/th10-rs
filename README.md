@@ -45,10 +45,12 @@ opcodes, wrap/bounce/homing/cull updates, player collision, cancellation and
 bullet ANM rendering all run in the playfield. The item manager now consumes
 enemy and bullet drop events: point/power/faith/life items, delayed kind-8
 items, gravity/attraction, focused/unfocused collection boxes, pickup rewards
-and item VM rendering are active. Lasers, Gui popups/HUD, player death/bomb
-transitions, Ending and Result state machines, plus the remaining front-end
-screens (Replay, Practice, Music Room, Score Entry, Replay Save), are the next
-translation phase. Without title ANMs the app keeps a diagnostic
+and item VM rendering are active. The player combat state machine now covers
+hit/death transitions, respawn rise/state 0, invulnerability timers, field
+effect rows, shot tracking/option-origin callbacks and death item bursts.
+Lasers, the bomb controller, Gui popups/HUD, Ending and Result state machines,
+plus the remaining front-end screens (Replay, Practice, Music Room, Score
+Entry, Replay Save), are the next translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
 mapping against the C++ source.
 
@@ -65,8 +67,9 @@ Translated so far:
   calls, jumps, math/comparisons/trig), stage script/camera/fog runtime,
   `GameScoreState` (faith/power/lives/rank/timer), `GameManager` (stage
   descriptor table, stage timer/flags, reset and mode transition hooks),
-  `Player` (movement/focus, option history, `.sht` shot emission/update and
-  target damage/collision queries), `EnemyManager`/enemy ECL host (spawns,
+  `Player` (movement/focus, option history, `.sht` shot emission/update,
+  callbacks, field-effect rows, hit/death/respawn states and target
+  damage/collision queries), `EnemyManager`/enemy ECL host (spawns,
   motion/interpolation, callbacks, patterns/drops/boss-spell dispatcher),
   `BulletManager` (pool, spawn patterns, transform program, collisions,
   cancellation and draw buckets), `ItemManager` (150 normal + 2048 delayed

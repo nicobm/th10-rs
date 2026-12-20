@@ -26,7 +26,7 @@ use crate::core::game_manager::{
 };
 use crate::core::enemy::{EnemyEvent, EnemyManager, EnemyWorld, load_ecl_database};
 use crate::core::input::{PAUSE, poll_input_frame};
-use crate::core::player::Player;
+use crate::core::player::{Player, PlayerEvent};
 use crate::core::rng::Rng;
 use crate::core::stage::Stage;
 use crate::formats::ecl::EclFile;
@@ -423,6 +423,13 @@ impl Running {
         stage.anm = Some(loaded_anm);
         let character = self.frontend.game_state.character.clamp(0, 1);
         let shot_type = self.frontend.game_state.shot_type.clamp(0, 2);
+        if self.frontend.game_state.lives == 0 {
+            self.frontend.game_state.lives = if self.frontend.game_state.difficulty == 4 {
+                9
+            } else {
+                2
+            };
+        }
         let shot_index = (character * 3 + shot_type) as usize;
         let sht_name = SHOT_DATA_FILENAMES
             .get(shot_index)
@@ -579,11 +586,50 @@ impl Running {
             stage.update(anm);
             player.update(
                 anm,
+                Some(&*enemy),
                 input.current,
                 &mut frontend.game_state,
                 character,
                 shot_type,
             );
+            let player_events = std::mem::take(&mut player.events);
+            for event in player_events {
+                match event {
+                    PlayerEvent::ItemSpawn {
+                        position,
+                        kind,
+                        color,
+                        angle,
+                        magnitude,
+                    } => {
+                        items.spawn(
+                            anm,
+                            frontend.game_state.power,
+                            position,
+                            kind,
+                            color,
+                            angle,
+                            magnitude,
+                        );
+                    }
+                    PlayerEvent::CancelBulletPattern {
+                        position,
+                        radius,
+                        mode,
+                        flags,
+                    } => {
+                        bullets.cancel_bullet_pattern(
+                            anm, player, position, radius, mode, flags,
+                        );
+                    }
+                    PlayerEvent::CancelAllBullets { .. } => {
+                        bullets.cancel_all_bullets_for_respawn(anm, player);
+                    }
+                    PlayerEvent::InvalidateSpellBonus => enemy.invalidate_spell_bonus(),
+                    PlayerEvent::GameOver => log::info!("player game over requested"),
+                    PlayerEvent::SoundSample(_) | PlayerEvent::PowerDisplay { .. } => {}
+                }
+            }
             let camera = stage.camera;
             {
                 let mut enemy_world = EnemyWorld {

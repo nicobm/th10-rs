@@ -4,12 +4,15 @@
 //! `.sht` descriptor emission/update paths. Rendering and VM lifetime effects
 //! are routed through [`AnmManager`]; collision/damage and effects are next.
 
-use crate::core::anm::{AnmVm, AnmManager, LoadedId, F_DRAW_ENABLED, F_VISIBLE};
+use crate::core::anm::{
+    AnmVm, AnmManager, LoadedId, F_DRAW_ENABLED, F_USE_SECONDARY_COLOR, F_VISIBLE,
+};
 use crate::core::fmath;
+use crate::core::enemy::EnemyManager;
 use crate::core::game_state::GameScoreState;
 use crate::core::input::{FOCUS, SHOT};
-use crate::core::timer::{Timer, anm_game_speed};
-use crate::core::types::Float3;
+use crate::core::timer::{Timer, anm_game_speed, set_anm_game_speed};
+use crate::core::types::{Color, Float3};
 use crate::formats::sht::{PlayerOptionData, ShotDescriptor};
 
 pub const PLAYER_OPTION_ACTIVE: i32 = 2;
@@ -36,6 +39,10 @@ pub const PLAYER_SHOT_ACTIVE: i32 = 1;
 pub const PLAYER_SHOT_HIT_TRANSITION: i32 = 2;
 pub const PLAYER_SHOT_TYPE_3: u8 = 3;
 pub const PLAYER_SHOT_POLAR_MOTION: u32 = 1;
+
+pub const PLAYER_SHOT_SPAWN_ACQUIRE_TARGET: u32 = 1;
+pub const PLAYER_SHOT_UPDATE_TRACK_ENEMY: u32 = 1;
+pub const PLAYER_SHOT_UPDATE_SET_OPTION_ORIGIN: u32 = 2;
 
 pub const PLAYER_MAIN_VM_MOVE_LEFT: i32 = 1;
 pub const PLAYER_MAIN_VM_STOP_LEFT: i32 = 2;
@@ -167,6 +174,27 @@ impl ShotMotion {
     }
 }
 
+fn shot_angle_difference(angle: f32, reference: f32) -> f32 {
+    let difference = angle - reference;
+    if difference > fmath::PI {
+        return angle - (reference + fmath::TWO_PI);
+    }
+    if reference - angle > fmath::PI {
+        return angle - (reference - fmath::TWO_PI);
+    }
+    difference
+}
+
+fn angle_between(from: Float3, to: Float3) -> f32 {
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    if dx == 0.0 && dy == 0.0 {
+        fmath::PI * 0.5
+    } else {
+        fmath::atan2_f(dy, dx)
+    }
+}
+
 pub fn wrap_angle(mut angle: f32) -> f32 {
     let mut i = 0;
     while angle > fmath::PI {
@@ -218,6 +246,60 @@ impl Default for PlayerShotRuntime {
     }
 }
 
+/// `PlayerEffectMotionView` (0x48 bytes).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlayerEffectMotion {
+    pub velocity: Float3,
+    pub angle: f32,
+    pub angular_step: f32,
+    pub timer_step: f32,
+    pub timer_step_delta: f32,
+    pub motion_flags: u32,
+    pub timer: Timer,
+    pub damage: i32,
+    pub hit_accumulator: i32,
+    pub hit_cap: i32,
+    pub collision_interval: i32,
+    pub active_flags: u32,
+}
+
+/// `PlayerEffectRowView` (0x6C bytes): field/option damage rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlayerEffectRow {
+    pub radius: f32,
+    pub radius_delta: f32,
+    pub angle: f32,
+    pub angle_delta: f32,
+    pub extent_x: f32,
+    pub extent_y: f32,
+    pub position: Float3,
+    pub motion: PlayerEffectMotion,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerEvent {
+    ItemSpawn {
+        position: Float3,
+        kind: i32,
+        color: u32,
+        angle: f32,
+        magnitude: f32,
+    },
+    CancelBulletPattern {
+        position: Float3,
+        radius: f32,
+        mode: i32,
+        flags: i32,
+    },
+    CancelAllBullets {
+        mode: i32,
+    },
+    SoundSample(i32),
+    PowerDisplay { value: i32, percent: i32 },
+    InvalidateSpellBonus,
+    GameOver,
+}
+
 #[derive(Clone, Debug)]
 pub struct Player {
     pub resource: Option<LoadedId>,
@@ -255,6 +337,11 @@ pub struct Player {
     pub extent2: Float3,
     pub tracked_enemy: Option<u64>,
     pub tracked_enemy_valid: bool,
+    pub tracked_enemy_x: f32,
+    pub saved_draw_position: Float3,
+    pub effect_rows: [PlayerEffectRow; 33],
+    pub runtime_gate_value: i32,
+    pub events: Vec<PlayerEvent>,
 }
 
 impl Player {
@@ -324,6 +411,11 @@ impl Player {
             ),
             tracked_enemy: None,
             tracked_enemy_valid: false,
+            tracked_enemy_x: 0.0,
+            saved_draw_position: Float3::ZERO,
+            effect_rows: [PlayerEffectRow::default(); 33],
+            runtime_gate_value: 0,
+            events: Vec::new(),
         };
         player.update_timer0.set_current(-1);
         player.update_timer0.previous = -2;
@@ -844,6 +936,16 @@ impl Player {
         shot.descriptor = *descriptor;
         shot.collided_this_frame = 0;
         shot.collision_vm_transition_pending = 0;
+        shot.tracked_enemy = None;
+        if descriptor.spawn_callback == PLAYER_SHOT_SPAWN_ACQUIRE_TARGET {
+            // PlayerShotAcquireTarget (0x428AD0).
+            if let Some(enemy) = self.tracked_enemy {
+                shot.tracked_enemy = Some(enemy);
+                if self.tracked_enemy_x.abs() > 224.0 {
+                    shot.tracked_enemy = None;
+                }
+            }
+        }
         true
     }
 
@@ -906,35 +1008,69 @@ impl Player {
 
     /// `PlayerUpdateShots` (0x428280).
     pub fn update_shots(&mut self, mgr: &mut AnmManager) {
-        for shot in &mut self.shots {
-            if shot.state == PLAYER_SHOT_INACTIVE {
+        self.update_shots_with_enemy(mgr, None);
+    }
+
+    pub fn update_shots_with_enemy(
+        &mut self,
+        mgr: &mut AnmManager,
+        enemy_manager: Option<&EnemyManager>,
+    ) {
+        for index in 0..self.shots.len() {
+            if self.shots[index].state == PLAYER_SHOT_INACTIVE {
                 continue;
             }
-            if shot.descriptor.shot_type == PLAYER_SHOT_TYPE_3
-                && shot.state == PLAYER_SHOT_ACTIVE
+            let descriptor = self.shots[index].descriptor;
+            if descriptor.shot_type == PLAYER_SHOT_TYPE_3
+                && self.shots[index].state == PLAYER_SHOT_ACTIVE
                 && (self.update_timer0.current < 0
-                    || i32::from(shot.descriptor.source_index) > self.option_count)
+                    || i32::from(descriptor.source_index) > self.option_count)
             {
-                if shot.primary_vm_id != 0 {
-                    mgr.mark_for_deletion(shot.primary_vm_id);
+                let primary = self.shots[index].primary_vm_id;
+                let secondary = self.shots[index].secondary_vm_id;
+                if primary != 0 {
+                    mgr.set_pending_interrupt(primary, 1);
                 }
-                if shot.secondary_vm_id != 0 {
-                    mgr.mark_for_deletion(shot.secondary_vm_id);
+                if secondary != 0 {
+                    mgr.set_pending_interrupt(secondary, 1);
                 }
-                shot.state = PLAYER_SHOT_HIT_TRANSITION;
-                let source = i32::from(shot.descriptor.source_index);
+                self.shots[index].state = PLAYER_SHOT_HIT_TRANSITION;
+                let source = i32::from(descriptor.source_index);
                 if source >= 1 {
                     if let Some(slot) = self.shot_source_active.get_mut((source - 1) as usize) {
                         *slot = 0;
                     }
                 }
             }
-            shot.collided_this_frame = 0;
+            let descriptor = self.shots[index].descriptor;
+            if descriptor.shot_type == PLAYER_SHOT_TYPE_3
+                && self.shots[index].collided_this_frame == 0
+                && self.shots[index].state == PLAYER_SHOT_ACTIVE
+                && self.shots[index].collision_vm_transition_pending == 1
+            {
+                let primary = self.shots[index].primary_vm_id;
+                if primary != 0 {
+                    mgr.set_pending_interrupt(primary, 3);
+                }
+                self.shots[index].collision_vm_transition_pending = 0;
+            }
+            self.shots[index].collided_this_frame = 0;
+            match self.shots[index].descriptor.update_callback {
+                PLAYER_SHOT_UPDATE_TRACK_ENEMY => {
+                    self.update_shot_track_enemy(index, enemy_manager);
+                }
+                PLAYER_SHOT_UPDATE_SET_OPTION_ORIGIN => {
+                    self.update_shot_option_origin(index);
+                }
+                _ => {}
+            }
+            let shot = &mut self.shots[index];
             if shot.motion.flags & PLAYER_SHOT_POLAR_MOTION == 0 {
                 shot.motion.velocity = ShotMotion::from_angle_magnitude(
                     shot.motion.angle,
                     shot.motion.speed_or_angle_step,
                 );
+                shot.motion.velocity.z = 0.0;
             } else {
                 shot.motion.polar_magnitude += shot.motion.polar_magnitude_delta;
                 shot.motion.angle =
@@ -988,8 +1124,15 @@ impl Player {
                     );
                 }
             }
-            // Shot callback angle source flag: default player scripts do not
-            // set 0x08000000, so no extra rotation publication is needed yet.
+            if let Some(slot) = mgr.find_vm_slot(shot.primary_vm_id) {
+                let vm = &mut mgr.vms[slot].vm;
+                if vm.flags & 0x0800_0000 != 0 {
+                    // PlayerVm::angle2C overlay is represented by its public
+                    // rotation source in the current ANM layout.
+                    vm.rotation.z = shot.motion.angle;
+                    vm.flags |= 4;
+                }
+            }
             shot.timer.previous = shot.timer.current;
             if anm_game_speed() > 0.99 && anm_game_speed() < 1.01 {
                 shot.timer.current = shot.timer.current.wrapping_add(1);
@@ -1001,26 +1144,329 @@ impl Player {
         }
     }
 
-    /// `PlayerUpdateCallbackBody` active-state subset (0x425730).
+    fn update_shot_option_origin(&mut self, index: usize) {
+        let descriptor = self.shots[index].descriptor;
+        let option_index = i32::from(descriptor.source_index) - 1;
+        let Some(option) = self.options.get(option_index.max(0) as usize) else {
+            return;
+        };
+        let origin = Float3::new(
+            option.replay_pair1.x as f32 * 0.01,
+            option.replay_pair1.y as f32 * 0.01,
+            0.0,
+        );
+        let shot = &mut self.shots[index];
+        shot.motion.position = origin;
+        shot.motion.position.x += descriptor.spawn_offset_x - shot.motion.velocity.x;
+        shot.motion.position.y += descriptor.spawn_offset_y - shot.motion.velocity.y;
+    }
+
+    fn update_shot_track_enemy(&mut self, index: usize, enemy_manager: Option<&EnemyManager>) {
+        if self.shots[index].state == PLAYER_SHOT_HIT_TRANSITION {
+            return;
+        }
+        let mut tracked = self.shots[index].tracked_enemy;
+        if let Some(id) = tracked {
+            let invalid = enemy_manager
+                .and_then(|manager| manager.enemy_state(id))
+                .is_none_or(|(_, flags)| flags & 0x11 != 0 || flags & 0xc0000 != 0);
+            if invalid {
+                tracked = None;
+                self.shots[index].tracked_enemy = None;
+            }
+        }
+        let shot = &mut self.shots[index];
+        if let Some(id) = tracked {
+            let Some((enemy_pos, _)) = enemy_manager.and_then(|m| m.enemy_state(id)) else {
+                return;
+            };
+            let dx = enemy_pos.x - shot.motion.position.x;
+            let dy = enemy_pos.y - shot.motion.position.y;
+            let angle_to = if dx == 0.0 && dy == 0.0 {
+                fmath::PI * 0.5
+            } else {
+                fmath::atan2_f(dy, dx)
+            };
+            let turn = shot_angle_difference(angle_to, shot.motion.angle);
+            let mut magnitude = shot.motion.speed_or_angle_step;
+            if shot.timer.current < 120 {
+                if turn.abs() >= 0.785_398_2 {
+                    magnitude -= 0.3;
+                    if magnitude < 4.0 {
+                        magnitude = 4.0;
+                    }
+                } else if turn.abs() < 0.261_799_4 {
+                    magnitude += 0.1;
+                    if magnitude > 16.0 {
+                        magnitude = 16.0;
+                    }
+                }
+                shot.motion.angle = wrap_angle(turn * 0.2 + shot.motion.angle);
+                shot.motion.speed_or_angle_step = magnitude;
+            } else {
+                shot.motion.speed_or_angle_step = magnitude + 0.2;
+            }
+        } else {
+            let mut magnitude = shot.motion.speed_or_angle_step + 0.1;
+            if magnitude > 16.0 {
+                magnitude = 16.0;
+            }
+            shot.motion.speed_or_angle_step = magnitude;
+        }
+    }
+
+    /// `Player::SpawnEffectRow` (0x427B50).
+    pub fn spawn_effect_row(
+        &mut self,
+        position: Float3,
+        radius: f32,
+        radius_delta: f32,
+        frames: i32,
+        damage: i32,
+    ) -> usize {
+        for (i, existing) in self.effect_rows.iter_mut().enumerate().take(32) {
+            if existing.motion.active_flags & 1 != 0 {
+                continue;
+            }
+            let mut row = PlayerEffectRow::default();
+            row.motion.active_flags |= 3;
+            row.position = position;
+            row.radius = radius;
+            row.radius_delta = radius_delta;
+            row.motion.timer.set_current(frames);
+            row.motion.damage = damage;
+            row.motion.hit_accumulator = 0;
+            row.motion.hit_cap = 999_999;
+            row.motion.collision_interval = 4;
+            *existing = row;
+            return i;
+        }
+        32
+    }
+
+    fn update_player_effects(&mut self) {
+        for row in &mut self.effect_rows[..32] {
+            if row.motion.active_flags & 1 == 0 {
+                continue;
+            }
+            // PlayerEffectMovement overlays the row position + motion record.
+            if row.motion.motion_flags & 1 == 0 {
+                row.motion.velocity = ShotMotion::from_angle_magnitude(
+                    row.motion.angular_step,
+                    row.motion.angle,
+                );
+                row.motion.velocity.z = 0.0;
+            } else {
+                row.motion.timer_step += row.motion.timer_step_delta;
+                row.motion.angular_step =
+                    wrap_angle(row.motion.angle + row.motion.angular_step);
+            }
+            let mut motion = crate::core::enemy::EnemyMotion {
+                position: row.position,
+                velocity: row.motion.velocity,
+                speed: row.motion.angle,
+                angle: row.motion.angular_step,
+                radial_speed: row.motion.timer_step,
+                angular_speed: row.motion.timer_step_delta,
+                flags: row.motion.motion_flags,
+            };
+            if motion.flags & 1 == 0 {
+                motion.position.x += motion.velocity.x;
+                motion.position.y += motion.velocity.y;
+                motion.position.z += motion.velocity.z;
+            } else {
+                let polar = ShotMotion::from_angle_magnitude(motion.angle, motion.radial_speed);
+                motion.position = Float3::new(
+                    polar.x + motion.velocity.x,
+                    polar.y + motion.velocity.y,
+                    motion.velocity.z,
+                );
+            }
+            row.position.x = fmath::floor_f(motion.position.x * 100.0) * 0.01;
+            row.position.y = fmath::floor_f(motion.position.y * 100.0) * 0.01;
+            row.radius += row.radius_delta;
+            row.angle += row.angle_delta;
+            row.motion.timer.previous = row.motion.timer.current;
+            let scale = anm_game_speed();
+            if scale > 0.99 && scale < 1.01 {
+                row.motion.timer.subframe -= 1.0;
+            } else {
+                row.motion.timer.subframe -= scale;
+            }
+            row.motion.timer.current = row.motion.timer.subframe as i32;
+            if row.motion.timer.current <= 0 {
+                row.motion.active_flags &= !1;
+            }
+        }
+    }
+
+    fn update_state2(&mut self, mgr: &mut AnmManager, game_state: &mut GameScoreState) {
+        if self.update_timer1.current == 3 {
+            game_state.power = (i32::from(game_state.power) - 64).max(0) as i16;
+            let angle_to_target = {
+                let target = Float3::new(0.0, self.draw_position.y - 224.0, 0.0);
+                angle_between(self.draw_position, target)
+            };
+            for i in 0..7 {
+                let item_angle = i as f32 * 0.112_199_74 + angle_to_target - 0.392_699_1;
+                let kind = if i == 1 || i == 3 || i == 5 { 4 } else { 1 };
+                self.events.push(PlayerEvent::ItemSpawn {
+                    position: self.draw_position,
+                    kind,
+                    color: 0x00ff_ffff,
+                    angle: item_angle,
+                    magnitude: 3.0,
+                });
+            }
+            self.rebuild_options(mgr, game_state.power);
+        }
+        if self.update_timer1.current >= 30 {
+            if self.runtime_gate_value < 0 {
+                if self.update_timer1.current == 30 {
+                    self.events.push(PlayerEvent::GameOver);
+                }
+            } else {
+                self.runtime_state = 0;
+                set_anm_game_speed(1.0);
+                self.spawn_effect_row(self.draw_position, 32.0, 16.0, 30, 150);
+                self.saved_draw_position = self.draw_position;
+                self.position_x = 0;
+                self.position_y = 48_000;
+                self.draw_position = Float3::new(0.0, 480.0, 0.0);
+                self.highlight_timer.set_current(0x118);
+                self.update_timer1.set_current(0);
+            }
+        }
+    }
+
+    pub fn transition_to_state2(
+        &mut self,
+        mgr: &mut AnmManager,
+        game_state: &mut GameScoreState,
+    ) {
+        let faith_loss = ((game_state.faith - 5000) / 3) * 10;
+        let lives = game_state.lives.wrapping_sub(1);
+        game_state.lives = lives;
+        game_state.decay_faith(faith_loss);
+        self.runtime_state = 2;
+        self.update_timer1.set_current(0);
+        self.highlight_timer.set_current(180);
+        if let Some(loaded) = self.resource {
+            mgr.start_loaded_script_ref(&mut self.draw_vm, loaded, 0);
+        }
+        for option in &mut self.options {
+            option.state = 0;
+            if option.primary_vm_id != 0 {
+                mgr.mark_for_deletion(option.primary_vm_id);
+                option.primary_vm_id = 0;
+            }
+            if option.secondary_vm_id != 0 {
+                mgr.mark_for_deletion(option.secondary_vm_id);
+                option.secondary_vm_id = 0;
+            }
+        }
+        self.option_count = 0;
+        game_state.add_rank(-0x400);
+        self.events.push(PlayerEvent::InvalidateSpellBonus);
+        let _ = lives;
+    }
+
+    fn update_state0(&mut self) {
+        self.position_y = 48_000
+            - (self
+                .update_timer1
+                .current
+                .wrapping_mul(8000)
+                .wrapping_div(60));
+        self.draw_position.y = self.position_y as f32 * 0.01;
+        for option in &mut self.options {
+            option.reset_flag = 1;
+        }
+        let base = ((self.option_count.max(0) as usize) * 8).min(32);
+        let base_sample = self.replay_position_history[base];
+        for i in (base + 1..33).rev() {
+            self.replay_position_history[i] = base_sample;
+        }
+        for i in (1..=base).rev() {
+            self.replay_position_history[i] = self.replay_position_history[i - 1];
+        }
+        self.replay_position_history[0] = PositionPair::new(self.position_x, self.position_y);
+        if self.update_timer1.current >= 30 {
+            self.events.push(PlayerEvent::CancelAllBullets { mode: 0 });
+        } else {
+            let value = self.update_timer1.current as f32 * 17.066_668 + 64.0;
+            self.events.push(PlayerEvent::CancelBulletPattern {
+                position: self.saved_draw_position,
+                radius: value,
+                mode: 0,
+                flags: 1,
+            });
+            self.events.push(PlayerEvent::CancelBulletPattern {
+                position: self.saved_draw_position,
+                radius: value * 0.25,
+                mode: 0,
+                flags: 0,
+            });
+        }
+    }
+
+    /// `PlayerUpdateCallbackBody` (0x425730).
     pub fn update(
         &mut self,
         mgr: &mut AnmManager,
+        enemy_manager: Option<&EnemyManager>,
         input: u16,
         game_state: &mut GameScoreState,
         character: i32,
         shot_type: i32,
     ) -> i32 {
-        if self.runtime_state == 1 {
+        let mut run_state1 = false;
+        match self.runtime_state {
+            0 => {
+                self.update_state0();
+                if self.update_timer1.current >= 60 {
+                    self.runtime_state = 1;
+                    self.update_timer1.set_current(0);
+                    run_state1 = true;
+                }
+            }
+            1 => run_state1 = true,
+            4 => {
+                if self.update_timer1.current >= 8 {
+                    self.transition_to_state2(mgr, game_state);
+                    self.update_state2(mgr, game_state);
+                }
+            }
+            2 => self.update_state2(mgr, game_state),
+            3 => {
+                if self.update_timer1.current == 15 {
+                    self.events.push(PlayerEvent::CancelAllBullets { mode: 1 });
+                }
+            }
+            _ => {}
+        }
+        if self.runtime_state == 1 && run_state1 {
             self.update_movement_and_options(mgr, input, character, shot_type);
         }
-        // Execute the player's standalone draw VM script.
+        self.update_player_effects();
+
+        if self.highlight_timer.current > 0 {
+            self.highlight_timer.add(-1.0);
+            if self.update_timer1.current != self.update_timer1.previous
+                && self.update_timer1.current % 3 == 0
+            {
+                self.draw_vm.secondary_color = Color::new(0, 0, 255, 255);
+                self.draw_vm.set_flag(F_USE_SECONDARY_COLOR, true);
+            } else {
+                self.draw_vm.set_flag(F_USE_SECONDARY_COLOR, false);
+            }
+        } else {
+            self.draw_vm.set_flag(F_USE_SECONDARY_COLOR, false);
+        }
         mgr.execute_standalone_vm(&mut self.draw_vm);
 
         self.update_timer1.tick();
         self.update_timer2.tick();
-        if self.highlight_timer.current > 0 {
-            self.highlight_timer.add(-1.0);
-        }
         if self.runtime_state == 1 && self.update_timer1.current % 60 == 0 {
             game_state.add_rank(1);
         }
@@ -1030,8 +1476,11 @@ impl Player {
             self.update_timer0.set_current(-1);
             self.update_timer0.previous = -2;
             self.update_timer0.subframe = -1.0;
+            self.tracked_enemy = None;
+            self.tracked_enemy_valid = false;
+            self.tracked_enemy_x = 0.0;
         }
-        self.update_shots(mgr);
+        self.update_shots_with_enemy(mgr, enemy_manager);
         1
     }
 
@@ -1116,6 +1565,82 @@ impl Player {
                 shot.state = PLAYER_SHOT_HIT_TRANSITION;
                 shot.motion.speed_or_angle_step *= 0.125;
             }
+            if descriptor.shot_type == 2 {
+                let shot_position = self.shots[i].motion.position;
+                self.spawn_effect_row(
+                    shot_position,
+                    32.0,
+                    1.4,
+                    13,
+                    i32::from(descriptor.damage) / 3,
+                );
+            }
+        }
+        for row in self.effect_rows.iter_mut().take(32) {
+            if row.motion.active_flags & 1 == 0 {
+                continue;
+            }
+            if row.motion.timer.current != row.motion.timer.previous
+                && row.motion.collision_interval != 0
+                && row.motion.timer.current % row.motion.collision_interval == 0
+            {
+                continue;
+            }
+            let hit;
+            if row.motion.active_flags & 2 == 0 {
+                if row.angle == 0.0 {
+                    let half_x = row.extent_x * 0.5;
+                    if row.position.x - half_x > target_max_x
+                        || row.position.x + half_x < target_min_x
+                    {
+                        continue;
+                    }
+                    let half_y = row.extent_y * 0.5;
+                    if row.position.y - half_y > target_max_y
+                        || row.position.y + half_y < target_min_y
+                    {
+                        continue;
+                    }
+                    hit = true;
+                } else {
+                    let dx = target_position.x - row.position.x;
+                    let dy = target_position.y - row.position.y;
+                    let sine = fmath::sin_f(-row.angle);
+                    let cosine = fmath::cos_f(-row.angle);
+                    let scratch_x = cosine * dx - sine * dy;
+                    let scratch_y = sine * dx + cosine * dy;
+                    let rotated_half_x = target_size.x * 0.5;
+                    if row.extent_x * -0.5 > rotated_half_x + scratch_x
+                        || row.extent_x * 0.5 < scratch_x - rotated_half_x
+                    {
+                        continue;
+                    }
+                    let rotated_half_y = target_size.y * 0.5;
+                    if row.extent_y * -0.5 > rotated_half_y + scratch_y
+                        || row.extent_y * 0.5 < scratch_y - rotated_half_y
+                    {
+                        continue;
+                    }
+                    hit = true;
+                }
+            } else {
+                let radius = row.radius;
+                let dx = row.position.x - target_position.x;
+                let dy = row.position.y - target_position.y;
+                hit = radius * radius >= dx * dx + dy * dy;
+            }
+            if !hit {
+                continue;
+            }
+            damage = damage.wrapping_add(row.motion.damage);
+            row.motion.hit_accumulator = row
+                .motion
+                .hit_accumulator
+                .wrapping_add(row.motion.damage);
+            if row.motion.hit_cap > row.motion.hit_accumulator {
+                continue;
+            }
+            row.motion.damage = 0;
         }
         if damage != 0 {
             let bonus = (damage / 10 + 10) / 10;
@@ -1153,10 +1678,12 @@ impl Player {
             }
         }
         self.update_timer1.set_current(0);
+        self.events.push(PlayerEvent::SoundSample(4));
         self.highlight_timer.set_current(6);
         if let Some(loaded) = self.resource {
             mgr.start_loaded_script_ref(&mut self.draw_vm, loaded, 0);
         }
+        self.events.push(PlayerEvent::InvalidateSpellBonus);
     }
 
     /// `PlayerCollisionPositionView::CheckPlayerCollision` (0x4266B0).
@@ -1197,6 +1724,9 @@ impl Player {
     /// `PlayerDrawCallbackBody` main character VMs (0x426360). Option/shot VMs
     /// live in ANM render layer 15 and are drawn by the manager.
     pub fn draw(&mut self, mgr: &mut AnmManager, rec: &mut crate::out::drawlist::Recorder) {
+        if self.runtime_state == 2 {
+            return;
+        }
         let position = Float3::new(
             self.draw_position.x + 224.0,
             self.draw_position.y + 16.0,
@@ -1235,6 +1765,7 @@ impl Player {
         self.character = character;
         self.shot_type = shot_type;
         self.option_count = 0;
+        self.events.clear();
         self.rebuild_options(mgr, power);
     }
 }
@@ -1495,6 +2026,187 @@ mod tests {
         assert_eq!(hit, 1);
         assert_eq!(player.runtime_state, 4);
         assert_eq!(player.highlight_timer.current, 6);
+    }
+
+    #[test]
+    fn shot_acquire_target_and_track_enemy_callbacks() {
+        let mut mgr = AnmManager::new();
+        let mut player = Player::new(fixture_sht(0), 0, 0, 0);
+        player.tracked_enemy = Some(7);
+        player.tracked_enemy_x = -100.0;
+        let mut desc = player.option_data.entries[0].descriptors[0];
+        desc.spawn_callback = PLAYER_SHOT_SPAWN_ACQUIRE_TARGET;
+        assert!(player.spawn_shot(&mut mgr, &desc));
+        let active = player
+            .shots
+            .iter()
+            .find(|shot| shot.state == PLAYER_SHOT_ACTIVE)
+            .unwrap();
+        assert_eq!(active.tracked_enemy, Some(7));
+        player.tracked_enemy_x = 300.0;
+        let index = player
+            .shots
+            .iter()
+            .position(|shot| shot.state == PLAYER_SHOT_ACTIVE)
+            .unwrap();
+        player.shots[index].state = PLAYER_SHOT_INACTIVE;
+        assert!(player.spawn_shot(&mut mgr, &desc));
+        let active = player
+            .shots
+            .iter()
+            .find(|shot| shot.state == PLAYER_SHOT_ACTIVE)
+            .unwrap();
+        assert_eq!(active.tracked_enemy, None);
+
+        // TrackEnemy with no target accelerates at +0.1/frame up to 16.
+        player.shots[0].state = PLAYER_SHOT_ACTIVE;
+        player.shots[0].timer.set_current(0);
+        player.shots[0].tracked_enemy = None;
+        player.shots[0].motion.speed_or_angle_step = 15.95;
+        player.update_shot_track_enemy(0, None);
+        assert!((player.shots[0].motion.speed_or_angle_step - 16.0).abs() < 1e-6);
+
+        // TrackEnemy with an actual enemy steers angle and magnitude.
+        let manager = EnemyManager::new(crate::formats::ecl::EclDatabase::new(), vec![None]);
+        let mut manager = manager;
+        let mut enemy = crate::core::enemy::Enemy {
+            id: 9,
+            ..Default::default()
+        };
+        enemy.world_motion.position = crate::core::types::Float3::new(100.0, 100.0, 0.0);
+        manager.enemies.push(enemy);
+        player.shots[0].state = PLAYER_SHOT_ACTIVE;
+        player.shots[0].timer.set_current(10);
+        player.shots[0].tracked_enemy = Some(9);
+        player.shots[0].motion.position = crate::core::types::Float3::new(0.0, 100.0, 0.0);
+        player.shots[0].motion.angle = fmath::PI * 0.5;
+        player.shots[0].motion.speed_or_angle_step = 8.0;
+        player.update_shot_track_enemy(0, Some(&manager));
+        assert!(player.shots[0].motion.angle < fmath::PI * 0.5);
+        assert!(player.shots[0].motion.angle > 0.0);
+        // Intangible enemy drops tracking.
+        manager.enemies[0].flags |= 0x10;
+        player.update_shot_track_enemy(0, Some(&manager));
+        assert_eq!(player.shots[0].tracked_enemy, None);
+    }
+
+    #[test]
+    fn shot_option_origin_callback_recomputes_spawn_position() {
+        let mut player = Player::new(fixture_sht(0), 0, 0, 100);
+        player.options[0].replay_pair1 = PositionPair::new(1000, 2000);
+        let mut desc = player.option_data.entries[0].descriptors[0];
+        desc.update_callback = PLAYER_SHOT_UPDATE_SET_OPTION_ORIGIN;
+        desc.source_index = 1;
+        desc.spawn_offset_x = 4.0;
+        desc.spawn_offset_y = -2.0;
+        player.shots[0].descriptor = desc;
+        player.shots[0].motion.velocity = crate::core::types::Float3::new(1.0, 3.0, 0.0);
+        player.update_shot_option_origin(0);
+        assert!((player.shots[0].motion.position.x - (10.0 + 4.0 - 1.0)).abs() < 1e-4);
+        assert!((player.shots[0].motion.position.y - (20.0 - 2.0 - 3.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn effect_rows_update_spawn_and_deal_damage() {
+        let mut mgr = AnmManager::new();
+        let mut player = Player::new(fixture_sht(0), 0, 0, 0);
+        let row = player.spawn_effect_row(
+            Float3::new(0.0, 30.0, 0.0),
+            32.0,
+            1.4,
+            13,
+            5,
+        );
+        assert_eq!(row, 0);
+        assert_eq!(player.effect_rows[0].motion.active_flags & 1, 1);
+        player.update_player_effects();
+        assert_eq!(player.effect_rows[0].motion.timer.current, 12);
+        assert_eq!(player.effect_rows[0].radius, 33.4);
+        // Type-2 shot hit also spawns a field-effect row.
+        player.shots[0].state = PLAYER_SHOT_ACTIVE;
+        player.shots[0].descriptor.shot_type = 2;
+        player.shots[0].descriptor.damage = 30;
+        player.shots[0].descriptor.hitbox_extent_x = 18.0;
+        player.shots[0].descriptor.hitbox_extent_y = 48.0;
+        player.shots[0].motion.position = Float3::new(50.0, 100.0, 0.0);
+        player.update_timer1.set_current(2);
+        player.update_timer1.previous = 1;
+        let mut score = GameScoreState::default();
+        let _ = player.calculate_damage_to_target(
+            &mut mgr,
+            &mut score,
+            Float3::new(50.0, 100.0, 0.0),
+            crate::core::types::Float2::new(24.0, 24.0),
+        );
+        assert!(player.effect_rows[1].motion.active_flags & 1 != 0);
+        assert_eq!(player.effect_rows[1].motion.damage, 10);
+        // Field effect contributes damage after the interval-skip frame.
+        player.update_player_effects();
+        player.update_timer1.set_current(3);
+        player.update_timer1.previous = 2;
+        let dmg = player.calculate_damage_to_target(
+            &mut mgr,
+            &mut score,
+            Float3::new(0.0, 30.0, 0.0),
+            crate::core::types::Float2::new(24.0, 24.0),
+        );
+        assert!(dmg >= 5);
+        assert_eq!(player.effect_rows[0].motion.hit_accumulator, 5);
+    }
+
+    #[test]
+    fn death_state_transitions_respawn_and_game_over() {
+        let mut mgr = AnmManager::new();
+        let mut player = Player::new(fixture_sht(0), 0, 0, 100);
+        let mut score = GameScoreState::default();
+        score.lives = 2;
+        score.faith = 8000;
+        score.power = 100;
+        player.runtime_state = 4;
+        player.update_timer1.set_current(8);
+        player.update(&mut mgr, None, 0, &mut score, 0, 0);
+        assert_eq!(score.lives, 1);
+        assert_eq!(player.runtime_state, 2);
+        assert_eq!(player.options[0].state, 0);
+        assert_eq!(player.option_count, 0);
+        // State-2 timer reaches 3 -> power -64 and 7 item events.
+        for _ in 0..3 {
+            player.update(&mut mgr, None, 0, &mut score, 0, 0);
+        }
+        assert_eq!(score.power, 36);
+        assert_eq!(
+            player
+                .events
+                .iter()
+                .filter(|e| matches!(e, PlayerEvent::ItemSpawn { .. }))
+                .count(),
+            7
+        );
+        // Advance to respawn state 0.
+        for _ in 0..90 {
+            player.update(&mut mgr, None, 0, &mut score, 0, 0);
+            if player.runtime_state == 0 {
+                break;
+            }
+        }
+        assert_eq!(player.runtime_state, 0);
+        assert!((player.draw_position.y - 480.0).abs() < 1.0);
+        // Advance through the 60-frame rise back to active state 1.
+        for _ in 0..70 {
+            player.update(&mut mgr, None, 0, &mut score, 0, 0);
+            if player.runtime_state == 1 {
+                break;
+            }
+        }
+        assert_eq!(player.runtime_state, 1);
+
+        // Game over when runtime gate is negative and state-2 timer reaches 30.
+        player.runtime_gate_value = -1;
+        player.runtime_state = 2;
+        player.update_timer1.set_current(30);
+        player.events.clear();
+        player.update(&mut mgr, None, 0, &mut score, 0, 0);
+        assert!(player.events.iter().any(|e| matches!(e, PlayerEvent::GameOver)));
     }
 
 }
