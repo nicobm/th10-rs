@@ -114,6 +114,11 @@ texture table entries and caches linear and point-filter bind groups.
   Spell starts also create the ascii panel frames, bullet panel/effect VMs,
   child duration values and stage-specific animation VMs; spell-panel effects
   smooth toward the boss position and stop on SpellEnd.
+- `ReplayRuntime` wraps the wire-format `Replay` with the original stage
+  lifecycle: record mode allocates stage frame buffers and snapshots
+  score/RNG/timer/rank header values, playback mode restores those values and
+  streams input records until exhaustion. Front-end replay selection/saving
+  screens still need to be wired to it.
 - `Dialogue` owns the stage message VM: `.msg` text payloads decode through
   the original XOR stream, portraits/name/text-box VMs live on layer 15 and
   text lines are emitted as renderer text overlays. ECL ECL_STAGE_CLEAR_BONUS

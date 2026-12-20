@@ -122,7 +122,9 @@ Translated so far:
   states, bottom-left faith counter), `AsciiManager` (regular/GUI string
   queues, small-font glyph banks, shadow/newline/scale drawing),
   `Dialogue` (`.msg` index table/instruction stream, encrypted text
-  decoding, opcode runtime, wait/skip and text overlay), `SoundQueue`
+  decoding, opcode runtime, wait/skip and text overlay), `ReplayRuntime`
+  (record/playback stage frame buffers, stage-header state snapshots and
+  input record streaming over the `.rpy` wire format), `SoundQueue`
   (12-slot pan batching, cue definitions and volume scaling),
   `TransitionManager` (fade/pulse/dim/shake effect kinds, priority draw
   ordering, shake RNG and app screen-shake publication), and
@@ -220,6 +222,7 @@ th10-rs/
 │   │   ├── laser.rs            # Enemy laser manager/commands/cancellation
 │   │   ├── popup.rs            # Item value popup records + sprite digits
 │   │   ├── message.rs          # Stage dialogue .msg VM/interpreter
+│   │   ├── replay_runtime.rs   # Replay record/playback stage runtime
 │   │   ├── hud.rs              # Score/lives/power HUD embedded VMs
 │   │   ├── sound.rs            # Sound cue definitions + 12-slot SE queue
 │   │   ├── transition.rs       # Screen/stage fade/dim/pulse/shake effects
