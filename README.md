@@ -110,7 +110,11 @@ metadata rows, stage selection with availability masking and per-stage score
 display, mode-12 replay launch state, replay slot previews, name-grid entry,
 replay saving/renaming and export of rounded row layouts.
 
-The pause/result controller is translated: in-game pause menu
+The pause menu is wired into gameplay: pressing pause (or the configured pause
+mask) opens the result/pause controller over frozen game updates, draws its
+VM layers and shadowed text rows, resumes gameplay on resume, and returns to the
+front-end title on quit/title choices. The pause/result controller is
+translated: in-game pause menu
 (resume/return/quit and confirmation dialog), game-over/complete transitions,
 high-score insertion into the shot profile table, ranking name entry,
 replay-slot preview lists, replay naming/saving and the full score/name display

@@ -21,12 +21,16 @@ use crate::core::bullet::{BulletEvent, BulletManager};
 use crate::core::item::{ItemEvent, ItemManager};
 use crate::core::hint::{HintDate, HintOwner};
 use crate::core::message::Dialogue;
+use crate::core::result::{
+    ReplayPreview, ResultContext, ResultHost, ResultMenu, ResultVmResource,
+};
 use crate::core::laser::{
     LaserEvent, LaserManager, StraightLaserRequest, TimedLaserRequest,
 };
 use crate::core::config::Config;
 use crate::core::hud::Hud;
 use crate::core::frontend::{
+    FrontEndScreen,
     FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost,
 };
 use crate::core::game_manager::{
@@ -87,6 +91,7 @@ struct Running {
     title_v_loaded: Option<LoadedId>,
     ascii_loaded: Option<LoadedId>,
     front_loaded: Option<LoadedId>,
+    capture_loaded: Option<LoadedId>,
     text_loaded: Option<LoadedId>,
     bullet_loaded: Option<LoadedId>,
     popups: PopupManager,
@@ -111,6 +116,8 @@ struct GameSession {
     hud: Hud,
     message_file: Option<Arc<Vec<u8>>>,
     dialogue: Option<Dialogue>,
+    result: ResultMenu,
+    result_ctx: ResultContext,
     pending_mode: Option<i32>,
     transitions: TransitionManager,
 }
@@ -472,6 +479,149 @@ impl FrontEndHost for RuntimeHost<'_> {
 }
 
 
+struct ResultAppHost<'a> {
+    anm: &'a mut AnmManager,
+    audio: &'a mut Audio,
+    source: &'a Source,
+    front_loaded: Option<LoadedId>,
+    capture_loaded: Option<LoadedId>,
+    pending_mode: &'a mut Option<i32>,
+}
+
+fn unix_timestamp_now() -> i32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i32)
+}
+
+impl ResultHost for ResultAppHost<'_> {
+    fn sound(&mut self, id: i32) {
+        if let Ok(sound) = usize::try_from(id) {
+            self.audio.play_se(sound, 0, 0);
+        }
+    }
+
+    fn music_command(&mut self, _command: &str, _opcode: i32, _arg: i32) {}
+
+    fn result_music(&mut self) {
+        self.audio.play_bgm_name("bgm/th10_17.wav");
+    }
+
+    fn create_vm(
+        &mut self,
+        resource: ResultVmResource,
+        script: i32,
+        variant: u32,
+        layer: u32,
+    ) -> u32 {
+        let loaded = match resource {
+            ResultVmResource::Capture => self.capture_loaded,
+            ResultVmResource::Front => self.front_loaded,
+        };
+        loaded.map_or(0, |loaded| {
+            if variant == 1 {
+                self.anm.create_vm_variant1(loaded, script, layer)
+            } else {
+                self.anm.create_vm_variant0(loaded, script, layer)
+            }
+        })
+    }
+
+    fn interrupt(&mut self, vm_id: u32, interrupt: i16) {
+        if vm_id != 0 {
+            self.anm.set_pending_interrupt(vm_id, interrupt);
+        }
+    }
+
+    fn pending_three(&mut self, vm_id: u32) {
+        if vm_id != 0 {
+            self.anm.set_pending_interrupt(vm_id, 3);
+        }
+    }
+
+    fn pending_six(&mut self, vm_id: u32) {
+        if vm_id != 0 {
+            self.anm.set_pending_interrupt(vm_id, 6);
+        }
+    }
+
+    fn interrupt_child(&mut self, parent_vm_id: u32, script: i32, interrupt: i16) {
+        let child = self.anm.find_child_vm_id(parent_vm_id, script);
+        if child != 0 {
+            self.anm.set_pending_interrupt(child, interrupt);
+        }
+    }
+
+    fn delete_child(&mut self, parent_vm_id: u32, script: i32) {
+        let child = self.anm.find_child_vm_id(parent_vm_id, script);
+        if child != 0 {
+            self.anm.mark_for_deletion(child);
+        }
+    }
+
+    fn set_vm_enabled(&mut self, vm_id: u32, enabled: bool) {
+        if vm_id == 0 {
+            return;
+        }
+        if enabled {
+            self.anm.set_vm_flag2(vm_id);
+        } else {
+            self.anm.clear_vm_flag2(vm_id);
+        }
+    }
+
+    fn mark_for_deletion(&mut self, vm_id: u32) {
+        if vm_id != 0 {
+            self.anm.mark_for_deletion(vm_id);
+        }
+    }
+
+    fn request_capture(&mut self, _vm_id: u32, _x: i32, _y: i32, _width: i32, _height: i32) {}
+
+    fn load_replay(&mut self, filename: &str) -> Option<ReplayPreview> {
+        let path = format!("replay/{filename}");
+        let raw = self
+            .source
+            .read_disk(&path)
+            .or_else(|| self.source.read(filename))?;
+        ReplayPreview::from_archive(filename, &raw)
+    }
+
+    fn save_replay(&mut self, _filename: &str, _name: &str) -> Option<ReplayPreview> {
+        log::warn!("replay saving from result menu requires active replay recording");
+        None
+    }
+
+    fn delete_replay(&mut self, _preview: &ReplayPreview) {}
+
+    fn set_score_display(&mut self, _score: i32) {}
+
+    fn set_controller_pause(&mut self, _active: bool) {}
+
+    fn select_screen(&mut self, screen: i32) {
+        if screen == 4 {
+            *self.pending_mode = Some(4);
+        }
+    }
+
+    fn set_next_game_mode(&mut self, mode: i32) {
+        *self.pending_mode = Some(mode);
+    }
+
+    fn set_game_transition_state(&mut self, state: i32) {
+        log::info!("result requested game transition state {state}");
+        if state == 10 || state == 13 {
+            *self.pending_mode = Some(4);
+        }
+    }
+
+    fn timestamp_now(&mut self) -> i32 {
+        unix_timestamp_now()
+    }
+
+    fn stamp_active_replay(&mut self, _completion_state: i32, _timestamp: i32) {}
+}
+
 fn current_hint_date() -> HintDate {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -528,6 +678,7 @@ impl Running {
         let mut title_v_loaded = None;
         let mut ascii_loaded = None;
         let mut front_loaded = None;
+        let mut capture_loaded = None;
         let mut text_loaded = None;
         let mut bullet_loaded = None;
         for (slot, name) in [
@@ -547,6 +698,7 @@ impl Running {
                         match slot {
                             0 => text_loaded = Some(id),
                             2 => ascii_loaded = Some(id),
+                            3 => capture_loaded = Some(id),
                             6 => front_loaded = Some(id),
                             7 => bullet_loaded = Some(id),
                             25 => title_loaded = Some(id),
@@ -613,6 +765,7 @@ impl Running {
             title_v_loaded,
             ascii_loaded,
             front_loaded,
+            capture_loaded,
             text_loaded,
             bullet_loaded,
             popups,
@@ -809,6 +962,8 @@ impl Running {
             hud,
             message_file,
             dialogue: None,
+            result: ResultMenu::new(),
+            result_ctx: ResultContext::default(),
             pending_mode: None,
             transitions: TransitionManager::new(),
         });
@@ -820,6 +975,7 @@ impl Running {
         self.poll_input();
         self.ascii_manager.update();
         let mut start_stage_request = None;
+        let mut return_to_title = false;
         if self.game.is_some() {
             let Running {
                 game,
@@ -832,9 +988,11 @@ impl Running {
                 popups,
                 sound_queue,
                 front_loaded,
+                capture_loaded,
                 text_loaded,
                 ascii_loaded,
                 hint,
+                source,
                 ..
             } = self;
             let session = game.as_mut().expect("game session");
@@ -857,10 +1015,51 @@ impl Running {
                 hud,
                 message_file,
                 dialogue,
+                result,
+                result_ctx,
                 pending_mode,
                 transitions,
                 ..
             } = session;
+            result_ctx.selected_stage = if frontend.selected_stage > 0 {
+                frontend.selected_stage
+            } else {
+                session.stage_index
+            };
+            result_ctx.selected_stage_mirror = result_ctx.selected_stage;
+            result_ctx.runtime_flags = manager.runtime_flags;
+            result_ctx.config_flags = 0;
+            result_ctx.supervisor_flags = frontend.supervisor_flags;
+            result_ctx.manager_init_mode = manager.initialization_mode;
+            result_ctx.manager_timer = manager.stage_timer.current;
+            result_ctx.manager_update_active = true;
+            result_ctx.manager_chain_active = true;
+            result_ctx.replay_mode = 0;
+            result_ctx.startup_score_suffix = stats
+                .records
+                .get(record_index)
+                .map_or(0, |record| {
+                    record.stage_startup_value(session.stage_index.max(0) as usize)
+                });
+            result_ctx.slowdown_rate = 100.0;
+            {
+                let mut result_host = ResultAppHost {
+                    anm,
+                    audio,
+                    source,
+                    front_loaded: *front_loaded,
+                    capture_loaded: *capture_loaded,
+                    pending_mode,
+                };
+                let _ = result.update(
+                    input,
+                    &mut result_host,
+                    stats,
+                    &mut frontend.game_state,
+                    result_ctx,
+                );
+            }
+            if result.state == 0 {
             let mut host = GameRuntimeHost {
                 stage,
                 player,
@@ -1337,6 +1536,7 @@ impl Running {
             for cue in std::mem::take(&mut hud.pending_sounds) {
                 sound_queue.queue_effect(cue, 0);
             }
+            }
             anm.update_primary();
             anm.update_secondary();
             for played in sound_queue.flush(100) {
@@ -1345,11 +1545,10 @@ impl Running {
             if let Some(mode) = session.pending_mode.take() {
                 log::info!("stage requested mode {mode}");
                 if mode == 4 {
+                    return_to_title = true;
+                } else if mode == 3 {
                     *quit = true;
                 }
-            }
-            if input.pressed & PAUSE != 0 {
-                *quit = true;
             }
         } else if self.title_loaded.is_some() {
             if self.game_requested.is_none() {
@@ -1393,6 +1592,34 @@ impl Running {
             }
             self.anm.update_primary();
             self.anm.update_secondary();
+        }
+        if return_to_title {
+            if let Some(mut session) = self.game.take() {
+                let mut pending_mode = None;
+                let mut host = ResultAppHost {
+                    anm: &mut self.anm,
+                    audio: &mut self.audio,
+                    source: &self.source,
+                    front_loaded: self.front_loaded,
+                    capture_loaded: self.capture_loaded,
+                    pending_mode: &mut pending_mode,
+                };
+                session.result.cleanup(&mut host);
+                if let Some(loaded) = self.anm.loaded_slots.get(4).and_then(|slot| *slot) {
+                    self.anm.mark_loaded_vms_for_deletion(loaded);
+                }
+                for slot in [8usize, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 27, 28, 29, 30] {
+                    if let Some(loaded) = self.anm.loaded_slots.get(slot).and_then(|s| *s) {
+                        self.anm.mark_loaded_vms_for_deletion(loaded);
+                    }
+                }
+                self.anm.update_primary();
+                self.anm.update_secondary();
+            }
+            self.frontend = FrontEndController::new();
+            self.frontend.transition_mode = 1;
+            self.frontend.set_screen(FrontEndScreen::Initialize);
+            self.game_requested = None;
         }
         if let Some(stage_index) = start_stage_request
             && let Err(e) = self.start_stage(stage_index)
@@ -1452,6 +1679,22 @@ impl Running {
                 active_dialogue.draw(&mut self.anm, &mut self.recorder);
             }
             self.hint.draw(&self.anm, &mut self.recorder);
+            if session.result.state != 0 {
+                let rows = session.result.draw_rows(
+                    &session.result_ctx,
+                    &self.stats,
+                    &self.frontend.game_state,
+                );
+                for row in rows {
+                    self.ascii_manager.color = row.color;
+                    self.ascii_manager.draw_shadow = true;
+                    self.ascii_manager.add_string(row.position, row.text);
+                }
+                self.ascii_manager
+                    .draw_strings_queue(&mut self.anm, &mut self.recorder);
+                self.ascii_manager.draw_shadow = false;
+                self.ascii_manager.color = 0xffff_ffff;
+            }
             if let Some(descriptor) = stage_descriptor(session.stage_index) {
                 self.recorder.draw_text(
                     40.0,

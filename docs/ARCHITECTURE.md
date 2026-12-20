@@ -134,7 +134,11 @@ texture table entries and caches linear and point-filter bind groups.
   save-slot rows render without reloading files. Host callbacks abstract replay
   directory IO, stamping/saving the active replay and mode-12 launch. The
   replay playback mode itself still needs the game runtime wiring.
-- `ResultMenu` owns the calc-priority-9 pause/result controller. State 0
+- `ResultMenu` owns the calc-priority-9 pause/result controller and is wired
+  into the live game loop through `ResultAppHost`: it updates before gameplay,
+  freezes world updates while state != 0, creates pause/result VMs on the
+  front/capture banks, draws its row overlay and returns to the title screen on
+  quit choices. State 0
   watches pause input (and config pause flag) while game manager timer/chain
   gates pass; states 1..5 implement the pause and confirmation menus; states
   6..13/21 implement result opening, score registration (`unknown00`/GUI
