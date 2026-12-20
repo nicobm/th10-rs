@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
 
-use crate::out::drawlist::{Blend, DrawCmd, Recorder, Renderer, TexId, Vertex};
+use crate::out::drawlist::{Blend, DrawCmd, Recorder, Renderer, TexId, Vertex, Rect};
 
 const FRAME_W: u32 = 640;
 const FRAME_H: u32 = 480;
@@ -180,15 +180,15 @@ impl Gfx {
         let frame_view = frame_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
         let point_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
@@ -537,7 +537,8 @@ impl Renderer for Gfx {
         self.sync_textures(rec);
         let mut verts: Vec<Vertex> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
-        let mut calls: Vec<(bool, BindRef, bool, u32, u32)> = Vec::new();
+        let mut calls: Vec<(bool, BindRef, bool, u32, u32, Option<Rect>)> = Vec::new();
+        let mut scissor: Option<Rect> = None;
         let mut temp_texs: Vec<wgpu::Texture> = Vec::new();
         let mut temp_binds: Vec<wgpu::BindGroup> = Vec::new();
         let quad_indices = |base: u32| [base, base + 1, base + 2, base + 1, base + 2, base + 3];
@@ -556,7 +557,7 @@ impl Renderer for Gfx {
                     let start = indices.len() as u32;
                     verts.extend(v);
                     indices.extend(quad_indices(base));
-                    calls.push((false, BindRef::Gpu(0), false, start, 6));
+                    calls.push((false, BindRef::Gpu(0), false, start, 6, scissor));
                 }
                 DrawCmd::Quad {
                     texture,
@@ -573,7 +574,7 @@ impl Renderer for Gfx {
                     verts.extend_from_slice(vertices);
                     indices.extend(quad_indices(base));
                     let add = *blend == Blend::Add;
-                    calls.push((add, BindRef::Gpu(tex), *point_filter, start, 6));
+                    calls.push((add, BindRef::Gpu(tex), *point_filter, start, 6, scissor));
                 }
                 DrawCmd::Text {
                     x,
@@ -624,7 +625,10 @@ impl Renderer for Gfx {
                     indices.extend(quad_indices(base));
                     temp_texs.push(tex);
                     temp_binds.push(bind);
-                    calls.push((false, BindRef::Temp(temp_binds.len() - 1), false, start, 6));
+                    calls.push((false, BindRef::Temp(temp_binds.len() - 1), false, start, 6, scissor));
+                }
+                DrawCmd::Scissor(rect) => {
+                    scissor = *rect;
                 }
             }
         }
@@ -680,7 +684,16 @@ impl Renderer for Gfx {
             if let (Some(vb), Some(ib)) = (&vb, &ib) {
                 pass.set_vertex_buffer(0, vb.slice(..));
                 pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                for (add, bind, point, start, count) in calls {
+                for (add, bind, point, start, count, scissor) in calls {
+                    if let Some(rect) = scissor {
+                        let x = rect.x.max(0.0) as u32;
+                        let y = rect.y.max(0.0) as u32;
+                        let w = (rect.x + rect.w).clamp(0.0, 640.0) as u32;
+                        let h = (rect.y + rect.h).clamp(0.0, 480.0) as u32;
+                        pass.set_scissor_rect(x.min(640), y.min(480), w.saturating_sub(x).max(1), h.saturating_sub(y).max(1));
+                    } else {
+                        pass.set_scissor_rect(0, 0, 640, 480);
+                    }
                     pass.set_pipeline(if add {
                         &self.pipelines.add
                     } else {

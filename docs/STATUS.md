@@ -1,8 +1,7 @@
 # Translation status
 
-Reference: `N0zoM1z0/th10` C++ reconstruction (TH10 v1.00a). This is the initial
-milestone; each row names the C++ files translated so far and the remaining
-subsystems.
+Reference: `N0zoM1z0/th10` C++ reconstruction (TH10 v1.00a). Each row names
+the C++ files translated so far and the remaining subsystems.
 
 ## Translated and tested
 
@@ -17,18 +16,21 @@ subsystems.
 | `formats/anm.rs` | `AnmManager.cpp` (`ReadAnmEntries`, `LoadTextureData`) | Entry v4, sprites, scripts, THTX decode |
 | `formats/ecl.rs` | `EclVm.cpp` (`AddScriptData`, `FindSubroutine`), `Enemy.cpp` (`LoadPackage`) | SCPT v1 database, include ANIM/ECLI, instruction accessors |
 | `formats/std.rs` | `StageLifecycle.cpp`, `StageScript.cpp`, `StageDraw.cpp` | Stage header, objects/primitives, instances, script instructions |
-| `formats/sht.rs` | `Player.cpp` (`PlayerLoadOptionData`) | Header, entry table, 0x34 descriptors |
+| `formats/sht.rs` | `Player.cpp` (`PlayerLoadOptionData`) | Header, 10+10 option position records at +0x20/+0x98, entry table, 0x34 descriptors |
 | `formats/thbgm.rs` | `SoundFormat.hpp`, `Sound.cpp` | 0x34 track records, ZWAV probe |
 | `core/rng.rs` | `RandomMath.cpp`, `RandomAdvance.cpp` | Exact 16/32/f32/signed/skip-pair formulas |
 | `core/fmath.rs` | `AnmManager.cpp` helpers | `AddNormalizeAngle`, `CalculateAnmInterpolation`, pinned libm |
 | `core/input.rs` | `InputPolling.cpp`, `InputState.cpp` | VK/DIK words, `MergeJoystickInput`, `PollInputFrame` 26/8 repeat, debug repeat |
 | `core/chain.rs` | `Chain.cpp` | Priority lists, enabled flags, return-value dispatcher |
-| `core/anm.rs` | `AnmManager.cpp` | VM script executor (opcodes -1..92), variables, interpolation objects, children (retained across `AddVmVariant0`), draw layers, 2D draw paths, texture loading, VM id/child/flag helpers |
+| `core/anm.rs` | `AnmManager.cpp` | VM script executor (opcodes -1..92), variables, interpolation objects, children (retained across `AddVmVariant0`), draw layers, 2D draw paths, camera-facing/projected/3D render modes 4–8, texture loading, VM id/child/flag helpers |
 | `core/ecl.rs` | `EclVm.cpp` | Tagged stack, frames, CALL/RETURN, jumps, math, comparisons, trig, FORMAT hooks, host trait |
 | `core/stage.rs` | `StageScript.cpp`, `StageLifecycle.cpp`, `StageCameraDefaults.cpp` | Stage script opcodes 0..14, camera/fog interpolation, object VMs, instance drawing, early/late draws |
 | `core/game_state.rs` | `GameScoreState.hpp`, `GuiScoreDisplay.cpp`, `ItemManager.cpp`, `SupervisorModes.cpp` | Score/faith/power/lives/rank/timer state and methods; aliases `g_ReplayCharacter`/`g_ReplayShotType`/`g_ReplayDifficulty` |
 | `core/frontend.rs` | `FrontEnd.cpp`, `FrontEndLaunch.cpp`, `FrontEnd.hpp`, `FrontEndLifecycle.cpp` | Cursor (`0xd8` layout), main menu/title flow, options/volume display, key config swap/commit, difficulty/character/shot type/stage selection, mode requests, host trait for ANM/audio |
-| `app.rs` (`RuntimeHost`) | `Main.cpp` front-end wiring | Loads `title.anm` (slot 25) / `title_v.anm` (slot 26), runs front-end update before ANM update, draws all 20 layers, persists config/score |
+| `core/game_manager.rs` | `GameManager.cpp`, `GameManager.hpp`, `GameStageDescriptor.hpp`, `SupervisorModes.cpp` route table | Mode flags, stage timer, reset/menu-transition/fail paths, frame counters, faith-decay gate, stage descriptor table (`stage01`–`stage07`, music/ECL paths) via host trait |
+| `core/player.rs` | `Player.cpp`, `Player.hpp`, `PlayerShotTracking.cpp`, `PlayerCollision.cpp` | `PlayerInitialize` state, `.sht` speed table math, 8-way movement/focus mode/clamping, option history + offsets + focus interpolation, Reimu/Marisa option rebuild (primary/secondary VMs), `PlayerEmitShotRows`/`SpawnShot`/`PlayerUpdateShots`, shot motion snapping, input shot cadence, draw VM and option/shot VM placement, `CalculateDamageToTarget` shot hit transition/scoring, direct `CheckPlayerCollision`/`PlayerHandleCollisionHit` state-4 entry |
+| `core/enemy.rs` | `Enemy.cpp`, `EnemyEclDispatcher.cpp`, `EnemyMotion.cpp`, `EnemyCallback.cpp` | `EnemyManager` spawn/update/destruction/clear, enemy runtime motion + position/scalar interpolations, visibility culling/bounds/facing animation, damage/callback threshold resolution, death finalize + item scatter RNG/events, full 0x100–0x1B4 ECL dispatcher (create/animation/motion/shooters/drops/life/boss-spell/rank/difficulty/laser events), managed VM creation and drawing setup |
+| `app.rs` (`RuntimeHost`, `GameRuntimeHost`) | `Main.cpp` front-end/game wiring | Loads `title.anm` (slot 25) / `title_v.anm` (slot 26), runs front-end update before ANM update, handles mode 7 by loading `stageNN.std` + background ANM into slot 4, `pl00/01.anm` + `.sht` into slot 8 and enemy ECL/package ANMs into slots 9.., runs stage/player/enemy updates and ANM primary/secondary updates, draws stage early/late + gameplay ANM layers + player/shot layers with playfield scissor, persists config/score |
 | `platform/*`, `joystick.rs`, `pacer.rs`, `crashlog.rs` | platform equivalents | Wayland-only keyboard/CSD font, Linux js reader, 60 Hz pacer |
 | `installer.rs`, `startup.rs`, `sources.rs`, `settings.rs` | `Main.cpp` startup/config paths | `verify`/`install`, XDG paths, `th10.dat` resolution |
 | `render/gfx.rs`, `render/text.rs` | D3D9 renderer replacement | wgpu 30 Vulkan, 640×480 frame, textures, quads, text, capture |
@@ -39,22 +41,33 @@ subsystems.
 Priority order for continuing the port:
 
 1. **World/game supervisor** (`GameManager.cpp`, `Main.cpp`, `Startup.cpp`,
-   `GameManagerLifecycle.cpp`, `GameStartupRuntime.cpp`): mode switching,
-   startup worker, chain registration, `GameManagerUpdate`, stage loading.
+   `GameManagerLifecycle.cpp`, `GameStartupRuntime.cpp`): the core
+   `GameManager` state machine, stage descriptor table, stage timer, stage
+   loading/drawing and enemy ECL spawning are translated. Remaining: full
+   `SupervisorModes` mode graph, `GameManagerInitialize`/cleanup pool ownership,
+   Gui/Result/Ending transitions.
 2. **FrontEnd remaining screens** (`FrontEnd.cpp`): the title/main menu,
    options, key config and difficulty → character → shot type (→ stage) flow
    are translated and wired to real `title.anm` assets. Still pending from
    `FrontEnd.cpp`: Replay, Practice, Music Room, Score Entry, Replay Save,
    AsciiManager stage score drawing, idle demo playback, controller-button
    capture for key config, and the full supervisor mode counter paths.
-3. **Player** (`Player.cpp`, `Player.hpp`, `PlayerCollision.cpp`,
-   `PlayerShotTracking.cpp`, `PlayerHudStartSpell.cpp`): movement, shot data,
-   option rebuild, shot pool, hit detection, death/bomb.
+3. **Player remaining** (`Player.cpp`, `PlayerCollision.cpp`,
+   `PlayerShotTracking.cpp`, `PlayerHudStartSpell.cpp`): movement, focus,
+   option placement, `.sht` shot emission/update and target-damage/collision
+   queries are translated and drawn. Still pending: shot-update/callback
+   tables, player death/bomb state transitions (states 0/2/3/4), effect rows,
+   auxiliary gates, HUD power/option animations and spell declarations.
 4. **Enemy + ECL dispatcher** (`Enemy.cpp`, `EnemyEclDispatcher.cpp`,
-   `EnemyMotion.cpp`, `EnemyCallback.cpp`, `EnemyLaser*.cpp`): ~6k lines of
-   enemy-specific ECL opcodes (0x100..0x1B4), bullet patterns, lasers, drops.
+   `EnemyMotion.cpp`, `EnemyCallback.cpp`, `EnemyLaser*.cpp`): the manager,
+   runtime, operands and 0x100..0x1B4 dispatcher are translated; bullet
+   patterns, drop scattering and laser requests are emitted as typed
+   `EnemyEvent`s. Still pending: the concrete bullet/laser consumers and
+   dialogue/GUI side effects referenced by those events.
 5. **Bullet + item managers** (`BulletManager.cpp`, `Bullet*.cpp`,
-   `ItemManager*.cpp`): pools, transforms, cancellation, items, score state.
+   `ItemManager*.cpp`): pools, transforms, cancellation, items, score state;
+   consume the enemy `FireBulletPattern`, `ItemSpawn`, `ClearBullets` and
+   `ClearRadius` events.
 6. **GUI/HUD/text** (`Gui.cpp` 2.4k lines, `AsciiManager` in `AnmManager.cpp`,
    `TextRenderer.cpp`, `SpellPanel.cpp`, `Hint.cpp`, `GameUiVmInterrupts.cpp`).
 7. **Replay runtime** (`ReplayManager.cpp` full record/playback integration,

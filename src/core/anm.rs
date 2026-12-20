@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::core::fmath;
 use crate::core::rng::Rng;
+use crate::core::stage::StageCamera;
 use crate::core::timer::{Timer, anm_game_speed, set_anm_game_speed};
 use crate::core::types::{Color, Float2, Float3, Int3, Matrix};
 use crate::formats::anm::{
@@ -598,6 +599,7 @@ pub struct AnmManager {
     pub screen_shake_y: f32,
     pub viewport: FloatRect,
     pub mix_color: Option<Color>,
+    pub active_camera: Option<StageCamera>,
     pub scripts_started_this_frame: u32,
     pub vms_processed_this_frame: u32,
 }
@@ -633,6 +635,7 @@ impl AnmManager {
                 bottom: 480.0,
             },
             mix_color: None,
+            active_camera: None,
             scripts_started_this_frame: 0,
             vms_processed_this_frame: 0,
         }
@@ -948,6 +951,89 @@ impl AnmManager {
             self.vms[n].vm.flags &= !F_DRAW_ENABLED;
             node = self.vms[n].layer_next;
         }
+    }
+
+    /// `AnmVmIdView::SetFlag2` (0x449590): set draw-enabled on the VM and,
+    /// when it is a root, on every node in its child chain.
+    pub fn set_vm_flag2(&mut self, id: u32) {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return;
+        };
+        self.vms[slot].vm.flags |= F_DRAW_ENABLED;
+        if self.vms[slot].layer_prev.is_some() {
+            return;
+        }
+        let mut node = self.vms[slot].layer_next;
+        while let Some(n) = node {
+            if n >= self.vms.len() {
+                break;
+            }
+            self.vms[n].vm.flags |= F_DRAW_ENABLED;
+            node = self.vms[n].layer_next;
+        }
+    }
+
+    /// `AnmSetVmScriptIndexAndExecute` (0x4496D0): preserve the VM's loaded
+    /// resource and switch to another script of that resource.
+    pub fn rescript_vm_by_id(&mut self, id: u32, script_index: i32) -> bool {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return false;
+        };
+        let Some(loaded) = self.vms[slot].vm.anm_file else {
+            return false;
+        };
+        self.set_and_execute_script_idx(slot, loaded, script_index);
+        true
+    }
+
+    /// Direct assignment to a single VM's `rotation.z` (shot impact VMs).
+    pub fn set_vm_rotation_z(&mut self, id: u32, angle: f32) -> bool {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return false;
+        };
+        self.vms[slot].vm.rotation.z = angle;
+        true
+    }
+
+    /// Direct assignment to a single VM's `positionOffset` (ECL world anchor).
+    pub fn set_vm_position_offset(&mut self, id: u32, offset: Float3) -> bool {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return false;
+        };
+        self.vms[slot].vm.position_offset = offset;
+        true
+    }
+
+    /// Direct assignment to a single VM's `position` used by player shot updates.
+    pub fn set_vm_position(&mut self, id: u32, position: Float3) -> bool {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return false;
+        };
+        self.vms[slot].vm.position = position;
+        true
+    }
+
+    /// `AnmRenderManagerView::SetVmWorldPosition` (0x449350): add the
+    /// playfield origin (+224, +16) to a world position and publish it as
+    /// `positionOffset` on the VM and its root child chain.
+    pub fn set_vm_world_position(&mut self, id: u32, position: Float3) -> bool {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return false;
+        };
+        let offset = Float3::new(position.x + 224.0, position.y + 16.0, position.z);
+        self.vms[slot].vm.position_offset = offset;
+        if self.vms[slot].layer_prev.is_some() {
+            return true;
+        }
+        let mut node = self.vms[slot].layer_next;
+        while let Some(n) = node {
+            if n >= self.vms.len() {
+                break;
+            }
+            self.vms[n].vm.position_offset = offset;
+            node = self.vms[n].layer_next;
+        }
+        true
     }
 
     pub fn set_pending_interrupt(&mut self, id: u32, interrupt: i16) {
@@ -2407,7 +2493,9 @@ impl AnmManager {
             0 => self.draw_no_rotation(vm, rec, true),
             2 => self.draw_no_rotation(vm, rec, false),
             1 | 3 => self.draw_2d(vm, rec),
-            4..=8 => self.draw_no_rotation(vm, rec, false),
+            4 | 6 => self.draw_camera_facing_quad(vm, rec),
+            5 | 7 => self.draw_projected_3d_quad(vm, rec),
+            8 => self.draw_3d(vm, rec),
             9 => self.draw_generated_vertices(vm, rec),
             _ => {}
         }
@@ -2487,10 +2575,20 @@ impl AnmManager {
         let max_y = ys[0].max(ys[1]).max(ys[2]).max(ys[3]);
         let min_y = ys[0].min(ys[1]).min(ys[2]).min(ys[3]);
         let _ = &mut max_x;
-        if max_x < self.viewport.left
-            || max_y < self.viewport.top
-            || min_x > self.viewport.right
-            || min_y > self.viewport.bottom
+        let clip = self
+            .active_camera
+            .as_ref()
+            .map(|camera| FloatRect {
+                left: camera.viewport.x,
+                top: camera.viewport.y,
+                right: camera.viewport.x + camera.viewport.w,
+                bottom: camera.viewport.y + camera.viewport.h,
+            })
+            .unwrap_or(self.viewport);
+        if max_x < clip.left
+            || max_y < clip.top
+            || min_x > clip.right
+            || min_y > clip.bottom
         {
             return;
         }
@@ -2511,6 +2609,167 @@ impl AnmManager {
             Blend::Add
         };
         rec.draw_quad(Some(sprite.texture), vertices, blend, vm.use_point_filter());
+    }
+
+    fn update_3d_matrix(vm: &mut AnmVm) {
+        if vm.has_flag(F_USE_STATIC_MATRIX)
+            || (!vm.has_flag(F_UPDATE_SCALE) && !vm.has_flag(F_UPDATE_ROTATION))
+        {
+            return;
+        }
+        vm.matrix_27c = vm.matrix_23c;
+        vm.matrix_27c.values[0] *= vm.scale_x;
+        vm.matrix_27c.values[5] *= vm.scale_y;
+        vm.set_flag(F_UPDATE_SCALE, false);
+        if vm.rotation.x != 0.0 {
+            let rot = Matrix::rotation_x(vm.rotation.x);
+            vm.matrix_27c = Matrix::multiply(&vm.matrix_27c, &rot);
+        }
+        if vm.rotation.y != 0.0 {
+            let rot = Matrix::rotation_y(vm.rotation.y);
+            vm.matrix_27c = Matrix::multiply(&vm.matrix_27c, &rot);
+        }
+        if vm.rotation.z != 0.0 {
+            let rot = Matrix::rotation_z(vm.rotation.z);
+            vm.matrix_27c = Matrix::multiply(&vm.matrix_27c, &rot);
+        }
+        vm.set_flag(F_UPDATE_ROTATION, false);
+    }
+
+    fn anchor_xy(vm: &AnmVm, half_width: f32, half_height: f32) -> ([f32; 4], [f32; 4]) {
+        let vx = match vm.render_state_a() {
+            1 => [0.0, half_width * 2.0, 0.0, half_width * 2.0],
+            2 => [-half_width * 2.0, 0.0, -half_width * 2.0, 0.0],
+            _ => [-half_width, half_width, -half_width, half_width],
+        };
+        let vy = match vm.render_state_b() {
+            1 => [0.0, 0.0, half_height * 2.0, half_height * 2.0],
+            2 => [-half_height * 2.0, -half_height * 2.0, 0.0, 0.0],
+            _ => [-half_height, -half_height, half_height, half_height],
+        };
+        (vx, vy)
+    }
+
+    /// Render modes 4 and 6 (`ProjectCameraFacingQuad` / `DrawCameraFacingQuad`).
+    fn draw_camera_facing_quad(&self, vm: &mut AnmVm, rec: &mut Recorder) {
+        let Some(camera) = self.active_camera else {
+            self.draw_no_rotation(vm, rec, false);
+            return;
+        };
+        let Some(sprite) = vm.loaded_sprite else {
+            return;
+        };
+        let tx = vm.alternate_position.x + vm.position_offset.x + vm.position.x;
+        let ty = vm.alternate_position.y + vm.position_offset.y + vm.position.y;
+        let tz = vm.alternate_position.z + vm.position_offset.z + vm.position.z;
+        let world = Matrix::translation(tx, ty, tz);
+        let projected = camera.project(Float3::ZERO, &world);
+        if projected.z < 0.0 || projected.z > 1.0 {
+            return;
+        }
+        let origin = camera.project(camera.camera_right, &world);
+        let delta = origin.sub(projected);
+        let reference = delta.length() * 0.5;
+        let sprite_width = vm.sprite_width * vm.scale_x * reference;
+        let sprite_height = vm.sprite_height * vm.scale_y * reference;
+        let sine = fmath::sin_f(vm.rotation.z);
+        let cosine = fmath::cos_f(vm.rotation.z);
+        let (vx, vy) = Self::anchor_xy(vm, sprite_width * 0.5, sprite_height * 0.5);
+        let mut quad = [Float3::ZERO; 4];
+        for i in 0..4 {
+            quad[i] = Float3::new(
+                vx[i] * cosine - vy[i] * sine + projected.x,
+                vx[i] * sine + vy[i] * cosine + projected.y,
+                projected.z,
+            );
+        }
+        let _ = sprite;
+        self.draw_inner(vm, quad, rec, false);
+    }
+
+    /// Render modes 5 and 7 (`Project3DQuad` / `DrawProjected3DQuad`).
+    fn draw_projected_3d_quad(&self, vm: &mut AnmVm, rec: &mut Recorder) {
+        let Some(camera) = self.active_camera else {
+            self.draw_no_rotation(vm, rec, false);
+            return;
+        };
+        if vm.loaded_sprite.is_none() {
+            return;
+        }
+        Self::update_3d_matrix(vm);
+        let mut world = vm.matrix_27c;
+        world.values[12] += vm.alternate_position.x + vm.position_offset.x + vm.position.x;
+        world.values[13] += vm.alternate_position.y + vm.position_offset.y + vm.position.y;
+        world.values[14] =
+            vm.alternate_position.z + vm.position_offset.z + vm.position.z;
+        let mut local_x = [-128.0f32, 128.0, -128.0, 128.0];
+        match vm.render_state_a() {
+            1 => {
+                local_x = [0.0, 256.0, 0.0, 256.0];
+            }
+            2 => {
+                local_x = [-256.0, 0.0, -256.0, 0.0];
+            }
+            _ => {}
+        }
+        let mut local_y = [-128.0f32, -128.0, 128.0, 128.0];
+        match vm.render_state_b() {
+            1 => {
+                local_y = [0.0, 0.0, 256.0, 256.0];
+            }
+            2 => {
+                local_y = [-256.0, -256.0, 0.0, 0.0];
+            }
+            _ => {}
+        }
+        let mut quad = [Float3::ZERO; 4];
+        for i in 0..4 {
+            quad[i] = camera.project(Float3::new(local_x[i], local_y[i], 0.0), &world);
+        }
+        self.draw_inner(vm, quad, rec, false);
+    }
+
+    /// Render mode 8 (`Draw3D`): project the fixed -128..+128 quad through
+    /// the VM world matrix and active stage camera.
+    fn draw_3d(&self, vm: &mut AnmVm, rec: &mut Recorder) {
+        let Some(camera) = self.active_camera else {
+            self.draw_no_rotation(vm, rec, false);
+            return;
+        };
+        if vm.loaded_sprite.is_none() {
+            return;
+        }
+        Self::update_3d_matrix(vm);
+        let mut world = vm.matrix_27c;
+        let half_w = (vm.sprite_width * vm.scale_x * 0.5).abs();
+        let half_h = (vm.sprite_height * vm.scale_y * 0.5).abs();
+        let base_x =
+            vm.alternate_position.x + vm.position_offset.x + vm.position.x;
+        let base_y =
+            vm.alternate_position.y + vm.position_offset.y + vm.position.y;
+        world.values[12] = match vm.render_state_a() {
+            1 => base_x - half_w,
+            2 => base_x + half_w,
+            _ => base_x,
+        };
+        world.values[13] = match vm.render_state_b() {
+            1 => base_y - half_h,
+            2 => base_y + half_h,
+            _ => base_y,
+        };
+        world.values[14] =
+            vm.alternate_position.z + vm.position_offset.z + vm.position.z;
+        let local = [
+            Float3::new(-128.0, -128.0, 0.0),
+            Float3::new(128.0, -128.0, 0.0),
+            Float3::new(-128.0, 128.0, 0.0),
+            Float3::new(128.0, 128.0, 0.0),
+        ];
+        let mut quad = [Float3::ZERO; 4];
+        for i in 0..4 {
+            quad[i] = camera.project(local[i], &world);
+        }
+        self.draw_inner(vm, quad, rec, false);
     }
 
     fn draw_no_rotation(&self, vm: &AnmVm, rec: &mut Recorder, round: bool) {
@@ -2780,6 +3039,64 @@ mod tests {
         }
         assert_eq!(rec.textures.len(), 2);
         assert_eq!((rec.textures[1].width, rec.textures[1].height), (2, 2));
+    }
+
+    #[test]
+    fn stage_3d_render_modes_project_through_active_camera() {
+        use crate::core::stage::StageCamera;
+        use crate::core::types::{Float3, Matrix};
+
+        fn tiny_vm(render_mode: u32) -> AnmVm {
+            let mut vm = AnmVm::default();
+            vm.initialize();
+            vm.set_flag(F_VISIBLE, true);
+            vm.set_flag(F_DRAW_ENABLED, true);
+            vm.loaded_sprite = Some(FlatSprite {
+                texture: TexId(0),
+                source_x: 0.0,
+                source_y: 0.0,
+                source_right: 2.0,
+                source_bottom: 2.0,
+                texture_width: 2.0,
+                texture_height: 2.0,
+                u_start: 0.0,
+                v_start: 0.0,
+                u_end: 1.0,
+                v_end: 1.0,
+                width: 2.0,
+                height: 2.0,
+                horizontal_scale: 1.0,
+                vertical_scale: 1.0,
+            });
+            vm.sprite_width = 2.0;
+            vm.sprite_height = 2.0;
+            vm.matrix_23c = Matrix::identity();
+            vm.matrix_23c.values[0] = 2.0 / 256.0;
+            vm.matrix_23c.values[5] = 2.0 / 256.0;
+            vm.matrix_27c = vm.matrix_23c;
+            vm.set_render_mode(render_mode);
+            vm
+        }
+
+        let mut camera = StageCamera::default();
+        camera.position = Float3::new(0.0, 0.0, 100.0);
+        camera.direction = Float3::new(0.0, 0.0, -100.0);
+        camera.up = Float3::new(0.0, 1.0, 0.0);
+        camera.configure();
+
+        let mut mgr = AnmManager::new();
+        mgr.active_camera = Some(camera);
+        for mode in [4, 5, 6, 7, 8] {
+            let mut vm = tiny_vm(mode);
+            let mut rec = Recorder::new();
+            mgr.draw_vm(&mut vm, &mut rec);
+            assert_eq!(rec.cmds.len(), 1, "render mode {mode} should emit a quad");
+            let crate::out::drawlist::DrawCmd::Quad { vertices, .. } = &rec.cmds[0] else {
+                panic!("expected quad for mode {mode}");
+            };
+            assert!(vertices[0].pos[0].is_finite());
+            assert!(vertices[0].pos[1].is_finite());
+        }
     }
 
     #[test]

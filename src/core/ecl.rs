@@ -513,6 +513,118 @@ impl EclVmContext {
         }
     }
 
+    /// `StartSubroutine` applied to a separate child context, used by
+    /// `EclVmHost::SpawnThread` (0x44E650). Argument operands are read from
+    /// `caller` (including stack-relative and host selectors) and written to
+    /// `destination`'s tagged stack.
+    pub fn start_subroutine_from(
+        caller: &mut EclVmContext,
+        destination: &mut EclVmContext,
+        host: &mut dyn EclHost,
+        db: &EclDatabase,
+        first_argument: u32,
+    ) -> i32 {
+        let Some(call_ptr) = caller.instruction else {
+            return -1;
+        };
+        let Some(call) = caller.instruction_for(db, call_ptr) else {
+            return -1;
+        };
+        let Some(file_data) = db.file_data(call.file) else {
+            return -1;
+        };
+        let inline_bytes = u32_at(file_data, call.off + 0x10).unwrap_or(0) as i32;
+        let mut metadata_offset = inline_bytes + (first_argument as i32) * 4 + 4;
+        let previous_top = destination.stack_top;
+        let mut argument_offset = previous_top.wrapping_add(8);
+        if previous_top == 0 {
+            let zero = 0i32;
+            destination.stack_push(0, 4, &zero.to_le_bytes());
+            argument_offset = 12;
+        }
+        let operand_count = call.operand_count as u32;
+        let call_off = call.off;
+        let mut argument_index = first_argument + 1;
+        while argument_index < operand_count {
+            let metadata = (call_off + 0x10).wrapping_add(metadata_offset as usize);
+            let source_type = *file_data.get(metadata).unwrap_or(&0);
+            let destination_type = *file_data.get(metadata + 1).unwrap_or(&0);
+            let operand_word = u32_at(file_data, metadata.wrapping_add(4)).unwrap_or(0);
+            if source_type == b'f' || source_type == b'g' {
+                let resolved = caller.read_float_value(
+                    host,
+                    call,
+                    argument_index as usize,
+                    f32::from_bits(operand_word),
+                );
+                let arg_off = argument_offset as usize;
+                if let Some(slot) = destination.stack_data.get_mut(arg_off..arg_off + 4) {
+                    if destination_type == b'f' {
+                        slot.copy_from_slice(&resolved.to_bits().to_le_bytes());
+                    } else {
+                        slot.copy_from_slice(&(resolved as i32).to_le_bytes());
+                    }
+                }
+            } else {
+                let resolved = caller.read_int_value(
+                    host,
+                    db,
+                    call,
+                    argument_index as usize,
+                    operand_word as i32,
+                );
+                let arg_off = argument_offset as usize;
+                if let Some(slot) = destination.stack_data.get_mut(arg_off..arg_off + 4) {
+                    if destination_type == b'f' {
+                        slot.copy_from_slice(&(resolved as f32).to_bits().to_le_bytes());
+                    } else {
+                        slot.copy_from_slice(&resolved.to_le_bytes());
+                    }
+                }
+            }
+            argument_index += 1;
+            metadata_offset = metadata_offset.wrapping_add(8);
+            argument_offset = argument_offset.wrapping_add(4);
+        }
+
+        let zero = 0i32;
+        if previous_top != 0 {
+            let preserved = destination.pop_word().unwrap_or(0);
+            destination.stack_top = previous_top;
+            let off = previous_top.wrapping_sub(4);
+            if off >= 0 {
+                destination.write_word(off as usize, preserved);
+            }
+            destination.stack_push(0, 4, &caller.current_time.to_bits().to_le_bytes());
+            destination.stack_push(0, 4, &zero.to_le_bytes());
+        } else {
+            destination.stack_top = 4;
+            destination.stack_push(0, 4, &zero.to_le_bytes());
+            destination.stack_push(0, 4, &zero.to_le_bytes());
+        }
+        let name_at = call.off + 0x14;
+        let Some(name_slice) = file_data.get(name_at..) else {
+            destination.instruction = None;
+            return -1;
+        };
+        let name_len = name_slice
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(name_slice.len());
+        let name = &name_slice[..name_len];
+        match db.find_subroutine(name) {
+            Some((file, off)) => {
+                destination.instruction = Some(CodePtr { file, off });
+                destination.current_time = 0.0;
+                0
+            }
+            None => {
+                destination.instruction = None;
+                -1
+            }
+        }
+    }
+
     /// `EclVmContext::Run`.
     pub fn run(
         &mut self,

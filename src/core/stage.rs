@@ -714,6 +714,7 @@ impl Stage {
         rec: &mut Recorder,
     ) {
         self.published_camera.configure();
+        mgr.active_camera = Some(self.published_camera);
         let mut visible = 0;
         let mut culled = 0;
         let mut draws = 0;
@@ -777,6 +778,8 @@ impl Stage {
         }
         self.published_camera = self.camera;
         self.published_camera.configure();
+        mgr.active_camera = Some(self.published_camera);
+        rec.set_scissor(Some(Rect::PLAYFIELD));
         // Clear playfield to the camera fog color (RGB low 24 bits).
         let fog = self.camera.fog.packed_color;
         rec.clear(
@@ -804,6 +807,7 @@ impl Stage {
         }
         self.published_camera = self.camera;
         self.published_camera.configure();
+        mgr.active_camera = Some(self.published_camera);
         mgr.draw_layer(17, rec);
         mgr.draw_layer(18, rec);
         if self.flags & 1 != 0 {

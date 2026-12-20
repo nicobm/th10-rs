@@ -168,6 +168,23 @@ impl GameScoreState {
         }
     }
 
+    /// `GameUpdateFaithDecay` (0x418A00): shared timer countdown before decay.
+    pub fn update_faith_decay(&mut self) {
+        if self.timer.current > 0 {
+            self.timer.add(-1.0);
+            return;
+        }
+        if self.faith > 5000 {
+            self.faith = self.faith.wrapping_sub(self.unknown10);
+            if self.unknown10 < 18 {
+                self.unknown10 = 18;
+            }
+            if self.faith < 5000 {
+                self.faith = 5000;
+            }
+        }
+    }
+
     /// `GameScoreStateView::SelectNextStage` (0x421B70): selected = next.
     pub fn select_next_stage(&mut self) {
         self.selected_stage = self.next_stage;
@@ -231,6 +248,26 @@ mod tests {
         assert!(r.overshot);
         assert_eq!(s.power, 100);
         assert!(!s.add_power(10).threshold_crossed);
+    }
+
+    #[test]
+    fn faith_decay_timer_and_floor() {
+        let mut s = GameScoreState::default();
+        s.faith = 6000;
+        s.unknown10 = 1;
+        s.timer.set_current(2);
+        s.update_faith_decay();
+        assert_eq!(s.timer.current, 1);
+        assert_eq!(s.faith, 6000);
+        s.update_faith_decay();
+        assert_eq!(s.timer.current, 0);
+        s.update_faith_decay();
+        assert_eq!(s.faith, 5999);
+        assert_eq!(s.unknown10, 18);
+        for _ in 0..100 {
+            s.update_faith_decay();
+        }
+        assert_eq!(s.faith, 5000);
     }
 
     #[test]

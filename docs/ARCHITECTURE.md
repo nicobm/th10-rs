@@ -11,8 +11,8 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
           ├─► render/gfx (wgpu Vulkan) ◄── out/drawlist::Recorder
           ├─► audio/audio (oxisound-pulse)
           └─► core (no I/O, no GPU, no audio device)
-                 frontend  game_state  anm  ecl  stage
-                 input  rng  fmath  timer  chain  config
+                 frontend  game_manager  game_state  player  enemy
+                 anm  ecl  stage  input  rng  fmath  timer  chain  config
 ```
 
 ## Pure core rules
@@ -39,13 +39,26 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
    `Audio`) → `AnmManager::update_primary` / `update_secondary`.
    `TH10_INPUT` scripts use `frames:mask` runs (mask is the TH10 input bit word).
    When the front-end requests supervisor mode 7 the app holds the frame with a
-   "GameManager mode 7 requested" placeholder until the gameplay translation
-   lands; mode 3 exits cleanly.
+   stage load: the selected `stageNN.std` and embedded background ANM are
+   loaded into slot 4, the `stageNN.ecl` package database and its animation
+   resources (`enemy.anm`, `stgenmNN.anm`) are loaded into slots 9.., the
+   player ANM/`.sht` is loaded into slot 8, the stage BGM starts, and
+   `GameManager` drives the stage timer/object VMs. Each gameplay frame runs
+   `GameManager` → stage update → player update → enemy runtime/ECL update →
+   ANM primary/secondary updates. Mode 3 exits cleanly; a failed stage load
+   falls back to the mode-7 placeholder.
 3. The frame is emitted into a `Recorder` (`Clear`, `Quad`, `Text`) — the front
-   end draws ANM layers 0..19 from `title.anm`/`title_v.anm`; without title
-   assets the app falls back to a diagnostic text frame — and `Gfx::render`
-   renders it into a 640×480 `Rgba8Unorm` frame texture, then aspect-fits that
-   texture onto the Vulkan swapchain.
+   end draws ANM layers 0..19 from `title.anm`/`title_v.anm`; in a stage the
+   app calls `Stage::draw_early`, layer 0 effects, `Stage::draw_late`, enemy/
+   effect layers 1..8, the player main VM, layers 9..14, and layer 15/16/19
+   (shots/options/screen effects) over the active stage camera and renders
+   ANM modes 4–8 as camera-facing/projected/3D quads; the stage drawing sets a
+   `Scissor(PLAYFIELD)` draw command so the Vulkan renderer clips projected
+   stage quads to the 384×448 playfield. Without title assets the app falls
+   back to a diagnostic text frame — and `Gfx::render` renders it into a
+   640×480 `Rgba8Unorm` frame texture, then aspect-fits that texture onto the
+   Vulkan swapchain. Texture samplers use repeat addressing to match D3D9's
+   default wrap state for scrolling stage textures.
 4. `TH10_SHOT=<frame>` reads back the frame texture to `/tmp/th10_shot.png`
    (optionally resized to `TH10_SHOT_SIZE=WxH`) and exits.
 
@@ -68,3 +81,7 @@ texture table entries and caches linear and point-filter bind groups.
   `InitializeVm` executes scripts and attaches child VMs before
   `AddVmVariant0`; clearing those links there would break interrupt propagation
   to title and menu children (covered by a regression test).
+- Enemy ECL scripts run through the same deterministic `EclVmContext` with a
+  per-enemy `EclHost` (operand selectors, variable slots, thread spawning,
+  0x100–0x1B4 dispatcher). Effects owned by not-yet-translated pools are queued
+  as ordered `EnemyEvent`s so RNG state and script order stay reproducible.

@@ -20,7 +20,7 @@ input development libraries.
 > You must legally own a copy of *東方風神録 ～ Mountain of Faith.* (original Japanese
 > v1.00a edition) and supply your own `th10.dat` and `thbgm.dat`.
 
-## Current status (front-end milestone)
+## Current status (stage + enemy milestone)
 
 The deterministic core and all on-disk formats are translated and covered by unit
 tests; the window, renderer, audio and installer work end-to-end. With real
@@ -28,10 +28,21 @@ v1.00a assets the binary now boots directly into the **translated front end**:
 `title.anm` / `title_v.anm` render the original title and main menu, and the
 menu → difficulty → character → shot type flow, options, key configuration,
 config persistence and 60 Hz pacing run through `core::frontend`. Reaching
-"Game Start" requests supervisor mode 7; the gameplay state machines (stage
-flow, Player, Enemy, Bullet, Item, Gui, Ending, Result) and the remaining
-front-end screens (Replay, Practice, Music Room, Score Entry, Replay Save) are
-the next translation phase. Without title ANMs the app keeps a diagnostic
+"Game Start" requests supervisor mode 7, loads the selected `stageNN.std` and
+its embedded background ANM, plays the stage BGM, and runs the translated
+`GameManager` stage timer/ANM 3D render modes 4–8 to present the scrolling
+stage backdrop. The player runtime is now active on top of the stage: Reimu/
+Marisa `.sht` speed tables, movement/focus clamping, option placement math,
+shot emission from the `.sht` descriptor rows, shot motion/update and the
+player/option/shot VM sprites all run in the playfield. The enemy runtime is
+also live: `stageNN.ecl` packages load `enemy.anm`/`stgenmNN.anm`, the enemy
+ECL dispatcher (spawns, animation selection, motion/interpolation, life,
+callback thresholds, shooters, drops and boss/spell state) runs, enemy ANM VMs
+render on their gameplay layers, and player shots damage/kill enemies with
+faith/score/drop handling. Bullet pool streaming, item pickup, lasers, Gui,
+player death/bomb transitions, Ending and Result state machines, plus the
+remaining front-end screens (Replay, Practice, Music Room, Score Entry, Replay
+Save), are the next translation phase. Without title ANMs the app keeps a diagnostic
 fallback screen. See [`docs/STATUS.md`](docs/STATUS.md) for the file-by-file
 mapping against the C++ source.
 
@@ -46,9 +57,13 @@ Translated so far:
   priority chain scheduler, ANM VM + render manager (all opcodes, 2D draw paths,
   interpolation objects, child VMs, draw layers), ECL VM (tagged stack, frames,
   calls, jumps, math/comparisons/trig), stage script/camera/fog runtime,
-  `GameScoreState` (faith/power/lives/rank/timer), and `FrontEndController`
-  (cursor, main menu, options, key config, difficulty/character/shot type/stage
-  selection, score profile helpers).
+  `GameScoreState` (faith/power/lives/rank/timer), `GameManager` (stage
+  descriptor table, stage timer/flags, reset and mode transition hooks),
+  `Player` (movement/focus, option history, `.sht` shot emission/update and
+  target damage/collision queries), `EnemyManager`/enemy ECL host (spawns,
+  motion/interpolation, callbacks, patterns/drops/boss-spell dispatcher),
+  and `FrontEndController` (cursor, main menu, options, key config,
+  difficulty/character/shot type/stage selection, score profile helpers).
 - **Platform** — Wayland-only `winit` window/input, `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
   streaming/looping, Linux joystick hot-plug, headless `verify`/`install` CLI.
@@ -130,7 +145,10 @@ th10-rs/
 │   │   ├── ecl.rs              # ECL interpreter + host trait
 │   │   ├── stage.rs            # .std stage runtime, camera/fog, script
 │   │   ├── frontend.rs         # FrontEnd cursor/screens/menu/options/select
+│   │   ├── game_manager.rs     # GameManager state, stage descriptors
 │   │   ├── game_state.rs       # GameScoreState (score/faith/power/rank)
+│   │   ├── player.rs           # Player movement/options/shots/damage
+│   │   ├── enemy.rs            # Enemy manager/runtime + ECL host
 │   │   ├── input.rs            # PollInputFrame / InputBindingSet / repeat
 │   │   ├── rng.rs, fmath.rs, timer.rs, types.rs, chain.rs, config.rs
 │   ├── formats/                # pure parsers/writers, byte slices only
@@ -179,7 +197,8 @@ cargo clippy --all-targets -- -D warnings
 
 Unit tests cover cipher round-trips and archive building, LZSS round-trips, ANM
 container/THTX parsing, ANM VM execution and draw emission, ECL call/frame and
-host variable semantics, score save/load, replay save/parse, stage parsing,
+host variable semantics, enemy spawn/ECL dispatch/motion/callback/scatter and
+shot-damage integration, score save/load, replay save/parse, stage parsing,
 SHT parsing, RNG sequence, input repeat/mapping, installer staging, and CLI
 integration (`verify`/`install`/help).
 

@@ -19,9 +19,18 @@ use crate::core::config::Config;
 use crate::core::frontend::{
     FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost,
 };
+use crate::core::game_manager::{
+    GameManager, GameManagerHost, STAGES, StageDescriptor, stage_descriptor,
+};
+use crate::core::enemy::{EnemyManager, EnemyWorld, load_ecl_database};
 use crate::core::input::{PAUSE, poll_input_frame};
+use crate::core::player::Player;
 use crate::core::rng::Rng;
+use crate::core::stage::Stage;
+use crate::formats::ecl::EclFile;
 use crate::formats::score::Statistics;
+use crate::formats::sht::{PlayerOptionData, SHOT_DATA_FILENAMES};
+use crate::formats::std::StageData;
 use crate::joystick::Joystick;
 use crate::out::drawlist::{Recorder, Renderer};
 use crate::pacer::{Pacer, Tick};
@@ -60,8 +69,91 @@ struct Running {
     title_loaded: Option<LoadedId>,
     title_v_loaded: Option<LoadedId>,
     ascii_loaded: Option<LoadedId>,
+    bullet_loaded: Option<LoadedId>,
     frontend: FrontEndController,
     game_requested: Option<i32>,
+    game: Option<GameSession>,
+}
+
+struct GameSession {
+    stage_index: i32,
+    manager: GameManager,
+    stage: Stage,
+    player: Player,
+    enemy: EnemyManager,
+    pending_mode: Option<i32>,
+    transition_effects: Vec<(i32, i32)>,
+}
+
+struct GameRuntimeHost<'a> {
+    stage: &'a mut Stage,
+    player: &'a mut Player,
+    enemy: &'a mut EnemyManager,
+    anm: &'a mut AnmManager,
+    audio: &'a mut Audio,
+    stats: &'a mut Statistics,
+    record_index: usize,
+    character: i32,
+    shot_type: i32,
+    power: i16,
+    descriptor: StageDescriptor,
+    pending_mode: &'a mut Option<i32>,
+    transition_effects: &'a mut Vec<(i32, i32)>,
+}
+
+impl GameManagerHost for GameRuntimeHost<'_> {
+    fn prepare_animation_slots(&mut self) {
+        self.stage.prepare_animation_slots(self.anm);
+    }
+
+    fn reset_stage(&mut self, game_state: &mut crate::core::game_state::GameScoreState) {
+        self.player
+            .reset_for_stage(self.anm, self.power, self.character, self.shot_type);
+        let camera = self.stage.camera;
+        let mut world = EnemyWorld {
+            anm: self.anm,
+            player: self.player,
+            score: game_state,
+            camera: Some(camera),
+        };
+        self.enemy.reset_stage(&mut world);
+    }
+
+    fn play_music(&mut self, _music_index: i32) {
+        self.audio.play_bgm_name(self.descriptor.music_paths[0]);
+    }
+
+    fn update_gui(&mut self) {}
+
+    fn clear_effect_interrupts(&mut self) {}
+
+    fn increment_active_frames(&mut self) {
+        if let Some(record) = self.stats.records.get_mut(self.record_index)
+            && record.active_frames < 215_999_999
+        {
+            record.active_frames += 1;
+        }
+    }
+
+    fn can_decay_faith(&self) -> bool {
+        !self.enemy.has_boss()
+    }
+
+    fn request_transition_state(&mut self, state: i32) {
+        log::info!("game mode transition state {state}");
+    }
+
+    fn request_mode(&mut self, mode: i32) {
+        *self.pending_mode = Some(mode);
+    }
+
+    fn trigger_transition_effect(&mut self, kind: i32, frames: i32) {
+        self.transition_effects.push((kind, frames));
+    }
+
+    fn stop_worker(&mut self) {}
+
+    fn queue_dummy_music(&mut self, _variant: i32) {}
 }
 
 /// Adapter wiring the deterministic front-end controller to the live ANM
@@ -189,6 +281,7 @@ impl Running {
         let mut title_loaded = None;
         let mut title_v_loaded = None;
         let mut ascii_loaded = None;
+        let mut bullet_loaded = None;
         for (slot, name) in [
             (6usize, "front.anm"),
             (2, "ascii.anm"),
@@ -205,6 +298,7 @@ impl Running {
                     Ok(id) => {
                         match slot {
                             2 => ascii_loaded = Some(id),
+                            7 => bullet_loaded = Some(id),
                             25 => title_loaded = Some(id),
                             26 => title_v_loaded = Some(id),
                             _ => {}
@@ -256,8 +350,10 @@ impl Running {
             title_loaded,
             title_v_loaded,
             ascii_loaded,
+            bullet_loaded,
             frontend: FrontEndController::new(),
             game_requested: None,
+            game: None,
         })
     }
 
@@ -271,7 +367,9 @@ impl Running {
             *index += 1;
         }
         let _ = poll_input_frame(&mut self.input, word, &pad);
-        if (self.title_loaded.is_none() || self.game_requested.is_some())
+        if (self.title_loaded.is_none()
+            || self.game_requested.is_some()
+            || self.game.is_some())
             && self.input.pressed & PAUSE != 0
         {
             // Diagnostic fallback and the pending-gameplay placeholder keep
@@ -280,9 +378,220 @@ impl Running {
         }
     }
 
+    fn start_stage(&mut self, stage_index: i32) -> anyhow::Result<()> {
+        let descriptor = stage_descriptor(stage_index)
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("unknown stage index {stage_index}"))?;
+        let raw = self
+            .source
+            .read(descriptor.std_path)
+            .ok_or_else(|| anyhow::anyhow!("missing {}", descriptor.std_path))?;
+        let data = StageData::parse(raw)?;
+        let anm_path = data.header.anm_path.clone();
+        let raw_anm = self
+            .source
+            .read(&anm_path)
+            .ok_or_else(|| anyhow::anyhow!("missing stage ANM {anm_path}"))?;
+
+        // Retire the front-end VMs before loading the stage ANM into slot 4.
+        if let Some(loaded) = self.title_loaded {
+            self.anm.mark_loaded_vms_for_deletion(loaded);
+        }
+        if let Some(loaded) = self.title_v_loaded {
+            self.anm.mark_loaded_vms_for_deletion(loaded);
+        }
+        self.anm.update_primary();
+        self.anm.update_secondary();
+
+        let loaded_anm = self.anm.load_anm(
+            &mut self.recorder,
+            4,
+            &anm_path,
+            raw_anm,
+            |ext| self.source.read_disk(ext).or_else(|| self.source.read(ext)),
+        )
+        .map_err(anyhow::Error::msg)?;
+        let mut stage = Stage::from_data(data);
+        stage.anm = Some(loaded_anm);
+        let character = self.frontend.game_state.character.clamp(0, 1);
+        let shot_type = self.frontend.game_state.shot_type.clamp(0, 2);
+        let shot_index = (character * 3 + shot_type) as usize;
+        let sht_name = SHOT_DATA_FILENAMES
+            .get(shot_index)
+            .copied()
+            .unwrap_or(SHOT_DATA_FILENAMES[0]);
+        let raw_sht = self
+            .source
+            .read(sht_name)
+            .ok_or_else(|| anyhow::anyhow!("missing {sht_name}"))?;
+        let option_data = PlayerOptionData::parse(raw_sht)?;
+        let player_anm = if character == 0 { "pl00.anm" } else { "pl01.anm" };
+        let raw_player_anm = self
+            .source
+            .read(player_anm)
+            .ok_or_else(|| anyhow::anyhow!("missing {player_anm}"))?;
+        let loaded_player = self
+            .anm
+            .load_anm(
+                &mut self.recorder,
+                8,
+                player_anm,
+                raw_player_anm,
+                |ext| self.source.read_disk(ext).or_else(|| self.source.read(ext)),
+            )
+            .map_err(anyhow::Error::msg)?;
+        let power = self.frontend.game_state.power;
+        let mut player = Player::new(option_data, character, shot_type, power);
+        player.attach_resource(&mut self.anm, loaded_player, power);
+
+        let raw_ecl = self
+            .source
+            .read(descriptor.ecl_path)
+            .ok_or_else(|| anyhow::anyhow!("missing {}", descriptor.ecl_path))?;
+        let ecl_file = EclFile::parse(raw_ecl).map_err(anyhow::Error::msg)?;
+        let (db, animations) = load_ecl_database(ecl_file, |name| self.source.read(name))
+            .map_err(anyhow::Error::msg)?;
+        let mut resources = vec![self.bullet_loaded];
+        for (index, anim_name) in animations.iter().enumerate() {
+            let slot = 9 + index;
+            let existing = self.anm.loaded_slots.get(slot).and_then(|v| *v);
+            let reusable = existing.filter(|&id| {
+                self.anm
+                    .loaded(id)
+                    .is_some_and(|loaded| loaded.path == *anim_name)
+            });
+            let id = if let Some(id) = reusable {
+                Some(id)
+            } else {
+                if existing.is_some() {
+                    self.anm.release_anm(slot);
+                }
+                let raw = self.source.read(anim_name).ok_or_else(|| {
+                    anyhow::anyhow!("missing enemy ANM {anim_name}")
+                })?;
+                Some(
+                    self.anm
+                        .load_anm(
+                            &mut self.recorder,
+                            slot,
+                            anim_name,
+                            raw,
+                            |ext| self.source.read_disk(ext).or_else(|| self.source.read(ext)),
+                        )
+                        .map_err(anyhow::Error::msg)?,
+                )
+            };
+            resources.push(id);
+        }
+        let enemy = EnemyManager::new(db, resources);
+
+        let mut manager = GameManager::new(0, stage_index);
+        manager.finish_initialize(true);
+        log::info!(
+            "started stage {stage_index}: {} ({} ANM, {} / {}, {} enemy animations)",
+            descriptor.std_path,
+            anm_path,
+            player_anm,
+            sht_name,
+            animations.len()
+        );
+        self.game = Some(GameSession {
+            stage_index,
+            manager,
+            stage,
+            player,
+            enemy,
+            pending_mode: None,
+            transition_effects: Vec::new(),
+        });
+        self.game_requested = None;
+        Ok(())
+    }
+
     fn step(&mut self) {
         self.poll_input();
-        if self.title_loaded.is_some() {
+        let mut start_stage_request = None;
+        if self.game.is_some() {
+            let Running {
+                game,
+                frontend,
+                anm,
+                audio,
+                input,
+                stats,
+                quit,
+                ..
+            } = self;
+            let session = game.as_mut().expect("game session");
+            let descriptor = stage_descriptor(session.stage_index)
+                .copied()
+                .unwrap_or(STAGES[1]);
+            let character = frontend.game_state.character.clamp(0, 1);
+            let shot_type = frontend.game_state.shot_type.clamp(0, 2);
+            let record_index = (character * 3 + shot_type) as usize;
+            let power = frontend.game_state.power;
+            let GameSession {
+                manager,
+                stage,
+                player,
+                enemy,
+                pending_mode,
+                transition_effects,
+                ..
+            } = session;
+            let mut host = GameRuntimeHost {
+                stage,
+                player,
+                enemy,
+                anm,
+                audio,
+                stats,
+                record_index,
+                character,
+                shot_type,
+                power,
+                descriptor,
+                pending_mode,
+                transition_effects,
+            };
+            let _ = manager.update(
+                &mut host,
+                &mut frontend.game_state,
+                input.current,
+                false,
+            );
+            stage.update(anm);
+            player.update(
+                anm,
+                input.current,
+                &mut frontend.game_state,
+                character,
+                shot_type,
+            );
+            let camera = stage.camera;
+            let mut enemy_world = EnemyWorld {
+                anm,
+                player,
+                score: &mut frontend.game_state,
+                camera: Some(camera),
+            };
+            enemy.update(&mut enemy_world);
+            enemy.events.clear();
+            anm.update_primary();
+            anm.update_secondary();
+            if let Some(mode) = session.pending_mode.take() {
+                log::info!("stage requested mode {mode}");
+                if mode == 4 {
+                    *quit = true;
+                }
+            }
+            if !session.transition_effects.is_empty() {
+                session.transition_effects.clear();
+            }
+            if input.pressed & PAUSE != 0 {
+                *quit = true;
+            }
+        } else if self.title_loaded.is_some() {
             if self.game_requested.is_none() {
                 let Running {
                     frontend,
@@ -310,6 +619,9 @@ impl Running {
                     log::info!("frontend requested game mode {mode}");
                     if mode == 3 {
                         *quit = true;
+                    } else if mode == 7 {
+                        let selected = frontend.selected_stage.max(1);
+                        start_stage_request = Some(selected);
                     } else {
                         *game_requested = Some(mode);
                     }
@@ -318,13 +630,52 @@ impl Running {
             self.anm.update_primary();
             self.anm.update_secondary();
         }
+        if let Some(stage_index) = start_stage_request
+            && let Err(e) = self.start_stage(stage_index)
+        {
+            log::error!("stage start failed: {e:#}");
+            self.game_requested = Some(7);
+        }
         self.frame += 1;
     }
 
     fn draw(&mut self) {
         self.recorder.begin_frame();
         self.recorder.clear_color = [0, 0, 0, 255];
-        if self.title_loaded.is_some() {
+        if let Some(session) = self.game.as_mut() {
+            self.recorder.clear(crate::out::drawlist::Rect::FULL, [0, 0, 0, 255]);
+            session.stage.draw_early(&mut self.anm, &mut self.recorder);
+            self.anm.draw_layer(0, &mut self.recorder);
+            session.stage.draw_late(&mut self.anm, &mut self.recorder);
+            for layer in 1..=8 {
+                self.anm.draw_layer(layer, &mut self.recorder);
+            }
+            session.player.draw(&mut self.anm, &mut self.recorder);
+            for layer in 9..=14 {
+                self.anm.draw_layer(layer, &mut self.recorder);
+            }
+            self.anm.draw_layer(15, &mut self.recorder);
+            self.anm.draw_layer(16, &mut self.recorder);
+            self.anm.draw_layer(19, &mut self.recorder);
+            self.recorder.set_scissor(None);
+            if let Some(descriptor) = stage_descriptor(session.stage_index) {
+                self.recorder.draw_text(
+                    40.0,
+                    24.0,
+                    format!(
+                        "Stage {}  {}  frame {}  active {}  draw {}  enemies {}",
+                        session.stage_index,
+                        descriptor.std_path,
+                        session.manager.stage_timer.current,
+                        session.stage.visible_object_count,
+                        session.stage.draw_count,
+                        session.enemy.enemies.len()
+                    ),
+                    [255, 255, 0, 255],
+                    0.7,
+                );
+            }
+        } else if self.title_loaded.is_some() {
             self.recorder.clear(crate::out::drawlist::Rect::FULL, [0, 0, 0, 255]);
             for layer in 0..20 {
                 self.anm.draw_layer(layer, &mut self.recorder);

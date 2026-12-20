@@ -99,6 +99,7 @@ pub enum DrawCmd {
         rect: Rect,
         color: [u8; 4],
     },
+    Scissor(Option<Rect>),
 }
 
 #[derive(Clone, Debug)]
@@ -211,6 +212,11 @@ impl Recorder {
 
     pub fn clear(&mut self, rect: Rect, color: [u8; 4]) {
         self.cmds.push(DrawCmd::Clear { rect, color });
+    }
+
+    /// Sets (or clears) the framebuffer scissor rectangle for following draws.
+    pub fn set_scissor(&mut self, rect: Option<Rect>) {
+        self.cmds.push(DrawCmd::Scissor(rect));
     }
 }
 

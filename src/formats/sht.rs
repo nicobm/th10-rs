@@ -8,6 +8,10 @@
 use crate::formats::reader::{Reader, f32_at, u32_at};
 
 pub const HEADER_SIZE: usize = 0x20;
+pub const OPTION_POSITIONS_LOW: usize = 0x20;
+pub const OPTION_POSITIONS_HIGH: usize = 0x98;
+pub const OPTION_POSITION_SIZE: usize = 0x0c;
+pub const OPTION_POSITION_COUNT: usize = 10;
 pub const ENTRY_TABLE_OFFSET: usize = 0x110;
 pub const ENTRY_SIZE: usize = 0x08;
 pub const DESCRIPTOR_SIZE: usize = 0x34;
@@ -23,6 +27,23 @@ pub enum ShtError {
 }
 
 pub type Result<T> = std::result::Result<T, ShtError>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OptionPosition {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+impl OptionPosition {
+    pub fn parse(b: &[u8]) -> Option<Self> {
+        Some(Self {
+            x: f32_at(b, 0)?,
+            y: f32_at(b, 4)?,
+            z: f32_at(b, 8)?,
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ShotDescriptor {
@@ -92,6 +113,8 @@ pub struct PlayerOptionData {
     pub axis_speed_mode1: f32,
     pub diagonal_speed_mode0: f32,
     pub diagonal_speed_mode1: f32,
+    pub option_positions_low: [OptionPosition; OPTION_POSITION_COUNT],
+    pub option_positions_high: [OptionPosition; OPTION_POSITION_COUNT],
     pub entries: Vec<ShotEntry>,
     /// Raw file image retained for option-position lookups.
     pub raw: Vec<u8>,
@@ -112,6 +135,20 @@ impl PlayerOptionData {
         let axis_speed_mode1 = r.f32().map_err(|_| ShtError::Truncated)?;
         let diagonal_speed_mode0 = r.f32().map_err(|_| ShtError::Truncated)?;
         let diagonal_speed_mode1 = r.f32().map_err(|_| ShtError::Truncated)?;
+        let mut option_positions_low = [OptionPosition::default(); OPTION_POSITION_COUNT];
+        let mut option_positions_high = [OptionPosition::default(); OPTION_POSITION_COUNT];
+        for (i, slot) in option_positions_low.iter_mut().enumerate() {
+            let off = OPTION_POSITIONS_LOW + i * OPTION_POSITION_SIZE;
+            if off + OPTION_POSITION_SIZE <= raw.len() {
+                *slot = OptionPosition::parse(&raw[off..]).unwrap_or_default();
+            }
+        }
+        for (i, slot) in option_positions_high.iter_mut().enumerate() {
+            let off = OPTION_POSITIONS_HIGH + i * OPTION_POSITION_SIZE;
+            if off + OPTION_POSITION_SIZE <= raw.len() {
+                *slot = OptionPosition::parse(&raw[off..]).unwrap_or_default();
+            }
+        }
         let table_end = ENTRY_TABLE_OFFSET
             .checked_add(usize::from(entry_count) * ENTRY_SIZE)
             .ok_or(ShtError::BadEntryTable)?;
@@ -157,6 +194,8 @@ impl PlayerOptionData {
             axis_speed_mode1,
             diagonal_speed_mode0,
             diagonal_speed_mode1,
+            option_positions_low,
+            option_positions_high,
             entries,
             raw,
         })
