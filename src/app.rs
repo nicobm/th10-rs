@@ -2047,11 +2047,13 @@ impl Running {
                 attempts,
             );
             let boss_state = enemy.boss_state();
+            let message_active = dialogue.is_some();
             hud.update_boss_gauge(
                 anm,
                 player.draw_position,
                 &enemy.globals,
                 boss_state,
+                message_active,
             );
             let boss_present = boss_state.is_some();
             hud.update_stage_elements(
@@ -2059,6 +2061,7 @@ impl Running {
                 &frontend.game_state,
                 &enemy.globals,
                 boss_present,
+                message_active,
                 player.draw_position,
             );
             for cue in std::mem::take(&mut hud.pending_sounds) {

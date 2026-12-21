@@ -76,7 +76,9 @@ queue: preload slots, conditional release/load for stage, boss, results and
 ending music, 60 Hz supervised fade-out service, and pause/unpause around
 the pause menu. Transition effects are active too: screen/playfield fades,
 dim/pulse overlays, linear/envelope screen shake driven by the shared RNG,
-stage fade-out spawning and ECL screen-effect shake events. The boss gauge
+stage fade-out spawning and ECL screen-effect shake events. Dialogue
+visibility gates the spell countdown and HUD boss gauge the same way as the
+original (the gauge VM/values clear and the boss marker keeps updating). The boss gauge
 and boss-position marker are live as well: target/displayed life bar
 smoothing, gauge marker colors from ECL, segment VMs, player-position hide
 phases and the warning marker VM driven by boss life thresholds. The

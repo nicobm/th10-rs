@@ -221,6 +221,9 @@ texture table entries and caches linear and point-filter bind groups.
 - Replay playback uses `ReplayRuntime::playback_frame_control`: holding skip
   (0x100) when the replay frame counter is not a multiple of four restarts
   the per-frame step, mirroring the native chain return 6.
+- HUD stage-element updates run with the same dialogue gate as `Gui.cpp`:
+  an active dialogue hides the spell countdown and interrupts/clears the boss
+  gauge VM/values while the boss-position marker phase still updates.
 - `SoundCommandQueue` mirrors `SoundPlayerView::commandQueue`: front-end,
   gameplay, result and ending music requests enqueue FIFO commands
   (preload/load/stop/release/fade/pause/unpause) with 16 preload slots; the

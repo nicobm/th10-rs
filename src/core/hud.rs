@@ -664,111 +664,124 @@ impl Hud {
         player_position: Float3,
         globals: &EnemyGlobals,
         boss: Option<(Float3, i32, i32, i32, u32)>,
+        message_active: bool,
     ) {
-        self.boss_gauge_values =
-            std::array::from_fn(|index| {
-                let (value, color) = globals.gauge_markers[index];
-                (value, color as u32)
-            });
         self.boss_gauge_segment_count = globals.boss_gauge_segment_count;
         if let Some((boss_position, life, reference, life_to_next, flags)) = boss {
-            self.boss_life = life;
-            self.boss_gauge_target = if reference != 0 {
-                life as f32 / reference as f32
-            } else {
-                0.0
-            };
-            if self.boss_gauge_displayed < self.boss_gauge_target {
-                self.boss_gauge_displayed += 0.025;
-            }
-            if self.boss_gauge_displayed > self.boss_gauge_target {
-                self.boss_gauge_displayed = self.boss_gauge_target;
-            }
-            if self.gui_flags & 8 != 0 {
-                if player_position.y >= 80.0 || player_position.x > 0.0 {
+            if !message_active {
+                self.boss_gauge_values = std::array::from_fn(|index| {
+                    let (value, color) = globals.gauge_markers[index];
+                    (value, color as u32)
+                });
+                self.boss_life = life;
+                self.boss_gauge_target = if reference != 0 {
+                    life as f32 / reference as f32
+                } else {
+                    0.0
+                };
+                if self.boss_gauge_displayed < self.boss_gauge_target {
+                    self.boss_gauge_displayed += 0.025;
+                }
+                if self.boss_gauge_displayed > self.boss_gauge_target {
+                    self.boss_gauge_displayed = self.boss_gauge_target;
+                }
+                if self.gui_flags & 8 != 0 {
+                    if player_position.y >= 80.0 || player_position.x > 0.0 {
+                        for &id in self
+                            .boss_gauge_segment_vm_ids
+                            .iter()
+                            .take(self.boss_gauge_segment_count.clamp(0, 10) as usize)
+                        {
+                            if id != 0 {
+                                anm.set_pending_interrupt(id, 2);
+                            }
+                        }
+                        if self.boss_gauge_vm_id != 0 {
+                            anm.set_pending_interrupt(self.boss_gauge_vm_id, 2);
+                        }
+                        self.gui_flags &= !8;
+                    }
+                } else if player_position.y <= 64.0 && player_position.x < -64.0 {
                     for &id in self
                         .boss_gauge_segment_vm_ids
                         .iter()
                         .take(self.boss_gauge_segment_count.clamp(0, 10) as usize)
                     {
                         if id != 0 {
-                            anm.set_pending_interrupt(id, 2);
+                            anm.set_pending_interrupt(id, 3);
                         }
                     }
                     if self.boss_gauge_vm_id != 0 {
-                        anm.set_pending_interrupt(self.boss_gauge_vm_id, 2);
+                        anm.set_pending_interrupt(self.boss_gauge_vm_id, 3);
                     }
-                    self.gui_flags &= !8;
+                    self.gui_flags |= 8;
                 }
-            } else if player_position.y <= 64.0 && player_position.x < -64.0 {
-                for &id in self
-                    .boss_gauge_segment_vm_ids
-                    .iter()
-                    .take(self.boss_gauge_segment_count.clamp(0, 10) as usize)
+                if self.boss_gauge_vm_id == 0
+                    && let Some(loaded) = self.front_anm
                 {
-                    if id != 0 {
-                        anm.set_pending_interrupt(id, 3);
+                    let script = match self.stage {
+                        1 => {
+                            if self.message_state >= 0x18 {
+                                0x86
+                            } else {
+                                0x85
+                            }
+                        }
+                        2 => 0x87,
+                        3 => 0x88,
+                        4 => {
+                            if self.message_state >= 0x18 {
+                                0x8a
+                            } else {
+                                0x89
+                            }
+                        }
+                        5 => 0x8b,
+                        6 => 0x8c,
+                        7 => {
+                            if self.message_state >= 0x18 {
+                                0x8d
+                            } else {
+                                0x8c
+                            }
+                        }
+                        _ => 0x85,
+                    };
+                    let skip = matches!(self.stage, 2 | 3) && self.message_state < 0x18;
+                    if !skip {
+                        self.boss_gauge_vm_id = anm.create_vm_variant0(loaded, script, 15);
                     }
                 }
+                for segment in 0..10usize {
+                    if segment < self.boss_gauge_segment_count.clamp(0, 10) as usize {
+                        if self.boss_gauge_segment_vm_ids[segment] == 0
+                            && let Some(loaded) = self.front_anm
+                        {
+                            self.boss_gauge_segment_vm_ids[segment] = anm.create_vm_variant0(
+                                loaded,
+                                HUD_BOSS_GAUGE_SEGMENT_SCRIPT_BASE + segment as i32,
+                                15,
+                            );
+                        }
+                    } else if self.boss_gauge_segment_vm_ids[segment] != 0 {
+                        anm.set_pending_interrupt(self.boss_gauge_segment_vm_ids[segment], 1);
+                        self.boss_gauge_segment_vm_ids[segment] = 0;
+                    }
+                }
+            } else {
+                // Gui.cpp gauge phase else branch: during an active dialogue
+                // the gauge VM is interrupted and the displayed values clear.
                 if self.boss_gauge_vm_id != 0 {
-                    anm.set_pending_interrupt(self.boss_gauge_vm_id, 3);
+                    anm.set_pending_interrupt(self.boss_gauge_vm_id, 1);
+                    self.boss_gauge_vm_id = 0;
                 }
-                self.gui_flags |= 8;
-            }
-            if self.boss_gauge_vm_id == 0
-                && let Some(loaded) = self.front_anm
-            {
-                let script = match self.stage {
-                    1 => {
-                        if self.message_state >= 0x18 {
-                            0x86
-                        } else {
-                            0x85
-                        }
-                    }
-                    2 => 0x87,
-                    3 => 0x88,
-                    4 => {
-                        if self.message_state >= 0x18 {
-                            0x8a
-                        } else {
-                            0x89
-                        }
-                    }
-                    5 => 0x8b,
-                    6 => 0x8c,
-                    7 => {
-                        if self.message_state >= 0x18 {
-                            0x8d
-                        } else {
-                            0x8c
-                        }
-                    }
-                    _ => 0x85,
-                };
-                let skip = matches!(self.stage, 2 | 3) && self.message_state < 0x18;
-                if !skip {
-                    self.boss_gauge_vm_id =
-                        anm.create_vm_variant0(loaded, script, 15);
-                }
-            }
-            for segment in 0..10usize {
-                if segment < self.boss_gauge_segment_count.clamp(0, 10) as usize {
-                    if self.boss_gauge_segment_vm_ids[segment] == 0
-                        && let Some(loaded) = self.front_anm
-                    {
-                        self.boss_gauge_segment_vm_ids[segment] = anm.create_vm_variant0(
-                            loaded,
-                            HUD_BOSS_GAUGE_SEGMENT_SCRIPT_BASE + segment as i32,
-                            15,
-                        );
-                    }
-                } else if self.boss_gauge_segment_vm_ids[segment] != 0 {
-                    anm.mark_for_deletion(self.boss_gauge_segment_vm_ids[segment]);
-                    self.boss_gauge_segment_vm_ids[segment] = 0;
+                self.boss_gauge_displayed = 0.0;
+                for entry in &mut self.boss_gauge_values {
+                    entry.0 = 0.0;
                 }
             }
 
+            // Boss marker phase runs independently of the dialogue gate.
             if flags & 0x11 == 0 {
                 if globals.flags_378c & 1 != 0 {
                     let phase = (self.gui_flags >> 1) & 3;
@@ -831,11 +844,13 @@ impl Hud {
             }
         } else {
             if self.boss_gauge_vm_id != 0 {
-                anm.mark_for_deletion(self.boss_gauge_vm_id);
+                anm.set_pending_interrupt(self.boss_gauge_vm_id, 1);
                 self.boss_gauge_vm_id = 0;
             }
             self.boss_gauge_displayed = 0.0;
-            self.boss_gauge_values = [(0.0, 0); 4];
+            for entry in &mut self.boss_gauge_values {
+                entry.0 = 0.0;
+            }
             self.boss_marker_visible = false;
         }
     }
@@ -943,6 +958,7 @@ impl Hud {
         game_state: &GameScoreState,
         globals: &EnemyGlobals,
         boss_present: bool,
+        message_active: bool,
         player_position: Float3,
     ) {
         self.set_lives_display_count(game_state.lives);
@@ -950,6 +966,9 @@ impl Hud {
             Self::execute_vm(anm, vm);
         }
         for vm in &mut self.power_vms {
+            Self::execute_vm(anm, vm);
+        }
+        for vm in &mut self.spell_countdown_vms {
             Self::execute_vm(anm, vm);
         }
         // `displayVms5` faith counter alt-state and five-digit sprites.
@@ -978,11 +997,9 @@ impl Hud {
             Self::execute_vm(anm, vm);
         }
         Self::execute_vm(anm, &mut self.faith_vms[6]);
-        for vm in &mut self.spell_countdown_vms {
-            Self::execute_vm(anm, vm);
-        }
         self.spell_seconds = globals.spell_seconds;
-        self.spell_countdown_visible = boss_present && self.spell_seconds >= 0;
+        self.spell_countdown_visible =
+            boss_present && !message_active && self.spell_seconds >= 0;
         if self.spell_countdown_visible {
             if self.spell_seconds < self.previous_spell_seconds {
                 if self.spell_seconds <= 5 {
@@ -1264,18 +1281,18 @@ mod tests {
             spell_seconds: 12,
             ..EnemyGlobals::default()
         };
-        hud.update_stage_elements(&mut anm, &state, &globals, true, Float3::ZERO);
+        hud.update_stage_elements(&mut anm, &state, &globals, true, false, Float3::ZERO);
         assert!(hud.spell_countdown_visible);
         assert_eq!(hud.previous_spell_seconds, 12);
         assert_eq!(hud.spell_countdown_vms[0].pending_interrupt, 7);
         globals.spell_seconds = 10;
-        hud.update_stage_elements(&mut anm, &state, &globals, true, Float3::ZERO);
+        hud.update_stage_elements(&mut anm, &state, &globals, true, false, Float3::ZERO);
         assert_eq!(hud.spell_countdown_vms[0].pending_interrupt, 8);
         globals.spell_seconds = 5;
-        hud.update_stage_elements(&mut anm, &state, &globals, true, Float3::ZERO);
+        hud.update_stage_elements(&mut anm, &state, &globals, true, false, Float3::ZERO);
         assert_eq!(hud.spell_countdown_vms[1].pending_interrupt, 9);
         // No boss hides the countdown without updating previous.
-        hud.update_stage_elements(&mut anm, &state, &globals, false, Float3::ZERO);
+        hud.update_stage_elements(&mut anm, &state, &globals, false, false, Float3::ZERO);
         assert!(!hud.spell_countdown_visible);
     }
 
@@ -1289,24 +1306,25 @@ mod tests {
         globals.gauge_markers[0] = (0.75, 0x0011_2233);
         globals.boss_gauge_segment_count = 4;
         let boss = (Float3::new(0.0, 100.0, 0.0), 100, 200, 1000, 0);
-        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss));
+        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss), false);
         assert!((hud.boss_gauge_target - 0.5).abs() < 1e-6);
         assert!((hud.boss_gauge_displayed - 0.025).abs() < 1e-6);
         assert_eq!(hud.boss_gauge_values[0], (0.75, 0x0011_2233));
         assert_eq!(hud.boss_gauge_segment_count, 4);
         for _ in 0..30 {
-            hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss));
+            hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss), false);
         }
         assert!((hud.boss_gauge_displayed - 0.5).abs() < 1e-6);
         // Dropping life snaps the displayed bar directly to the lower target.
         let lower = (Float3::new(0.0, 100.0, 0.0), 50, 200, 1000, 0);
-        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(lower));
+        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(lower), false);
         assert!((hud.boss_gauge_target - 0.25).abs() < 1e-6);
         assert!((hud.boss_gauge_displayed - 0.25).abs() < 1e-6);
         // No boss clears displayed bar, markers and marker VM visibility.
-        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, None);
+        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, None, false);
         assert_eq!(hud.boss_gauge_displayed, 0.0);
-        assert_eq!(hud.boss_gauge_values, [(0.0, 0); 4]);
+        assert_eq!(hud.boss_gauge_values[0].0, 0.0);
+        assert_eq!(hud.boss_gauge_values[0].1, 0x0011_2233);
         assert!(!hud.boss_marker_visible);
     }
 
@@ -1320,7 +1338,7 @@ mod tests {
         let mut globals = EnemyGlobals::default();
         // Non-spell phase 0 -> interrupt 7 at <700.
         let boss = (Float3::new(32.0, 100.0, 0.0), 100, 100, 699, 0);
-        hud.update_boss_gauge(&mut anm, player, &globals, Some(boss));
+        hud.update_boss_gauge(&mut anm, player, &globals, Some(boss), false);
         assert!(hud.boss_marker_visible);
         assert_eq!(hud.boss_position_vm.pending_interrupt, 7);
         assert_eq!(hud.gui_flags & 6, 2);
@@ -1330,29 +1348,29 @@ mod tests {
         assert_eq!(hud.boss_position_vm.position_offset.y, 480.0);
         // Phase 1 -> interrupt 8 at <400.
         let boss = (Float3::new(32.0, 100.0, 0.0), 100, 100, 399, 0);
-        hud.update_boss_gauge(&mut anm, player, &globals, Some(boss));
+        hud.update_boss_gauge(&mut anm, player, &globals, Some(boss), false);
         assert_eq!(hud.boss_position_vm.pending_interrupt, 8);
         assert_eq!(hud.gui_flags & 6, 4);
         // Phase 2 -> interrupt 9 at <200.
         let boss = (Float3::new(32.0, 100.0, 0.0), 100, 100, 199, 0);
-        hud.update_boss_gauge(&mut anm, player, &globals, Some(boss));
+        hud.update_boss_gauge(&mut anm, player, &globals, Some(boss), false);
         assert_eq!(hud.boss_position_vm.pending_interrupt, 9);
         // Phase 3 -> interrupt 10 once value rises above 200; clears bits.
         let boss = (Float3::new(32.0, 100.0, 0.0), 100, 100, 201, 0);
-        hud.update_boss_gauge(&mut anm, player, &globals, Some(boss));
+        hud.update_boss_gauge(&mut anm, player, &globals, Some(boss), false);
         assert_eq!(hud.boss_position_vm.pending_interrupt, 10);
         assert_eq!(hud.gui_flags & 6, 0);
         // Distance >=64 gives full alpha; out-of-playfield x gives zero.
         globals.flags_378c = 1;
         let boss = (Float3::new(64.0, 100.0, 0.0), 100, 100, 2000, 0);
-        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss));
+        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss), false);
         assert_eq!(hud.boss_position_vm.primary_color.a, 255);
         let boss = (Float3::new(200.0, 100.0, 0.0), 100, 100, 2000, 0);
-        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss));
+        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss), false);
         assert_eq!(hud.boss_position_vm.primary_color.a, 0);
         // Intangible/flag bits 0 or 4 hide the marker.
         let boss = (Float3::ZERO, 100, 100, 2000, 0x10);
-        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss));
+        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss), false);
         assert!(!hud.boss_marker_visible);
     }
 
@@ -1366,12 +1384,12 @@ mod tests {
         let globals = EnemyGlobals::default();
         // Inside the bottom-left corner -> show alt VMs and interrupt 3.
         let player = Float3::new(-150.0, 430.0, 0.0);
-        hud.update_stage_elements(&mut anm, &state, &globals, false, player);
+        hud.update_stage_elements(&mut anm, &state, &globals, false, false, player);
         assert_ne!(hud.gui_flags & 1, 0);
         assert!(hud.faith_vms.iter().all(|vm| vm.pending_interrupt == 3));
         // Move out of the corner -> interrupt 2 and clear alt state.
         let player = Float3::new(-100.0, 390.0, 0.0);
-        hud.update_stage_elements(&mut anm, &state, &globals, false, player);
+        hud.update_stage_elements(&mut anm, &state, &globals, false, false, player);
         assert_eq!(hud.gui_flags & 1, 0);
         assert!(hud.faith_vms.iter().all(|vm| vm.pending_interrupt == 2));
         // Edge conditions: y == 416 does not enter; y >416 and x < -128 does.
@@ -1381,6 +1399,7 @@ mod tests {
             &state,
             &globals,
             false,
+            false,
             Float3::new(-129.0, 416.0, 0.0),
         );
         assert_eq!(hud.gui_flags & 1, 0);
@@ -1389,9 +1408,43 @@ mod tests {
             &state,
             &globals,
             false,
+            false,
             Float3::new(-129.0, 416.5, 0.0),
         );
         assert_ne!(hud.gui_flags & 1, 0);
     }
 
+
+    #[test]
+    fn dialogue_gate_hides_spell_countdown_and_clears_boss_gauge_but_keeps_marker() {
+        let mut anm = AnmManager::new();
+        let mut hud = Hud::new(None, None);
+        let state = GameScoreState::default();
+        hud.reset(&mut anm, &state);
+        let mut globals = EnemyGlobals {
+            spell_seconds: 20,
+            ..EnemyGlobals::default()
+        };
+        globals.gauge_markers[0] = (0.5, 0x1234_5678);
+        let boss = (Float3::new(32.0, 100.0, 0.0), 100, 100, 650, 0);
+        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss), false);
+        assert!(hud.boss_gauge_displayed > 0.0);
+        assert!(hud.boss_marker_visible);
+        hud.update_stage_elements(&mut anm, &state, &globals, true, false, Float3::ZERO);
+        assert!(hud.spell_countdown_visible);
+        assert_eq!(hud.previous_spell_seconds, 20);
+
+        // During dialogue: countdown hidden and previous frame not updated;
+        // gauge values cleared while the marker phase still executes.
+        globals.spell_seconds = 15;
+        hud.update_boss_gauge(&mut anm, Float3::ZERO, &globals, Some(boss), true);
+        assert_eq!(hud.boss_gauge_displayed, 0.0);
+        assert_eq!(hud.boss_gauge_values[0].0, 0.0);
+        assert_eq!(hud.boss_gauge_values[0].1, 0x1234_5678);
+        assert!(hud.boss_marker_visible);
+        hud.update_stage_elements(&mut anm, &state, &globals, true, true, Float3::ZERO);
+        assert!(!hud.spell_countdown_visible);
+        assert_eq!(hud.previous_spell_seconds, 20);
+        assert_eq!(hud.spell_countdown_vms[0].pending_interrupt, 7);
+    }
 }
