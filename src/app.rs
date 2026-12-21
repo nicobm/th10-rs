@@ -1594,6 +1594,7 @@ impl Running {
                 ReplayMode::LoadOnly => 2,
             });
             player.dialogue_active = dialogue.is_some();
+            player.bullet_anm = bullets.bullet_anm;
             player.update_with_bomb(
                 anm,
                 Some(&*enemy),

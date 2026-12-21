@@ -357,6 +357,8 @@ pub struct Player {
     pub active_enemy_count: i32,
     /// `g_PlayerDrawGate9EB8->value9EB8`: GuiView.message pointer != NULL.
     pub dialogue_active: bool,
+    /// BulletManager `bullet_anm` used for the focus-mode VM (script 0x160).
+    pub bullet_anm: Option<LoadedId>,
     pub auxiliary_gauge_span: i32,
     pub events: Vec<PlayerEvent>,
 }
@@ -434,6 +436,7 @@ impl Player {
             replay_mode: 0,
             active_enemy_count: 0,
             dialogue_active: false,
+            bullet_anm: None,
             auxiliary_gauge_span: 0,
             events: Vec::new(),
         };
@@ -747,6 +750,13 @@ impl Player {
 
         let (mut horizontal_speed, mut vertical_speed) = (0i32, 0i32);
         if self.option_mode != 0 {
+            // PlayerUpdateMovementAndOptions: focused mode owns a layer-9 VM
+            // from bullet.anm script 0x160 until focus is released.
+            if self.mode_vm_id == 0
+                && let Some(loaded) = self.bullet_anm
+            {
+                self.mode_vm_id = mgr.create_vm_variant0(loaded, 0x160, 9);
+            }
             match self.movement_direction {
                 PLAYER_DIRECTION_RIGHT => horizontal_speed = self.axis_speed_mode1,
                 PLAYER_DIRECTION_LEFT => horizontal_speed = -self.axis_speed_mode1,
@@ -825,6 +835,20 @@ impl Player {
             self.position_y as f32 * 0.01,
             0.0,
         );
+        if self.mode_vm_id != 0 {
+            if !mgr.vm_exists(self.mode_vm_id) {
+                self.mode_vm_id = 0;
+            } else {
+                mgr.set_vm_position(
+                    self.mode_vm_id,
+                    Float3::new(
+                        self.draw_position.x + 224.0,
+                        self.draw_position.y + 16.0,
+                        self.draw_position.z,
+                    ),
+                );
+            }
+        }
 
         if self.option_mode == 0 && (vertical_speed != 0 || horizontal_speed != 0) {
             self.push_shot_history();
@@ -1974,7 +1998,8 @@ impl Player {
         self.update_timer1.set_current(0);
         self.update_timer2.set_current(0);
         if self.mode_vm_id != 0 {
-            mgr.set_pending_interrupt(self.mode_vm_id, 1);
+            // PlayerResetRuntimeState marks the managed mode VM for deletion.
+            mgr.mark_for_deletion(self.mode_vm_id);
             self.mode_vm_id = 0;
         }
         if self.resource.is_some() {
@@ -2591,5 +2616,37 @@ mod tests {
             crate::core::types::Float2::new(8.0, 8.0),
         );
         assert_eq!(graze, 2);
+    }
+
+    #[test]
+    fn focused_mode_creates_positions_and_releases_mode_vm() {
+        use std::sync::Arc;
+        let mut mgr = make_manager();
+        let empty_script = Arc::new(Vec::new());
+        mgr.loadeds.push(crate::core::anm::AnmLoaded {
+            file_index: 7,
+            path: "bullet.anm".to_owned(),
+            chunks: Vec::new(),
+            sprites: Vec::new(),
+            scripts: vec![empty_script; 0x161],
+            textures: Vec::new(),
+        });
+        let mut player = Player::new(fixture_sht(0), 0, 0, 0);
+        player.active_enemy_count = 1;
+        player.update_timer2.set_current(10);
+        player.bullet_anm = Some(0);
+        player.update_movement_and_options(&mut mgr, RIGHT | FOCUS, 0, 0);
+        assert_ne!(player.mode_vm_id, 0);
+        let vm = &mgr.vms[mgr.find_vm_slot(player.mode_vm_id).unwrap()].vm;
+        assert_eq!(vm.render_layer, 9);
+        assert_eq!(vm.script_index, 0x160);
+        assert_eq!(vm.position_offset.x, player.draw_position.x + 224.0);
+        assert_eq!(vm.position_offset.y, player.draw_position.y + 16.0);
+        let id = player.mode_vm_id;
+        player.active_enemy_count = 0;
+        player.update_movement_and_options(&mut mgr, RIGHT, 0, 0);
+        assert_eq!(player.mode_vm_id, 0);
+        let slot = mgr.find_vm_slot(id).unwrap();
+        assert_eq!(mgr.vms[slot].vm.pending_interrupt, 1);
     }
 }

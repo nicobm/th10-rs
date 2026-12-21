@@ -238,7 +238,9 @@ texture table entries and caches linear and point-filter bind groups.
   `g_PlayerRuntimeGateValue` aliases `g_PlayerLivesDisplayCount`. Active
   enemies gate focus/option follow speed, rank gain, firing cadence and
   at-player gauge drawing; dialogue suppresses direct hits, firing and type-3
-  shots; replay playback suppresses death cautions.
+  shots; replay playback suppresses death cautions. Focused mode owns a
+  layer-9 bullet.anm script 0x160 VM positioned through `SetVmPosition` and
+  interrupted or marked for deletion when focus ends.
 - HUD stage-element updates run with the same dialogue gate as `Gui.cpp`:
   an active dialogue hides the spell countdown and interrupts/clears the boss
   gauge VM/values while the boss-position marker phase still updates.
