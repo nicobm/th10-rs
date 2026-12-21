@@ -99,6 +99,7 @@ struct Running {
     pacer: Pacer,
     fps_counter: FpsCounter,
     polled_input: u16,
+    snapshot_requested: bool,
     pending_frames: u32,
     pad_buttons: u32,
     new_pad_buttons: u32,
@@ -587,6 +588,43 @@ impl FrontEndHost for RuntimeHost<'_> {
 }
 
 
+/// Encodes a 24-bit bottom-up BMP of an RGBA frame (`MainTakeScreenshot`):
+/// 54-byte header (BITMAPINFOHEADER 40 bytes, BI_RGB), rows written from the
+/// bottom up with BGR byte order.
+fn encode_bmp_24_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    let pixel_bytes = (width as usize) * (height as usize) * 3;
+    let mut out = Vec::with_capacity(54 + pixel_bytes);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&((54 + pixel_bytes) as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(width as i32).to_le_bytes());
+    out.extend_from_slice(&(height as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&24u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    let stride = width as usize * 4;
+    for row in (0..height as usize).rev() {
+        let base = row * stride;
+        for x in 0..width as usize {
+            let p = base + x * 4;
+            let Some(px) = rgba.get(p..p + 4) else {
+                break;
+            };
+            out.push(px[2]);
+            out.push(px[1]);
+            out.push(px[0]);
+        }
+    }
+    out
+}
+
 fn add_gui_score(state: &mut crate::core::game_state::GameScoreState, amount: i32) {
     state.score = state.score.wrapping_add(amount / 10);
     if state.score >= 1_000_000_000 {
@@ -910,6 +948,7 @@ impl Running {
             pacer: Pacer::new(settings_turbo),
             fps_counter: FpsCounter::new(),
             polled_input: 0,
+            snapshot_requested: false,
             pending_frames: 0,
             pad_buttons: 0,
             new_pad_buttons: 0,
@@ -945,6 +984,9 @@ impl Running {
         }
         let _ = poll_input_frame(&mut self.input, word, &pad);
         self.polled_input = self.input.current;
+        if self.input.pressed & 0x0800 != 0 {
+            self.snapshot_requested = true;
+        }
         if (self.title_loaded.is_none()
             || self.game_requested.is_some()
             || self.game.is_some())
@@ -2353,6 +2395,40 @@ impl Running {
         }
     }
 
+    /// `MainTakeScreenshot`: the snapshot key edge (Home/P, 0x800) writes the
+    /// next free `snapshot/thNNN.bmp` (24-bit bottom-up BMP, max 1000 files).
+    fn take_snapshot_if_requested(&mut self) {
+        if !self.snapshot_requested {
+            return;
+        }
+        self.snapshot_requested = false;
+        let dir = self.source.dir.join("snapshot");
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            log::warn!("snapshot dir: {e}");
+            return;
+        }
+        let mut chosen = None;
+        for index in 0..1000u32 {
+            let path = dir.join(format!("th{index:03}.bmp"));
+            if !path.exists() {
+                chosen = Some(path);
+                break;
+            }
+        }
+        let Some(path) = chosen else {
+            return;
+        };
+        match self.gfx.read_frame() {
+            Ok(img) => {
+                let bytes = encode_bmp_24_rgba(img.width(), img.height(), img.as_raw());
+                if let Err(e) = std::fs::write(&path, bytes) {
+                    log::warn!("snapshot {}: {e}", path.display());
+                }
+            }
+            Err(e) => log::warn!("snapshot frame: {e:#}"),
+        }
+    }
+
     fn draw_fps_counter(&mut self) {
         let now = self.pacer.elapsed_secs(Instant::now());
         let sample_gate_blocked = self
@@ -2392,6 +2468,7 @@ impl Running {
                 log::error!("render failed: {e:#}");
             }
             self.service_anm_screenshots();
+            self.take_snapshot_if_requested();
             return;
         }
         if let Some(session) = self.game.as_mut() {
@@ -2610,6 +2687,7 @@ impl Running {
             log::error!("render failed: {e:#}");
         }
         self.service_anm_screenshots();
+        self.take_snapshot_if_requested();
     }
 
     fn save_on_exit(&mut self) {
@@ -2960,5 +3038,26 @@ mod tests {
             Settings::default(),
         );
         assert!(app.display.fullscreen);
+    }
+
+    #[test]
+    fn bmp_encoder_writes_bottom_up_bgr_frame() {
+        // 2x2 RGBA frame: top row red, green; bottom row blue, white.
+        let rgba = [
+            255, 0, 0, 255, 0, 255, 0, 255,
+            0, 0, 255, 255, 255, 255, 255, 255,
+        ];
+        let bmp = encode_bmp_24_rgba(2, 2, &rgba);
+        assert_eq!(bmp.len(), 54 + 2 * 2 * 3);
+        assert_eq!(&bmp[0..2], b"BM");
+        assert_eq!(u32::from_le_bytes(bmp[2..6].try_into().unwrap()), bmp.len() as u32);
+        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 54);
+        assert_eq!(i32::from_le_bytes(bmp[18..22].try_into().unwrap()), 2);
+        assert_eq!(i32::from_le_bytes(bmp[22..26].try_into().unwrap()), 2);
+        assert_eq!(u16::from_le_bytes(bmp[28..30].try_into().unwrap()), 24);
+        // Bottom row first, in BGR order: blue (0,0,255), white (255,255,255).
+        assert_eq!(&bmp[54..60], &[255, 0, 0, 255, 255, 255]);
+        // Top row second: red (255,0,0), green (0,255,0).
+        assert_eq!(&bmp[60..66], &[0, 0, 255, 0, 255, 0]);
     }
 }

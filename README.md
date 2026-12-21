@@ -384,6 +384,7 @@ Direct launch reads `th10.dat` from `--assets`, `TH10_ASSETS_DIR`, the installed
 Developer switches use `TH10_*` environment variables: `TH10_NO_AUDIO`,
 `TH10_NO_GAMEPAD`, `TH10_TURBO`, `TH10_INPUT` (scripted input words),
 `TH10_SHOT` + `TH10_SHOT_SIZE` (capture PNG to `/tmp/th10_shot.png` and exit),
+in-game Home/P snapshot key writing `snapshot/th000.bmp`..`th999.bmp` (24-bit BMP),
 `TH10_FONT`, `TH10_SEED`, `TH10_DIR`.
 
 ## Testing

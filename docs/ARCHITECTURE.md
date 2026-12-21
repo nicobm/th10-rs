@@ -222,6 +222,9 @@ texture table entries and caches linear and point-filter bind groups.
 - Replay playback uses `ReplayRuntime::playback_frame_control`: holding skip
   (0x100) when the replay frame counter is not a multiple of four restarts
   the per-frame step, mirroring the native chain return 6.
+- The snapshot input edge (`0x800`, Home/P) writes the first unused
+  `snapshot/th000.bmp`..`th999.bmp` from the rendered frame using a 24-bit
+  bottom-up BGR BMP encoder, matching `MainTakeScreenshot`/`MainScreenshotWorker`.
 - `AnmManager::service_capture_to_texture` runs after each rendered frame
   when `RequestCaptureRectangle` is pending: it reads the 640x480 frame and
   copies the playfield source rectangle into the destination crop of the
