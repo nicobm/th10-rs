@@ -116,6 +116,9 @@ texture table entries and caches linear and point-filter bind groups.
   Spell starts also create the ascii panel frames, bullet panel/effect VMs,
   child duration values and stage-specific animation VMs; spell-panel effects
   smooth toward the boss position and stop on SpellEnd.
+- `AnmManager::set_vm_sprite_with_anm_by_id` implements `SetSpriteWithAnm`:
+  sprite lookup uses an explicit loaded ANM while leaving the VM's own
+  `anm_file`/script identity intact (used by dialogue portrait sprite commands).
 - `Supervisor` models `MainSupervisorView::UpdateGameMode`: numeric modes and
   owner actions are emitted as a `SupervisorStep` so the shell can apply
   create/delete/select-stage/release operations in order; mode 12 rewrites to

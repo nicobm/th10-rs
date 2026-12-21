@@ -122,8 +122,9 @@ Dialogue presentation is more complete: enemy portraits choose the stage-6 /
 Extra / player-resource script sets correctly, portrait sprite commands set the
 per-stage child sprites for player/enemy portraits, event18 creates the stage
 UI caption VM and switches to the boss BGM, event21 is reported as a sound
-command hook, and hide commands only mark pending interrupts as in the
-original.
+command hook, portrait sprite commands resolve sprites from the explicit
+player/enemy ANM resource (`SetSpriteWithAnm`) without changing VM script
+identity, and hide commands only mark pending interrupts as in the original.
 
 Front-end replay and replay-save screens are translated: replay slot loading
 (25 slots plus `replay/th10_ud????.rpy` extras), file selection with header

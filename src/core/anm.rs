@@ -956,6 +956,45 @@ impl AnmManager {
         ok
     }
 
+    /// `AnmVmIdView::SetSpriteWithAnm` (0x4496A0): resolve the sprite from an
+    /// explicit loaded ANM while keeping the VM's own script/resource identity.
+    pub fn set_vm_sprite_with_anm_by_id(
+        &mut self,
+        id: u32,
+        loaded_id: LoadedId,
+        sprite_index: i32,
+    ) -> bool {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return false;
+        };
+        if sprite_index < 0 {
+            return false;
+        }
+        let Some(sprite) = self
+            .loadeds
+            .get(loaded_id)
+            .and_then(|loaded| loaded.sprites.get(sprite_index as usize))
+            .copied()
+        else {
+            return false;
+        };
+        let vm = &mut self.vms[slot].vm;
+        vm.active_sprite_index = sprite_index as i16;
+        vm.loaded_sprite = Some(sprite);
+        vm.sprite_width = sprite.width;
+        vm.sprite_height = sprite.height;
+        vm.matrix_23c.set_identity();
+        vm.texture_matrix_2bc.set_identity();
+        vm.matrix_23c.values[0] = vm.sprite_width * (1.0 / 256.0);
+        vm.matrix_23c.values[5] = vm.sprite_height * (1.0 / 256.0);
+        vm.texture_matrix_2bc.values[0] =
+            sprite.horizontal_scale / sprite.texture_width * vm.sprite_width;
+        vm.texture_matrix_2bc.values[5] =
+            sprite.vertical_scale / sprite.texture_height * vm.sprite_height;
+        vm.matrix_27c = vm.matrix_23c;
+        true
+    }
+
     pub fn set_vm_flag_by_id(&mut self, id: u32, flag: u32, on: bool) -> bool {
         let Some(slot) = self.find_vm_slot(id) else {
             return false;

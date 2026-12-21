@@ -375,14 +375,24 @@ impl Dialogue {
                 } else {
                     (0x2d, 0x35)
                 };
-                if portrait != 0 {
+                if portrait != 0
+                    && let Some(resource) = player_anm
+                {
                     let first = anm.find_child_vm_id(portrait, 0x17);
                     if first != 0 {
-                        anm.set_vm_sprite_by_id(first, int_arg.wrapping_add(s1));
+                        anm.set_vm_sprite_with_anm_by_id(
+                            first,
+                            resource,
+                            int_arg.wrapping_add(s1),
+                        );
                     }
                     let second = anm.find_child_vm_id(portrait, 0x1a);
                     if second != 0 {
-                        anm.set_vm_sprite_by_id(second, int_arg.wrapping_add(s2));
+                        anm.set_vm_sprite_with_anm_by_id(
+                            second,
+                            resource,
+                            int_arg.wrapping_add(s2),
+                        );
                     }
                 }
                 true
@@ -402,14 +412,23 @@ impl Dialogue {
                 };
                 if portrait != 0
                     && let Some((script1, base1, script2, base2)) = scripts
+                    && let Some(resource) = enemy_anm
                 {
                     let first = anm.find_child_vm_id(portrait, script1);
                     if first != 0 {
-                        anm.set_vm_sprite_by_id(first, int_arg.wrapping_add(base1));
+                        anm.set_vm_sprite_with_anm_by_id(
+                            first,
+                            resource,
+                            int_arg.wrapping_add(base1),
+                        );
                     }
                     let second = anm.find_child_vm_id(portrait, script2);
                     if second != 0 {
-                        anm.set_vm_sprite_by_id(second, int_arg.wrapping_add(base2));
+                        anm.set_vm_sprite_with_anm_by_id(
+                            second,
+                            resource,
+                            int_arg.wrapping_add(base2),
+                        );
                     }
                 }
                 true
