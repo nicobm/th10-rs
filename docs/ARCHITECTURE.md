@@ -234,7 +234,9 @@ texture table entries and caches linear and point-filter bind groups.
   title frontend, 10 performs `SelectNextStage` (selected = nextStage, which
   stays at the run's starting stage), and 13 retries the current stage; both
   reset the score state through `begin_new_game_session` and start a fresh
-  replay recording.
+  replay recording. New-game frontend launches (mode 7) and replay launches
+  (mode 12) also run the same reset before the first stage (mode 12 skips the
+  session_starts increment and then restores replay header state).
 - Player update mirrors the `Player.cpp` global gates: `g_PlayerDrawGate10`
   aliases the EnemyManager (`value10` = specialEnemySlots[0], `value60` =
   activeEnemyCount), `g_PlayerDrawGate9EB8` aliases `GuiView.message`, and

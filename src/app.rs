@@ -2221,7 +2221,7 @@ impl Running {
                         let stage = frontend.game_state.selected_stage.max(1);
                         frontend.selected_stage = stage;
                         frontend.selected_stage_mirror = stage;
-                        frontend.game_state.begin_new_game_session(stats);
+                        frontend.game_state.begin_new_game_session(stats, 0);
                         if replay.as_ref().is_some_and(|r| r.mode == ReplayMode::Record) {
                             *replay = Some(ReplayRuntime::new_record(
                                 "",
@@ -2244,7 +2244,7 @@ impl Running {
                             frontend.game_state.runtime_flags |= 8;
                             frontend.game_state.increment_unknown50();
                         }
-                        frontend.game_state.begin_new_game_session(stats);
+                        frontend.game_state.begin_new_game_session(stats, 0);
                         if replay.as_ref().is_some_and(|r| r.mode == ReplayMode::Record) {
                             *replay = Some(ReplayRuntime::new_record(
                                 "",
@@ -2319,9 +2319,11 @@ impl Running {
                             frontend.game_state.shot_type,
                             frontend.game_state.difficulty,
                         ));
+                        frontend.game_state.begin_new_game_session(stats, 0);
                         let selected = frontend.selected_stage.max(1);
                         start_stage_request = Some(selected);
                     } else if mode == 12 {
+                        frontend.game_state.begin_new_game_session(stats, 1);
                         start_stage_request = Some(frontend.selected_stage.max(1));
                     } else {
                         *game_requested = Some(mode);

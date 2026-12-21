@@ -198,7 +198,7 @@ impl GameScoreState {
     /// lives to 2 (or 9 on Extra), power to 0 on stage 1 / 80 otherwise, rank
     /// reset state clears, and a penalized retry (runtime flag 8) keeps the
     /// continue counter while setting rank -512.
-    pub fn begin_new_game_session(&mut self, stats: &Statistics) {
+    pub fn begin_new_game_session(&mut self, stats: &mut Statistics, initialization_mode: i32) {
         if self.selected_stage == 7 {
             self.difficulty = 4;
         }
@@ -210,6 +210,12 @@ impl GameScoreState {
         {
             self.unknown00 = high.score;
             self.unknown44[16] = high.status;
+        }
+        if initialization_mode == 0
+            && let Some(record) = stats.records.get_mut(shot)
+            && record.session_starts < 99_999
+        {
+            record.session_starts += 1;
         }
         if self.runtime_flags & 8 == 0 {
             self.unknown44[12..16].fill(0);
@@ -348,7 +354,7 @@ mod tests {
             ..GameScoreState::default()
         };
         state.unknown44[12..16].copy_from_slice(&5u32.to_le_bytes());
-        state.begin_new_game_session(&stats);
+        state.begin_new_game_session(&mut stats, 0);
         assert_eq!(state.unknown00, 2_345_678);
         assert_eq!(state.unknown44[16], 3);
         assert_eq!(state.unknown44[12..16], [0, 0, 0, 0]);
@@ -360,6 +366,7 @@ mod tests {
         assert_eq!(state.rank_reset_counter, 0);
         assert_eq!(state.runtime_flags, 0x10);
         assert_eq!(state.unknown10, 9);
+        assert_eq!(stats.records[shot].session_starts, 1);
 
         // Extra stage forces difficulty 4, 9 lives and keeps the penalty
         // counter/rank reset when runtime flag 8 is set.
@@ -370,7 +377,7 @@ mod tests {
             ..GameScoreState::default()
         };
         extra.unknown44[12..16].copy_from_slice(&4u32.to_le_bytes());
-        extra.begin_new_game_session(&stats);
+        extra.begin_new_game_session(&mut stats, 1);
         assert_eq!(extra.difficulty, 4);
         assert_eq!(extra.lives, 9);
         assert_eq!(extra.power, 80);
