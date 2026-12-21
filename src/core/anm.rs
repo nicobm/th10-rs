@@ -1260,6 +1260,90 @@ impl AnmManager {
         0
     }
 
+    /// `AnmRenderManagerView::CaptureToTexture` (0x448270), driven from
+    /// `MainServiceAnmScreenshots`: copy the requested backbuffer rectangle
+    /// (`capture_destination_*`, screen space) into the capture ANM's texture
+    /// entry at the stored destination crop (`capture_source_*`). The screen
+    /// rectangle uses the first request fields (the native labels swap the
+    /// source/destination names); the texture entry index is
+    /// `capture_request_state`. Consumes the texture request even on failure.
+    pub fn service_capture_to_texture(
+        &mut self,
+        rec: &mut Recorder,
+        frame_width: u32,
+        frame_height: u32,
+        frame_rgba: &[u8],
+    ) -> bool {
+        if self.capture_surface_index < 0 {
+            return false;
+        }
+        let file_index = self.capture_surface_index;
+        let entry = self.capture_request_state;
+        self.capture_surface_index = -1;
+        if frame_width == 0
+            || frame_height == 0
+            || frame_rgba.len() < (frame_width as usize) * (frame_height as usize) * 4
+        {
+            return false;
+        }
+        let Ok(entry) = usize::try_from(entry) else {
+            return false;
+        };
+        let Some(tex_id) = self
+            .loadeds
+            .iter()
+            .find(|loaded| loaded.file_index == file_index)
+            .and_then(|loaded| loaded.textures.get(entry))
+            .copied()
+        else {
+            return false;
+        };
+        let Some(tex) = rec.textures.get(tex_id.index()).cloned() else {
+            return false;
+        };
+        let src_x = self.capture_destination_x;
+        let src_y = self.capture_destination_y;
+        let src_w = self.capture_destination_width;
+        let src_h = self.capture_destination_height;
+        let dst_x = self.capture_source_x;
+        let dst_y = self.capture_source_y;
+        let dst_w = self.capture_source_width;
+        let dst_h = self.capture_source_height;
+        if src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0 {
+            return false;
+        }
+        let mut rgba = tex.rgba.to_vec();
+        let tw = tex.width as i32;
+        let th = tex.height as i32;
+        for dy in 0..dst_h {
+            let sy = src_y + ((i64::from(dy) * i64::from(src_h)) / i64::from(dst_h)) as i32;
+            let ty = dst_y + dy;
+            if sy < 0 || sy >= frame_height as i32 || ty < 0 || ty >= th {
+                continue;
+            }
+            for dx in 0..dst_w {
+                let sx = src_x + ((i64::from(dx) * i64::from(src_w)) / i64::from(dst_w)) as i32;
+                let tx = dst_x + dx;
+                if sx < 0 || sx >= frame_width as i32 || tx < 0 || tx >= tw {
+                    continue;
+                }
+                let s = (sy as usize * frame_width as usize + sx as usize) * 4;
+                let d = (ty as usize * tex.width as usize + tx as usize) * 4;
+                rgba[d..d + 4].copy_from_slice(&frame_rgba[s..s + 4]);
+            }
+        }
+        rec.set_texture(
+            tex_id,
+            crate::out::drawlist::TextureData {
+                width: tex.width,
+                height: tex.height,
+                rgba: Arc::from(rgba),
+                label: tex.label,
+            },
+        );
+        true
+    }
+
     pub fn set_sprite(&self, vm: &mut AnmVm, sprite_index: i32) -> i32 {
         let Some(loaded_id) = vm.anm_file else {
             return -1;
@@ -3392,5 +3476,52 @@ mod tests {
         mgr.update_primary();
         assert!(mgr.vm_exists(parent));
         assert!(!mgr.vm_exists(child_id));
+    }
+
+    #[test]
+    fn capture_to_texture_copies_screen_rect_into_capture_anm_texture() {
+        let mut anm = AnmManager::new();
+        let mut rec = Recorder::new();
+        let tex = rec.add_texture(8, 6, Arc::from(vec![0u8; 8 * 6 * 4]), Some("capture".into()));
+        anm.loadeds.push(AnmLoaded {
+            file_index: 3,
+            path: "capture.anm".to_owned(),
+            chunks: Vec::new(),
+            sprites: Vec::new(),
+            scripts: Vec::new(),
+            textures: vec![tex],
+        });
+        // Source frame 4x3 at (1,2) copied to texture destination (2,1).
+        let mut frame = vec![0u8; 4 * 3 * 4];
+        for y in 0..3usize {
+            for x in 0..4usize {
+                let o = (y * 4 + x) * 4;
+                frame[o..o + 4].copy_from_slice(&[(x * 20) as u8, (y * 30) as u8, 77, 255]);
+            }
+        }
+        anm.capture_surface_index = 3;
+        anm.capture_destination_x = 0;
+        anm.capture_destination_y = 0;
+        anm.capture_destination_width = 4;
+        anm.capture_destination_height = 3;
+        anm.capture_source_x = 2;
+        anm.capture_source_y = 1;
+        anm.capture_source_width = 4;
+        anm.capture_source_height = 3;
+        anm.capture_request_state = 0;
+        assert!(anm.service_capture_to_texture(&mut rec, 4, 3, &frame));
+        assert_eq!(anm.capture_surface_index, -1);
+        let data = &rec.textures[tex.index()];
+        for y in 0..3usize {
+            for x in 0..4usize {
+                let d = ((y + 1) * 8 + (x + 2)) * 4;
+                assert_eq!(
+                    &data.rgba[d..d + 4],
+                    &[(x * 20) as u8, (y * 30) as u8, 77, 255]
+                );
+            }
+        }
+        // Unrelated texture pixels stay untouched.
+        assert_eq!(&data.rgba[0..4], &[0, 0, 0, 0]);
     }
 }

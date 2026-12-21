@@ -222,6 +222,11 @@ texture table entries and caches linear and point-filter bind groups.
 - Replay playback uses `ReplayRuntime::playback_frame_control`: holding skip
   (0x100) when the replay frame counter is not a multiple of four restarts
   the per-frame step, mirroring the native chain return 6.
+- `AnmManager::service_capture_to_texture` runs after each rendered frame
+  when `RequestCaptureRectangle` is pending: it reads the 640x480 frame and
+  copies the playfield source rectangle into the destination crop of the
+  capture ANM render-target texture, so the pause/result secondary VM displays
+  the captured playfield on the following frame (`MainServiceAnmScreenshots`).
 - Result/pause transition requests map to supervisor modes: 4 returns to the
   title frontend, 10 performs `SelectNextStage` (selected = nextStage, which
   stays at the run's starting stage), and 13 retries the current stage; both

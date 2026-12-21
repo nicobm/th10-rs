@@ -23,7 +23,7 @@ the C++ files translated so far and the remaining subsystems.
 | `core/fmath.rs` | `AnmManager.cpp` helpers | `AddNormalizeAngle`, `CalculateAnmInterpolation`, pinned libm |
 | `core/input.rs` | `InputPolling.cpp`, `InputState.cpp` | VK/DIK words, `MergeJoystickInput`, `PollInputFrame` 26/8 repeat, debug repeat |
 | `core/chain.rs` | `Chain.cpp` | Priority lists, enabled flags, return-value dispatcher |
-| `core/anm.rs` | `AnmManager.cpp` | VM script executor (including per-VM left/centered/right text overlays with color/alpha modulation), (opcodes -1..92), variables, interpolation objects, children (retained across `AddVmVariant0`), draw layers, 2D draw paths, camera-facing/projected/3D render modes 4–8, texture loading, VM id/child/flag helpers |
+| `core/anm.rs` | `AnmManager.cpp` (`CaptureToTexture`, `RequestCaptureRectangle`), `FrontEnd.cpp` | VM script executor (including per-VM left/centered/right text overlays with color/alpha modulation), (opcodes -1..92), variables, interpolation objects, children (retained across `AddVmVariant0`), draw layers, 2D draw paths, camera-facing/projected/3D render modes 4–8, texture loading, VM id/child/flag helpers, `service_capture_to_texture` copying the requested rendered-frame rectangle into the capture ANM texture entry |
 | `core/ecl.rs` | `EclVm.cpp` | Tagged stack, frames, CALL/RETURN, jumps, math, comparisons, trig, FORMAT hooks, host trait |
 | `core/stage.rs` | `StageScript.cpp`, `StageLifecycle.cpp`, `StageCameraDefaults.cpp` | Stage script opcodes 0..14, camera/fog interpolation, object VMs, instance drawing, early/late draws |
 | `core/game_state.rs` | `GameScoreState.hpp`, `GameManager.cpp` (`GameManagerInitialize` new-session block), `GuiScoreDisplay.cpp`, `ItemManager.cpp`, `SupervisorModes.cpp` | Score/faith/power/lives/rank/timer state and methods; aliases `g_ReplayCharacter`/`g_ReplayShotType`/`g_ReplayDifficulty`; `begin_new_game_session` reset (Extra difficulty 4, high score/suffix lookup, score/faith/lives/power/rank/continue reset, runtime flag 8 penalty) |
@@ -74,8 +74,8 @@ high-value work:
 4. **Replay fidelity** (`ReplayStage*.cpp`, `ReplayManager.cpp`): finalize
    playback state restoration (player position/options/runtime snapshot),
    replay end-of-stage transitions, and replay FPS display/interpolation.
-5. **Rendering** (`AnmManager.cpp`, `StageDraw.cpp`): texture capture regions
-   used by result/pause backgrounds and remaining 3D/photo blend details.
+5. **Rendering** (`AnmManager.cpp`, `StageDraw.cpp`): remaining D3D surface
+   capture routes (UI transition surface index 8) and 3D/photo blend details.
 
 The reference decomposition's `DecomphelpLeafAccessors.cpp` (~7k lines of
 generated x86 register-ABI leaf functions) has no direct semantic equivalent in

@@ -2312,6 +2312,34 @@ impl Running {
     /// `FpsCounterView::DrawFpsCounter`: called once per rendered frame at
     /// draw-chain priority 47; updates the half-second FPS sampler and draws
     /// the small `%2.1ffps` readout at (590, 470) with 30/40 FPS colors.
+    /// `MainServiceAnmScreenshots` after Present: service pending
+    /// `RequestCaptureRectangle` requests from the just-rendered frame. The
+    /// texture path copies the playfield rectangle into the capture ANM's
+    /// render-target texture (pause/result background); the surface-capture
+    /// path is consumed without a D3D surface table in the port.
+    fn service_anm_screenshots(&mut self) {
+        if self.anm.capture_anm_index >= 0 {
+            self.anm.capture_anm_index = -1;
+        }
+        if self.anm.capture_surface_index < 0 {
+            return;
+        }
+        match self.gfx.read_frame() {
+            Ok(img) => {
+                self.anm.service_capture_to_texture(
+                    &mut self.recorder,
+                    img.width(),
+                    img.height(),
+                    img.as_raw(),
+                );
+            }
+            Err(e) => {
+                log::warn!("capture frame: {e:#}");
+                self.anm.capture_surface_index = -1;
+            }
+        }
+    }
+
     fn draw_fps_counter(&mut self) {
         let now = self.pacer.elapsed_secs(Instant::now());
         let sample_gate_blocked = self
@@ -2350,6 +2378,7 @@ impl Running {
             if let Err(e) = self.gfx.render(&self.recorder) {
                 log::error!("render failed: {e:#}");
             }
+            self.service_anm_screenshots();
             return;
         }
         if let Some(session) = self.game.as_mut() {
@@ -2566,6 +2595,7 @@ impl Running {
         if let Err(e) = self.gfx.render(&self.recorder) {
             log::error!("render failed: {e:#}");
         }
+        self.service_anm_screenshots();
     }
 
     fn save_on_exit(&mut self) {

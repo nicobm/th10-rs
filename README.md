@@ -190,7 +190,9 @@ Translated so far:
 - **Core (`src/core`)** — at-the-player auxiliary faith gauge and
   bottom-left HUD faith gauge bars (alpha/color/geometry from `PlayerDraw` and
   `GuiDraw`), `GameUiVmTransitionGlobals` transition VM creation /
-  positioning / interrupt helpers and `RequestCaptureRectangle` capture state,
+  positioning / interrupt helpers and `RequestCaptureRectangle` capture state
+  (the rendered playfield rectangle is copied into the capture ANM texture
+  after Present for pause/result backgrounds),
   exact ANM `SetVmPosition`/`SetVmWorldPosition`
   positionOffset and root-child propagation semantics (direct shot/music-row
   position writes kept separate), TH10 supervisor mode graph (`Supervisor`/
