@@ -252,6 +252,9 @@ texture table entries and caches linear and point-filter bind groups.
   hits, firing and type-3 shots; replay playback suppresses death cautions. Focused mode owns a
   layer-9 bullet.anm script 0x160 VM positioned through `SetVmPosition` and
   interrupted or marked for deletion when focus ends.
+- `Hud::show_stage_clear_caption` replaces `specialVmId9E14` with front.anm
+  script 0x4c on layer 15 when stages 1-5 clear (the same slot as spell
+  score/miss notices).
 - `Hud::show_special_notice` owns `GuiView::specialVmId9E18`: power
   overflow (AddPower overshoot) and life extend create layer-15 scripts 0x49
   / 0x4b, deleting the previous notice; `Hud::cleanup` releases all

@@ -535,6 +535,19 @@ impl Hud {
         }
     }
 
+    /// `GUI_MSG_COMPLETE_STAGE` normal stage branch: replace
+    /// `specialVmId9E14` with the front.anm script 0x4c stage-clear caption
+    /// on layer 15.
+    pub fn show_stage_clear_caption(&mut self, anm: &mut AnmManager) {
+        if self.spell_notice_vm_id != 0 {
+            anm.mark_for_deletion(self.spell_notice_vm_id);
+            self.spell_notice_vm_id = 0;
+        }
+        if let Some(loaded) = self.front_anm {
+            self.spell_notice_vm_id = anm.create_vm_variant0(loaded, 0x4c, 15);
+        }
+    }
+
     /// `GuiShowScoreNotice` case 0 (captured spell bonus) or miss notice
     /// script. Manager-owned VMs are placed on render layer 15.
     pub fn show_spell_notice(
@@ -1526,5 +1539,35 @@ mod tests {
         );
         let slot = anm.find_vm_slot(second).unwrap();
         assert_eq!(anm.vms[slot].vm.script_index, 0x4b);
+    }
+
+    #[test]
+    fn stage_clear_caption_replaces_special_vm_9e14_with_script_0x4c() {
+        use std::sync::Arc;
+        let mut anm = AnmManager::new();
+        let empty = Arc::new(Vec::new());
+        anm.loadeds.push(crate::core::anm::AnmLoaded {
+            file_index: 6,
+            path: "front.anm".to_owned(),
+            chunks: Vec::new(),
+            sprites: Vec::new(),
+            scripts: vec![empty; 0x4d],
+            textures: Vec::new(),
+        });
+        let mut hud = Hud::new(Some(0), None);
+        hud.show_spell_notice(&mut anm, Some(1234));
+        let old = hud.spell_notice_vm_id;
+        assert_ne!(old, 0);
+        hud.show_stage_clear_caption(&mut anm);
+        let new_id = hud.spell_notice_vm_id;
+        assert_ne!(new_id, old);
+        let old_slot = anm.find_vm_slot(old).unwrap();
+        assert_ne!(
+            anm.vms[old_slot].vm.flags & crate::core::anm::F_DELETION_PENDING,
+            0
+        );
+        let slot = anm.find_vm_slot(new_id).unwrap();
+        assert_eq!(anm.vms[slot].vm.script_index, 0x4c);
+        assert_eq!(anm.vms[slot].vm.render_layer, 15);
     }
 }

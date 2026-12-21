@@ -2208,6 +2208,7 @@ impl Running {
                         }
                     }
                 } else if stage_number < 6 {
+                    hud.show_stage_clear_caption(anm);
                     let next = stage_number + 1;
                     frontend.selected_stage = next;
                     frontend.selected_stage_mirror = next;
