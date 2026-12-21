@@ -2541,6 +2541,10 @@ impl Running {
             for layer in 13..=14 {
                 self.anm.draw_layer(layer, &mut self.recorder);
             }
+            // Draw chain priorities 41/42/45 (layers 15/16/19) switch the
+            // active viewport to the full-screen 640x480 UI camera; the
+            // stage's playfield scissor must not clip the frame/HUD.
+            self.recorder.set_scissor(None);
             self.anm.draw_layer(15, &mut self.recorder);
             self.anm.draw_layer(16, &mut self.recorder);
             self.anm.draw_layer(19, &mut self.recorder);
@@ -2548,7 +2552,6 @@ impl Running {
             let player_position = session.player.draw_position;
             self.popups
                 .draw(&mut self.anm, &mut self.recorder, player_position);
-            self.recorder.set_scissor(None);
             session.hud.draw(&mut self.anm, &mut self.recorder);
             session.transitions.draw_at_least(&mut self.recorder, 40);
             self.ascii_manager

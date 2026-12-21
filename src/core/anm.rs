@@ -2013,8 +2013,11 @@ impl AnmManager {
                     vm.set_flag(F_VISIBLE, v & 1 != 0);
                 }
                 OP_RENDER_STATE => {
-                    let a = Self::read_ins_arg(&script, off, 0) as u16;
-                    let b = Self::read_ins_arg(&script, off, 1) as u16;
+                    // One payload dword holds two native u16 fields:
+                    // stateA at +0x08 (low word), stateB at +0x0A (high word).
+                    let raw = Self::read_ins_arg(&script, off, 0);
+                    let a = (raw & 0xffff) as u16;
+                    let b = (raw >> 16) as u16;
                     vm.flags = (vm.flags & !(3 << F_RENDER_STATE_A_SHIFT))
                         | (u32::from(a & 3) << F_RENDER_STATE_A_SHIFT);
                     vm.flags = (vm.flags & !(3 << F_RENDER_STATE_B_SHIFT))
@@ -2693,6 +2696,15 @@ impl AnmManager {
     }
 
     pub fn draw_layer(&mut self, layer: usize, rec: &mut Recorder) {
+        // Original registered layer callbacks: layer 14 clears the screen
+        // shake; layers 15/16/19 install the full-screen UI camera/viewport
+        // (cameraRecords[1]) instead of the stage's playfield camera.
+        if layer == 14 {
+            self.screen_shake_x = 0.0;
+            self.screen_shake_y = 0.0;
+        } else if matches!(layer, 15 | 16 | 19) {
+            self.active_camera = None;
+        }
         let Some(slots) = self.draw_layers.get(layer).cloned() else {
             return;
         };
@@ -3260,7 +3272,7 @@ mod tests {
     use super::*;
     use crate::formats::anm::{
         ANM_VERSION, OP_CREATE_CHILD_88, OP_DELETE, OP_F_ADD, OP_F_SET, OP_INTERRUPT_LABEL,
-        OP_SPRITE, OP_STOP,
+        OP_RENDER_STATE, OP_SPRITE, OP_STOP,
     };
 
     fn emit_ins(code: &mut Vec<u8>, opcode: i16, mask: u16, args: &[u32]) {
@@ -3404,6 +3416,74 @@ mod tests {
             assert!(vertices[0].pos[0].is_finite());
             assert!(vertices[0].pos[1].is_finite());
         }
+    }
+
+    fn build_script_anm(script: &[u8]) -> Vec<u8> {
+        let script_off = 0x60usize;
+        let mut raw = vec![0u8; script_off + script.len()];
+        raw[4..8].copy_from_slice(&1u32.to_le_bytes());
+        raw[0x0c..0x10].copy_from_slice(&1u32.to_le_bytes());
+        raw[0x10..0x14].copy_from_slice(&1u32.to_le_bytes());
+        raw[0x14..0x18].copy_from_slice(&1u32.to_le_bytes());
+        raw[0x28..0x2c].copy_from_slice(&ANM_VERSION.to_le_bytes());
+        raw[0x40..0x44].copy_from_slice(&0i32.to_le_bytes());
+        raw[0x44..0x48].copy_from_slice(&(script_off as u32).to_le_bytes());
+        raw[script_off..].copy_from_slice(script);
+        raw
+    }
+
+    #[test]
+    fn render_state_decodes_low_and_high_u16_words() {
+        let mut script = Vec::new();
+        // stateA is the low word (+0x08), stateB the high word (+0x0A).
+        emit_ins(&mut script, OP_RENDER_STATE, 0, &[0x0001_0002]);
+        emit_ins(&mut script, OP_STOP, 0, &[]);
+        let mut mgr = AnmManager::new();
+        let mut rec = Recorder::new();
+        let loaded = mgr
+            .load_anm(
+                &mut rec,
+                0,
+                "render_state.anm",
+                build_script_anm(&script),
+                |_| None,
+            )
+            .unwrap();
+        let id = mgr.create_vm_variant0(loaded, 0, 15);
+        let slot = mgr.find_vm_slot(id).unwrap();
+        assert_eq!(mgr.vms[slot].vm.render_state_a(), 2);
+        assert_eq!(mgr.vms[slot].vm.render_state_b(), 1);
+    }
+
+    #[test]
+    fn ui_layers_switch_to_full_screen_viewport_and_layer14_clears_shake() {
+        use crate::core::stage::StageCamera;
+
+        let mut mgr = AnmManager::new();
+        let mut rec = Recorder::new();
+        let loaded = mgr
+            .load_anm(&mut rec, 0, "ui.anm", build_anm(), |_| None)
+            .unwrap();
+        let id = mgr.create_vm_variant0(loaded, 0, 15);
+        let slot = mgr.find_vm_slot(id).unwrap();
+        mgr.vms[slot].vm.position = Float3::new(500.0, 300.0, 0.0);
+        mgr.active_camera = Some(StageCamera::default());
+        mgr.screen_shake_x = 7.0;
+        mgr.screen_shake_y = -5.0;
+        // Layer 14 clears the world shake but keeps the playfield camera.
+        mgr.draw_layer(14, &mut rec);
+        assert_eq!((mgr.screen_shake_x, mgr.screen_shake_y), (0.0, 0.0));
+        assert!(mgr.active_camera.is_some());
+        // Layer 15 installs the 640x480 UI camera so the frame sprite at
+        // (500,300) is not culled by the 32,16..416,464 playfield bounds.
+        mgr.update_primary();
+        rec.begin_frame();
+        mgr.draw_layer(15, &mut rec);
+        assert!(mgr.active_camera.is_none());
+        assert!(matches!(
+            rec.cmds.last(),
+            Some(crate::out::drawlist::DrawCmd::Quad { .. })
+        ));
     }
 
     #[test]
