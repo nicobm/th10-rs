@@ -4,8 +4,6 @@ Pure-Rust Wayland/Vulkan translation (TH10 v1.00a) of 東方風神録　～ Moun
 
 Direct Wayland, Linux-only, pure safe Rust reimplementation of **東方風神録　～ Mountain of Faith.** (TH10 v1.00a), translated from [N0zoM1z0/th10](https://github.com/N0zoM1z0/th10) and built like [th06-rs](https://github.com/nicobm/th06-rs), [th07-rs](https://github.com/nicobm/th07-rs), and [th08-rs](https://github.com/nicobm/th08-rs). No `unsafe`, no X11, no SDL, no C/C++ game code, no launcher UI. The repository is `th10-rs`; the Cargo package and binary are `th10`.
 
-Visible title convention: `東方風神録　～ Mountain of Faith.` — full-width space `U+3000` before `～` (`U+FF5E`), one ASCII space after it, and a trailing period.
-
 The game boots into the translated front end and runs stage gameplay with players, enemies, bullets, items, bombs, lasers, HUD, dialogue, hints, endings, score entry, replay playback, pause/result menus, and BGM/SE. Title/menu and demo polish remain in progress.
 
 ## Install
