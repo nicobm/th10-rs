@@ -216,15 +216,15 @@ impl Drop for PulseStream {
 }
 
 fn open_stream(mixer: Arc<Mutex<Mixer>>, lost: Arc<AtomicBool>) -> anyhow::Result<Box<dyn OutputStream>> {
-    use oxisound_core::{AudioDevice, OutputStream as _, OxiSoundError, StreamConfig};
-    use oxisound_pulse::PulseDevice;
+    use oxisound_core::{OutputStream as _, OxiSoundError, StreamConfig};
+    use oxisound_pulse::{PulseDevice, PulseDeviceRole};
     let config = StreamConfig::builder()
         .sample_rate(OUT_RATE)
         .channels(CHANNELS as u16)
         .buffer_size(CHUNK_FRAMES as u32)
         .buffer_capacity_secs(0.08)
         .build();
-    let device = PulseDevice::default_output()
+    let device = PulseDevice::open_default(PulseDeviceRole::Sink, crate::app::WINDOW_TITLE)
         .map_err(|e| anyhow::anyhow!("oxisound-pulse open: {e}"))?;
     let mut stream = device
         .open_output_concrete(config)
