@@ -1588,6 +1588,12 @@ impl Running {
             anm.screen_shake_x = transitions.shake_x;
             anm.screen_shake_y = transitions.shake_y;
             popups.update();
+            player.replay_mode = replay.as_ref().map_or(0, |runtime| match runtime.mode {
+                ReplayMode::Record => 0,
+                ReplayMode::Playback => 1,
+                ReplayMode::LoadOnly => 2,
+            });
+            player.dialogue_active = dialogue.is_some();
             player.update_with_bomb(
                 anm,
                 Some(&*enemy),
@@ -1917,7 +1923,13 @@ impl Running {
             );
             let boss_position = enemy.boss_position();
             let enemy_primary = enemy.primary_resource();
-            lasers.update(anm, player, boss_position, enemy_primary, false);
+            lasers.update(
+                anm,
+                player,
+                boss_position,
+                enemy_primary,
+                dialogue.is_some(),
+            );
             route_laser_events(
                 lasers,
                 items,
@@ -2398,6 +2410,7 @@ impl Running {
             // GameManager configuration options low byte (bit 0x80), then
             // checks no boss, no dialogue and results state 0.
             let auxiliary_span = if self.cfg.options & 0x80 != 0
+                && session.enemy.active_enemy_count != 0
                 && !session.enemy.has_boss()
                 && session.dialogue.is_none()
                 && session.result.state == 0

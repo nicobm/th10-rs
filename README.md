@@ -78,7 +78,10 @@ the pause menu. Transition effects are active too: screen/playfield fades,
 dim/pulse overlays, linear/envelope screen shake driven by the shared RNG,
 stage fade-out spawning and ECL screen-effect shake events. Dialogue
 visibility gates the spell countdown and HUD boss gauge the same way as the
-original (the gauge VM/values clear and the boss marker keeps updating). The boss gauge
+original (the gauge VM/values clear and the boss marker keeps updating), and
+also suppresses player hits, firing, rank gain and type-3 shots as in the
+original Player gates. Active enemies gate focus movement/options, and replay
+playback suppresses death caution hints. The boss gauge
 and boss-position marker are live as well: target/displayed life bar
 smoothing, gauge marker colors from ECL, segment VMs, player-position hide
 phases and the warning marker VM driven by boss life thresholds. The

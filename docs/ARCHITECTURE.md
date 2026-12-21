@@ -232,6 +232,13 @@ texture table entries and caches linear and point-filter bind groups.
   stays at the run's starting stage), and 13 retries the current stage; both
   reset the score state through `begin_new_game_session` and start a fresh
   replay recording.
+- Player update mirrors the `Player.cpp` global gates: `g_PlayerDrawGate10`
+  aliases the EnemyManager (`value10` = specialEnemySlots[0], `value60` =
+  activeEnemyCount), `g_PlayerDrawGate9EB8` aliases `GuiView.message`, and
+  `g_PlayerRuntimeGateValue` aliases `g_PlayerLivesDisplayCount`. Active
+  enemies gate focus/option follow speed, rank gain, firing cadence and
+  at-player gauge drawing; dialogue suppresses direct hits, firing and type-3
+  shots; replay playback suppresses death cautions.
 - HUD stage-element updates run with the same dialogue gate as `Gui.cpp`:
   an active dialogue hides the spell countdown and interrupts/clears the boss
   gauge VM/values while the boss-position marker phase still updates.

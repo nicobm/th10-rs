@@ -350,7 +350,13 @@ pub struct Player {
     pub tracked_enemy_x: f32,
     pub saved_draw_position: Float3,
     pub effect_rows: [PlayerEffectRow; 33],
-    pub runtime_gate_value: i32,
+    /// `g_ReplayManager->mode` as read through `g_PlayerUpdateGate10`
+    /// (`0` record, `1` playback, `2` load-only).
+    pub replay_mode: i32,
+    /// `g_PlayerDrawGate10->value60`: EnemyManager activeEnemyCount.
+    pub active_enemy_count: i32,
+    /// `g_PlayerDrawGate9EB8->value9EB8`: GuiView.message pointer != NULL.
+    pub dialogue_active: bool,
     pub auxiliary_gauge_span: i32,
     pub events: Vec<PlayerEvent>,
 }
@@ -425,7 +431,9 @@ impl Player {
             tracked_enemy_x: 0.0,
             saved_draw_position: Float3::ZERO,
             effect_rows: [PlayerEffectRow::default(); 33],
-            runtime_gate_value: 0,
+            replay_mode: 0,
+            active_enemy_count: 0,
+            dialogue_active: false,
             auxiliary_gauge_span: 0,
             events: Vec::new(),
         };
@@ -721,7 +729,9 @@ impl Player {
             PLAYER_DIRECTION_NONE
         };
 
-        if self.update_timer2.current >= 4 {
+        // `g_PlayerDrawGate10->value60 != 0` (activeEnemyCount) gates focus
+        // mode and option follow speed in PlayerUpdateMovementAndOptions.
+        if self.active_enemy_count != 0 && self.update_timer2.current >= 4 {
             self.option_mode = i32::from((input >> 2) & 1);
             if character * 3 + shot_type == 5 {
                 if input & FOCUS != 0 {
@@ -1036,7 +1046,9 @@ impl Player {
             if descriptor.shot_type == PLAYER_SHOT_TYPE_3
                 && self.shots[index].state == PLAYER_SHOT_ACTIVE
                 && (self.update_timer0.current < 0
-                    || i32::from(descriptor.source_index) > self.option_count)
+                    || i32::from(descriptor.source_index) > self.option_count
+                    || self.dialogue_active
+                    || enemy_manager.is_none())
             {
                 let primary = self.shots[index].primary_vm_id;
                 let secondary = self.shots[index].secondary_vm_id;
@@ -1338,7 +1350,10 @@ impl Player {
             self.rebuild_options(mgr, game_state.power);
         }
         if self.update_timer1.current >= 30 {
-            if self.runtime_gate_value < 0 {
+            // `g_PlayerRuntimeGateValue` aliases `g_PlayerLivesDisplayCount`
+            // in the retail data segment (ProductData.asm): the player dies
+            // for good once the decremented life count is negative.
+            if game_state.lives < 0 {
                 if self.update_timer1.current == 30 {
                     self.events.push(PlayerEvent::GameOver);
                 }
@@ -1385,7 +1400,9 @@ impl Player {
         self.option_count = 0;
         game_state.add_rank(-0x400);
         self.events.push(PlayerEvent::InvalidateSpellBonus);
-        if self.runtime_gate_value != 1 {
+        // `g_PlayerUpdateGate10->value10 != 1` is ReplayManager::mode != 1:
+        // replay playback shows no caution hint.
+        if self.replay_mode != 1 {
             self.events.push(PlayerEvent::Caution {
                 position: self.draw_position,
             });
@@ -1471,6 +1488,7 @@ impl Player {
         character: i32,
         shot_type: i32,
     ) -> i32 {
+        self.active_enemy_count = enemy_manager.map_or(0, |manager| manager.active_enemy_count);
         // Lexical case order matches the original jump table: 0, 1, 4, 2, 3.
         let mut state1_frame = false;
         match self.runtime_state {
@@ -1562,10 +1580,15 @@ impl Player {
 
         self.update_timer1.tick();
         self.update_timer2.tick();
-        if self.runtime_state == 1 && self.update_timer1.current % 60 == 0 {
+        let enemies_active_and_no_dialogue =
+            !self.dialogue_active && self.active_enemy_count != 0;
+        if self.runtime_state == 1
+            && enemies_active_and_no_dialogue
+            && self.update_timer1.current % 60 == 0
+        {
             game_state.add_rank(1);
         }
-        if self.runtime_state == 1 {
+        if self.runtime_state == 1 && enemies_active_and_no_dialogue {
             self.update_input_action(mgr, input, game_state.power);
         } else {
             self.update_timer0.set_current(-1);
@@ -1887,7 +1910,11 @@ impl Player {
             }
             return 2;
         }
-        if self.runtime_state != 2 && self.runtime_state != 4 && self.runtime_state != 3 {
+        if self.runtime_state != 2
+            && self.runtime_state != 4
+            && self.runtime_state != 3
+            && !self.dialogue_active
+        {
             if self.highlight_timer.current <= 0 {
                 self.handle_collision_hit(mgr, primary_resource);
             }
@@ -2043,6 +2070,7 @@ mod tests {
     fn movement_directions_speeds_and_clamps() {
         let mut mgr = make_manager();
         let mut player = Player::new(fixture_sht(0), 0, 0, 0);
+        player.active_enemy_count = 1;
         // Right: axis speed mode0 450 -> +4.50 px/frame.
         player.update_movement_and_options(&mut mgr, RIGHT, 0, 0);
         assert_eq!(player.position_x, 450);
@@ -2073,6 +2101,7 @@ mod tests {
     fn options_follow_history_and_focus_offsets() {
         let mut mgr = make_manager();
         let mut player = Player::new(fixture_sht(0), 0, 0, 100);
+        player.active_enemy_count = 1;
         player.attach_resource(&mut mgr, 0, 100);
         assert_eq!(player.option_count, 4);
         assert_eq!(player.options[0].state, PLAYER_OPTION_ACTIVE);
@@ -2396,8 +2425,9 @@ mod tests {
         }
         assert_eq!(player.runtime_state, 1);
 
-        // Game over when runtime gate is negative and state-2 timer reaches 30.
-        player.runtime_gate_value = -1;
+        // Game over when the aliased lives/runtime-gate word is negative and
+        // the state-2 timer reaches 30.
+        score.lives = -1;
         player.runtime_state = 2;
         player.update_timer1.set_current(30);
         player.events.clear();
@@ -2508,4 +2538,58 @@ mod tests {
             .any(|e| matches!(e, PlayerEvent::PowerDisplay { value: 4, .. })));
     }
 
+
+    #[test]
+    fn replay_playback_suppresses_death_caution_hint() {
+        let mut mgr = AnmManager::new();
+        let mut player = Player::new(fixture_sht(0), 0, 1, 100);
+        let mut score = GameScoreState::default();
+        score.lives = 2;
+        player.replay_mode = 1;
+        player.transition_to_state2(&mut mgr, &mut score);
+        assert_eq!(score.lives, 1);
+        assert!(!player
+            .events
+            .iter()
+            .any(|e| matches!(e, PlayerEvent::Caution { .. })));
+        let mut player2 = Player::new(fixture_sht(0), 0, 1, 100);
+        let mut score2 = GameScoreState::default();
+        score2.lives = 2;
+        player2.transition_to_state2(&mut mgr, &mut score2);
+        assert!(player2
+            .events
+            .iter()
+            .any(|e| matches!(e, PlayerEvent::Caution { .. })));
+    }
+
+    #[test]
+    fn enemy_and_dialogue_gates_disable_focus_firing_and_hits() {
+        let mut mgr = make_manager();
+        let mut player = Player::new(fixture_sht(0), 0, 0, 100);
+        player.update_timer2.set_current(10);
+        player.update_movement_and_options(&mut mgr, RIGHT | FOCUS, 0, 0);
+        assert_eq!(player.option_mode, 0);
+        assert_eq!(player.position_x, 450);
+        player.active_enemy_count = 1;
+        player.position_x = 0;
+        player.update_movement_and_options(&mut mgr, RIGHT | FOCUS, 0, 0);
+        assert_eq!(player.option_mode, 1);
+        assert_eq!(player.position_x, 200);
+        // Dialogue suppresses direct collision hits but keeps graze results.
+        player.dialogue_active = true;
+        let hit = player.check_player_collision(
+            &mut mgr,
+            None,
+            player.draw_position,
+            crate::core::types::Float2::new(8.0, 8.0),
+        );
+        assert_eq!(hit, 0);
+        let graze = player.check_player_collision(
+            &mut mgr,
+            None,
+            Float3::new(player.draw_position.x + 20.0, player.draw_position.y, 0.0),
+            crate::core::types::Float2::new(8.0, 8.0),
+        );
+        assert_eq!(graze, 2);
+    }
 }
