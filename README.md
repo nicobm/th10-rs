@@ -219,12 +219,15 @@ Translated so far:
   decoding, all 24 opcode side effects, wait/skip and text overlay),
   `ReplayRuntime` (record/playback stage frame buffers, stage-header state
   snapshots, input record streaming and live app recording/playback/demo
-  wiring), `EndingRuntime` (ending script interpreter, text rows, wait/skip
+  wiring, ReplayManager frame-map edges, FPS byte samples, skip-held
+  four-frame chain restart playback), `EndingRuntime` (ending script interpreter, text rows, wait/skip
   gates, animation/bank commands, music/transition events and ending unlock
   flags), `HintOwner` (hint script parser/exporter, consumed entry VMs,
   proximity alpha fade, automatic/caution recording), `ResultMenu`
   (pause/confirm states, score registration, ranking/keyboard name entry,
-  replay slot/naming and row layout), `SoundQueue` / `SoundCommandQueue`
+  replay slot/naming and row layout), `FpsCounter` (half-second sampling,
+  frame-skip counting, lag numerator/denominator, slowdown rate),
+  `SoundQueue` / `SoundCommandQueue`
   (12-slot pan batching, cue definitions and volume scaling; 31-slot BGM
   command FIFO, preload slots, scaled fade arguments), `TransitionManager` (fade/pulse/dim/shake
   effect kinds, priority draw ordering, shake RNG and app screen-shake

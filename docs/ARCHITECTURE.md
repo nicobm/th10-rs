@@ -212,6 +212,15 @@ texture table entries and caches linear and point-filter bind groups.
   bullet, laser, item, player and HUD sound events are queued in event order
   with DirectSound-style pan samples, flushed at the end of the gameplay step
   through the recovered 47-entry cue table and played on the Pulse mixer.
+- `FpsCounter` mirrors the shared `FpsCounterView`/`ReplayTimingSource`:
+  `draw_fps_counter` runs once per rendered frame (sampling every 0.5 s,
+  accumulating 60/currentFps lag unless the result-menu gate is active,
+  drawing the `%2.1ffps` small-font readout at (590,470)); its `currentFps`
+  supplies recorded replay FPS bytes and its lag ratio supplies replay
+  `slowRate` and result/score-entry `slowdownRate`.
+- Replay playback uses `ReplayRuntime::playback_frame_control`: holding skip
+  (0x100) when the replay frame counter is not a multiple of four restarts
+  the per-frame step, mirroring the native chain return 6.
 - `SoundCommandQueue` mirrors `SoundPlayerView::commandQueue`: front-end,
   gameplay, result and ending music requests enqueue FIFO commands
   (preload/load/stop/release/fade/pause/unpause) with 16 preload slots; the

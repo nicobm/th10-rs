@@ -202,6 +202,26 @@ impl AsciiManager {
         self.draw_strings(anm, rec, &self.strings, false);
     }
 
+    /// Draws one transient small-font string immediately (used by the FPS
+    /// counter draw callback at priority 47, which does not use the queues).
+    pub fn draw_immediate_small_string(
+        &self,
+        anm: &mut AnmManager,
+        rec: &mut Recorder,
+        position: Float3,
+        text: &str,
+        color: u32,
+    ) {
+        let string = AsciiString {
+            position,
+            text: text.to_owned(),
+            color,
+            small_font: true,
+            ..AsciiString::default()
+        };
+        self.draw_strings(anm, rec, std::slice::from_ref(&string), false);
+    }
+
     /// `AsciiManagerDrawGuiStrings` (0x401A50): GUI queue (no shadow/small).
     pub fn draw_gui_strings_queue(&self, anm: &mut AnmManager, rec: &mut Recorder) {
         self.draw_strings(anm, rec, &self.gui_strings, true);

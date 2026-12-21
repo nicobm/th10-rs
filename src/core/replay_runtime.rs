@@ -323,8 +323,33 @@ impl ReplayRuntime {
             self.record_cursor += 1;
             Some(record)
         } else {
-            self.replay_fps = 0;
+            // The native playback branch zeroes the input/auxiliary masks when
+            // the stream is exhausted but leaves `replayFps` at its last value.
+            self.finished = true;
             None
+        }
+    }
+
+    /// `ReplayPlaybackFrameControlCallback` / `ControlPlaybackFrames`: when
+    /// skip (0x100) is held during playback and the replay frame counter is
+    /// not a multiple of four, the calc chain restarts (return 6). The
+    /// runtime flag gate (bit 4) and null `g_ReplayRuntime` disable restarts.
+    pub fn playback_frame_control(
+        &self,
+        current_input: u16,
+        runtime_present: bool,
+        runtime_flags: u32,
+    ) -> i32 {
+        if !runtime_present || runtime_flags & 4 != 0 {
+            return 1;
+        }
+        if self.mode == ReplayMode::Playback
+            && current_input & crate::core::input::SKIP != 0
+            && self.frame_counter % 4 != 0
+        {
+            6
+        } else {
+            1
         }
     }
 
@@ -485,6 +510,40 @@ mod tests {
         assert_eq!(playback.frame_counter(), 1);
         assert_eq!(playback.next_playback_record().map(|r| r.input), Some(2));
         assert_eq!(playback.replay_fps(), 59);
+        // Exhausted records feed zero inputs for the masks but retain the last
+        // displayed replay FPS.
+        assert_eq!(playback.next_playback_record().map(|r| r.input), None);
+        assert_eq!(playback.replay_fps(), 59);
+        assert_eq!(playback.frame_counter(), 3);
+        assert!(playback.finished);
+    }
+
+    #[test]
+    fn playback_skip_restarts_chain_only_three_of_four_frames() {
+        let score = GameScoreState::default();
+        let mut runtime = ReplayRuntime::new_record("SKIP", 0, 0, 1);
+        runtime.begin_record_stage(&score, 1, 1, true);
+        runtime.append_record(1, 0, 0);
+        let bytes = runtime.save().unwrap();
+        let mut playback = ReplayRuntime::new_playback(&bytes).unwrap();
+        let mut target = GameScoreState::default();
+        let mut rng = Rng::seeded(0);
+        assert!(playback.begin_playback_stage(1, &mut target, &mut rng));
+        // frameCounter 0..3 without skip never restarts.
+        assert_eq!(playback.playback_frame_control(0, true, 0), 1);
+        playback.next_playback_record();
+        assert_eq!(playback.playback_frame_control(0x100, true, 0), 6);
+        playback.next_playback_record();
+        assert_eq!(playback.playback_frame_control(0x100, true, 0), 6);
+        playback.next_playback_record();
+        assert_eq!(playback.playback_frame_control(0x100, true, 0), 6);
+        playback.next_playback_record();
+        assert_eq!(playback.frame_counter(), 4);
+        assert_eq!(playback.playback_frame_control(0x100, true, 0), 1);
+        // Runtime flag bit 4 or a missing runtime disables the restart.
+        assert_eq!(playback.playback_frame_control(0x100, true, 4), 1);
+        playback.frame_counter = 1;
+        assert_eq!(playback.playback_frame_control(0x100, false, 0), 1);
     }
 
     #[test]

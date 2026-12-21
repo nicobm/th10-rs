@@ -70,6 +70,11 @@ impl Pacer {
         self.turbo
     }
 
+    /// Seconds elapsed since the pacer origin (`GameWindowView::GetTimestamp`).
+    pub fn elapsed_secs(&self, now: Instant) -> f64 {
+        self.secs(now)
+    }
+
     pub fn next_deadline(&self) -> Instant {
         self.epoch + Duration::from_secs_f64(self.deadline.max(0.0))
     }

@@ -37,8 +37,9 @@ use crate::core::game_manager::{
     GameManager, GameManagerHost, STAGES, stage_descriptor,
 };
 use crate::core::ending::{EndingEvent, EndingRuntime};
+use crate::core::timing::FpsCounter;
 use crate::core::enemy::{EnemyEvent, EnemyManager, EnemyWorld, load_ecl_database};
-use crate::core::input::{PAUSE, poll_input_frame};
+use crate::core::input::{PAUSE, poll_input_frame, replay_record_input};
 use crate::core::player::{Player, PlayerEvent};
 use crate::core::replay_runtime::{ReplayMode, ReplayRuntime};
 use crate::core::popup::PopupManager;
@@ -96,6 +97,8 @@ struct Running {
     quit: bool,
     save_dir: Option<std::path::PathBuf>,
     pacer: Pacer,
+    fps_counter: FpsCounter,
+    polled_input: u16,
     pending_frames: u32,
     pad_buttons: u32,
     new_pad_buttons: u32,
@@ -288,6 +291,8 @@ struct RuntimeHost<'a> {
     text_loaded: Option<LoadedId>,
     new_pad_buttons: u32,
     supervisor_flags: u32,
+    score_entry_startup_suffix: i8,
+    score_entry_slowdown_rate: f32,
 }
 
 impl FrontEndHost for RuntimeHost<'_> {
@@ -549,6 +554,14 @@ impl FrontEndHost for RuntimeHost<'_> {
     fn queue_music_play(&mut self, slot: i32, _track: i32) {
         self.audio
             .queue_front_end_play_music(self.supervisor_flags, slot);
+    }
+
+    fn score_entry_startup_suffix(&mut self) -> i8 {
+        self.score_entry_startup_suffix
+    }
+
+    fn score_entry_slowdown_rate(&mut self) -> f32 {
+        self.score_entry_slowdown_rate
     }
 
     fn start_demo_replay(&mut self, path: &str) -> bool {
@@ -897,6 +910,8 @@ impl Running {
             quit: false,
             save_dir,
             pacer: Pacer::new(settings_turbo),
+            fps_counter: FpsCounter::new(),
+            polled_input: 0,
             pending_frames: 0,
             pad_buttons: 0,
             new_pad_buttons: 0,
@@ -931,6 +946,7 @@ impl Running {
             *index += 1;
         }
         let _ = poll_input_frame(&mut self.input, word, &pad);
+        self.polled_input = self.input.current;
         if (self.title_loaded.is_none()
             || self.game_requested.is_some()
             || self.game.is_some())
@@ -1380,6 +1396,32 @@ impl Running {
         }
     }
 
+    /// `ReplayPlaybackFrameControlCallback` / `ControlPlaybackFrames` gate for
+    /// one calc-chain pass: return 6 restarts the chain on skip held unless
+    /// the replay frame counter is a multiple of four.
+    fn replay_chain_restart_pending(&self) -> bool {
+        if self
+            .game
+            .as_ref()
+            .is_none_or(|session| session.result.state != 0)
+        {
+            return false;
+        }
+        let Some(replay) = self.replay.as_ref() else {
+            return false;
+        };
+        replay.playback_frame_control(self.polled_input, true, 0) == 6
+    }
+
+    fn step_frame(&mut self) {
+        self.step();
+        let mut restarts = 0;
+        while restarts < 4 && self.replay_chain_restart_pending() {
+            self.step();
+            restarts += 1;
+        }
+    }
+
     fn step(&mut self) {
         self.poll_input();
         self.audio.service_bgm_fades();
@@ -1411,6 +1453,7 @@ impl Running {
                 hint,
                 source,
                 replay,
+                fps_counter,
                 ..
             } = self;
             let session = game.as_mut().expect("game session");
@@ -1474,7 +1517,7 @@ impl Running {
                 .map_or(0, |record| {
                     record.stage_startup_value(session.stage_index.max(0) as usize)
                 });
-            result_ctx.slowdown_rate = 100.0;
+            result_ctx.slowdown_rate = fps_counter.slowdown_rate();
             {
                 let mut result_host = ResultAppHost {
                     anm,
@@ -1497,14 +1540,18 @@ impl Running {
             if let Some(replay) = replay.as_mut()
                 && replay.mode == ReplayMode::Record
             {
+                // `ReplayManager::ProcessFrame` record branch: mask the raw
+                // input, update previousRaw/previousHeld and derive the
+                // frameMask032/034 edges (debug repeat counters included).
+                replay_record_input(input, input.current, 0);
                 replay.append_record(
-                    input.current & 0x01f7,
+                    input.previous_raw,
                     input.frame_mask_032,
                     input.frame_mask_034,
                 );
-                replay.replay.data.slow_rate = 100.0;
+                replay.replay.data.slow_rate = fps_counter.slowdown_rate();
                 if manager.frame_counter0 % 30 == 0 {
-                    replay.append_fps_sample(60);
+                    replay.append_fps_sample(fps_counter.replay_fps_sample());
                 }
                 replay.replay.data.score = frontend.game_state.score;
             }
@@ -2129,9 +2176,23 @@ impl Running {
                     new_pad_buttons,
                     game_requested,
                     quit,
+                    fps_counter,
                     ..
                 } = self;
                 let supervisor_flags = frontend.supervisor_flags;
+                let score_shot = (frontend.game_state.character.clamp(0, 1) * 3
+                    + frontend.game_state.shot_type.clamp(0, 2)) as usize;
+                let score_stage = if frontend.game_state.selected_stage > 0 {
+                    frontend.game_state.selected_stage
+                } else {
+                    frontend.selected_stage
+                }
+                .max(0) as usize;
+                let score_entry_startup_suffix = stats
+                    .records
+                    .get(score_shot)
+                    .map_or(0, |record| record.stage_startup_value(score_stage));
+                let score_entry_slowdown_rate = fps_counter.slowdown_rate();
                 let mut host = RuntimeHost {
                     anm,
                     audio,
@@ -2143,6 +2204,8 @@ impl Running {
                     text_loaded: *text_loaded,
                     new_pad_buttons: *new_pad_buttons,
                     supervisor_flags,
+                    score_entry_startup_suffix,
+                    score_entry_slowdown_rate,
                 };
                 frontend.update(input, stats, cfg, &mut host);
                 if let Some(mode) = frontend.take_mode_request() {
@@ -2201,6 +2264,29 @@ impl Running {
         self.frame += 1;
     }
 
+    /// `FpsCounterView::DrawFpsCounter`: called once per rendered frame at
+    /// draw-chain priority 47; updates the half-second FPS sampler and draws
+    /// the small `%2.1ffps` readout at (590, 470) with 30/40 FPS colors.
+    fn draw_fps_counter(&mut self) {
+        let now = self.pacer.elapsed_secs(Instant::now());
+        let sample_gate_blocked = self
+            .game
+            .as_ref()
+            .is_some_and(|session| session.result.state != 0);
+        let _clock_reset =
+            self.fps_counter
+                .draw_frame(now, u32::from(self.cfg.frameskip), sample_gate_blocked);
+        let fps = self.fps_counter.current_fps;
+        let color = self.fps_counter.display_color(fps);
+        self.ascii_manager.draw_immediate_small_string(
+            &mut self.anm,
+            &mut self.recorder,
+            crate::core::types::Float3::new(590.0, 470.0, 0.0),
+            &format!("{fps:2.1}fps"),
+            color,
+        );
+    }
+
     fn draw(&mut self) {
         self.recorder.begin_frame();
         self.recorder.clear_color = [0, 0, 0, 255];
@@ -2215,6 +2301,7 @@ impl Running {
             if let Some(ending) = self.ending.as_ref() {
                 ending.runtime.draw(&mut self.anm, &mut self.recorder);
             }
+            self.draw_fps_counter();
             if let Err(e) = self.gfx.render(&self.recorder) {
                 log::error!("render failed: {e:#}");
             }
@@ -2426,6 +2513,7 @@ impl Running {
                 0.8,
             );
         }
+        self.draw_fps_counter();
         if let Err(e) = self.gfx.render(&self.recorder) {
             log::error!("render failed: {e:#}");
         }
@@ -2672,7 +2760,7 @@ impl ApplicationHandler<UserEvent> for App {
                     let steps = r.pending_frames.max(1);
                     r.pending_frames = 0;
                     for _ in 0..steps {
-                        r.step();
+                        r.step_frame();
                     }
                     r.draw();
                     if let Some(shot_frame) = r.settings.shot_frame

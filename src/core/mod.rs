@@ -28,6 +28,7 @@ pub mod sound;
 pub mod stage;
 pub mod supervisor;
 pub mod timer;
+pub mod timing;
 pub mod transition;
 pub mod ui_interrupts;
 pub mod types;
