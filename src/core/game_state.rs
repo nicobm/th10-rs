@@ -7,6 +7,7 @@
 //! same score-state bytes. This module keeps them as one safe struct.
 
 use crate::core::timer::Timer;
+use crate::formats::score::Statistics;
 
 pub const MAX_FAITH: i32 = 99_999;
 pub const MIN_FAITH: i32 = 5_000;
@@ -190,6 +191,39 @@ impl GameScoreState {
         self.selected_stage = self.next_stage;
     }
 
+    /// `GameManagerInitialize` new-session reset (0x417870) when
+    /// `newGameSession != 0` (new game, mode 10 next/restart, mode 13 retry):
+    /// Extra stage forces difficulty 4, high score/suffix come from the
+    /// profile, score resets to 0, faith to 50000 before its /10 setter,
+    /// lives to 2 (or 9 on Extra), power to 0 on stage 1 / 80 otherwise, rank
+    /// reset state clears, and a penalized retry (runtime flag 8) keeps the
+    /// continue counter while setting rank -512.
+    pub fn begin_new_game_session(&mut self, stats: &Statistics) {
+        if self.selected_stage == 7 {
+            self.difficulty = 4;
+        }
+        let shot = (self.character.clamp(0, 1) * 3 + self.shot_type.clamp(0, 2)) as usize;
+        let difficulty = self.difficulty.clamp(0, 4) as usize;
+        if let Some(record) = stats.records.get(shot)
+            && let Some(slots) = record.rank_scores.get(difficulty)
+            && let Some(high) = slots.first()
+        {
+            self.unknown00 = high.score;
+            self.unknown44[16] = high.status;
+        }
+        if self.runtime_flags & 8 == 0 {
+            self.unknown44[12..16].fill(0);
+        }
+        self.score = 0;
+        self.set_faith(50_000);
+        self.lives = if self.difficulty == 4 { 9 } else { 2 };
+        self.power = if self.selected_stage != 1 { 80 } else { 0 };
+        self.runtime_flags &= !4;
+        self.rank_reset_counter = 0;
+        self.rank = if self.runtime_flags & 8 != 0 { -512 } else { 0 };
+        self.unknown10 = 9;
+    }
+
     /// `Fn00418A90`: increment the word at +0x50, capping at 9.
     pub fn increment_unknown50(&mut self) -> u32 {
         let mut value = u32::from_le_bytes(
@@ -288,5 +322,59 @@ mod tests {
             s.increment_unknown50();
         }
         assert_eq!(s.increment_unknown50(), 9);
+    }
+
+    #[test]
+    fn begin_new_game_session_resets_run_and_reads_high_score() {
+        let mut rng = crate::core::rng::Rng::seeded(9);
+        let mut stats = Statistics::new(&mut rng);
+        let shot = 1 * 3 + 2;
+        let slot = &mut stats.records[shot].rank_scores[2][0];
+        slot.score = 2_345_678;
+        slot.status = 3;
+        let mut state = GameScoreState {
+            character: 1,
+            shot_type: 2,
+            difficulty: 2,
+            selected_stage: 3,
+            next_stage: 1,
+            score: 999,
+            faith: 123,
+            lives: 0,
+            power: 16,
+            rank: 100,
+            rank_reset_counter: 7,
+            runtime_flags: 0x14,
+            ..GameScoreState::default()
+        };
+        state.unknown44[12..16].copy_from_slice(&5u32.to_le_bytes());
+        state.begin_new_game_session(&stats);
+        assert_eq!(state.unknown00, 2_345_678);
+        assert_eq!(state.unknown44[16], 3);
+        assert_eq!(state.unknown44[12..16], [0, 0, 0, 0]);
+        assert_eq!(state.score, 0);
+        assert_eq!(state.faith, 5_000);
+        assert_eq!(state.lives, 2);
+        assert_eq!(state.power, 80);
+        assert_eq!(state.rank, 0);
+        assert_eq!(state.rank_reset_counter, 0);
+        assert_eq!(state.runtime_flags, 0x10);
+        assert_eq!(state.unknown10, 9);
+
+        // Extra stage forces difficulty 4, 9 lives and keeps the penalty
+        // counter/rank reset when runtime flag 8 is set.
+        let mut extra = GameScoreState {
+            selected_stage: 7,
+            difficulty: 1,
+            runtime_flags: 8,
+            ..GameScoreState::default()
+        };
+        extra.unknown44[12..16].copy_from_slice(&4u32.to_le_bytes());
+        extra.begin_new_game_session(&stats);
+        assert_eq!(extra.difficulty, 4);
+        assert_eq!(extra.lives, 9);
+        assert_eq!(extra.power, 80);
+        assert_eq!(extra.rank, -512);
+        assert_eq!(extra.unknown44[12..16], [4, 0, 0, 0]);
     }
 }

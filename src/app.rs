@@ -751,9 +751,7 @@ impl ResultHost for ResultAppHost<'_> {
 
     fn set_game_transition_state(&mut self, state: i32) {
         log::info!("result requested game transition state {state}");
-        if state == 10 || state == 13 {
-            *self.pending_mode = Some(4);
-        }
+        *self.pending_mode = Some(state);
     }
 
     fn timestamp_now(&mut self) -> i32 {
@@ -2136,7 +2134,8 @@ impl Running {
                     frontend.selected_stage = next;
                     frontend.selected_stage_mirror = next;
                     frontend.game_state.selected_stage = next;
-                    frontend.game_state.next_stage = next;
+                    // `nextStage` keeps the run's starting stage (GameProgression
+                    // advance_stage only moves selectedStage); mode 10 uses it.
                     start_stage_request = Some(next);
                 }
             }
@@ -2155,10 +2154,53 @@ impl Running {
             }
             if let Some(mode) = session.pending_mode.take() {
                 log::info!("stage requested mode {mode}");
-                if mode == 4 {
-                    return_to_title = true;
-                } else if mode == 3 {
-                    *quit = true;
+                match mode {
+                    4 => return_to_title = true,
+                    3 => *quit = true,
+                    10 => {
+                        // Supervisor mode 10: SelectNextStage, new game session.
+                        frontend.game_state.select_next_stage();
+                        if frontend.game_state.selected_stage <= 0 {
+                            frontend.game_state.selected_stage = session.stage_index.max(1);
+                        }
+                        let stage = frontend.game_state.selected_stage.max(1);
+                        frontend.selected_stage = stage;
+                        frontend.selected_stage_mirror = stage;
+                        frontend.game_state.begin_new_game_session(stats);
+                        if replay.as_ref().is_some_and(|r| r.mode == ReplayMode::Record) {
+                            *replay = Some(ReplayRuntime::new_record(
+                                "",
+                                frontend.game_state.character,
+                                frontend.game_state.shot_type,
+                                frontend.game_state.difficulty,
+                            ));
+                        }
+                        start_stage_request = Some(stage);
+                    }
+                    13 => {
+                        // Supervisor mode 13: retry the current stage with a
+                        // new game session and continue/rank penalty when the
+                        // run has advanced past its starting stage.
+                        let stage = session.stage_index.max(1);
+                        frontend.selected_stage = stage;
+                        frontend.selected_stage_mirror = stage;
+                        frontend.game_state.selected_stage = stage;
+                        if frontend.game_state.next_stage != frontend.game_state.selected_stage {
+                            frontend.game_state.runtime_flags |= 8;
+                            frontend.game_state.increment_unknown50();
+                        }
+                        frontend.game_state.begin_new_game_session(stats);
+                        if replay.as_ref().is_some_and(|r| r.mode == ReplayMode::Record) {
+                            *replay = Some(ReplayRuntime::new_record(
+                                "",
+                                frontend.game_state.character,
+                                frontend.game_state.shot_type,
+                                frontend.game_state.difficulty,
+                            ));
+                        }
+                        start_stage_request = Some(stage);
+                    }
+                    _ => {}
                 }
             }
         } else if self.title_loaded.is_some() {

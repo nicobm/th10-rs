@@ -221,6 +221,11 @@ texture table entries and caches linear and point-filter bind groups.
 - Replay playback uses `ReplayRuntime::playback_frame_control`: holding skip
   (0x100) when the replay frame counter is not a multiple of four restarts
   the per-frame step, mirroring the native chain return 6.
+- Result/pause transition requests map to supervisor modes: 4 returns to the
+  title frontend, 10 performs `SelectNextStage` (selected = nextStage, which
+  stays at the run's starting stage), and 13 retries the current stage; both
+  reset the score state through `begin_new_game_session` and start a fresh
+  replay recording.
 - HUD stage-element updates run with the same dialogue gate as `Gui.cpp`:
   an active dialogue hides the spell countdown and interrupts/clears the boss
   gauge VM/values while the boss-position marker phase still updates.

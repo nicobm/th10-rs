@@ -145,7 +145,9 @@ replay saving/renaming and export of rounded row layouts.
 The pause menu is wired into gameplay: pressing pause (or the configured pause
 mask) opens the result/pause controller over frozen game updates, draws its
 VM layers and shadowed text rows, resumes gameplay on resume, and returns to the
-front-end title on quit/title choices. The pause/result controller is
+front-end title on quit/title choices. Result transition states 10/13 reset a
+new game session for next/retry runs (high score/faith/lives/power/rank and
+recorded replay reset) while state 4 returns to the title. The pause/result controller is
 translated: in-game pause menu
 (resume/return/quit and confirmation dialog), game-over/complete transitions,
 high-score insertion into the shot profile table, ranking name entry,
