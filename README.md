@@ -1,4 +1,6 @@
-# th10-rs
+# th10-rs _(th10)_
+
+Pure-Rust Wayland/Vulkan translation (TH10 v1.00a) of 東方風神録　～ Mountain of Faith.
 
 **Direct Wayland port — Linux-only, Wayland-only, pure safe Rust.**
 
@@ -25,7 +27,25 @@ input development libraries.
 > You must legally own a copy of *東方風神録　～ Mountain of Faith.* (original Japanese
 > v1.00a edition) and supply your own `th10.dat` and `thbgm.dat`.
 
-## Current status (stage + enemy milestone)
+The repository is named `th10-rs` while the Cargo package and binary are named `th10`.
+
+## Table of Contents
+
+- [Background](#background)
+- [Install](#install)
+- [Usage](#usage)
+- [Game Assets (Japanese v1.00a)](#game-assets-japanese-v100a)
+- [Project Layout](#project-layout)
+- [Technologies](#technologies)
+- [Testing](#testing)
+- [Maintainers](#maintainers)
+- [Thanks](#thanks)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Background
+
+### Current Status
 
 The deterministic core and all on-disk formats are translated and covered by unit
 tests; the window, renderer, audio and installer work end-to-end. With real
@@ -257,7 +277,16 @@ Translated so far:
   streaming/looping, BGM command processing and fade service, Linux joystick
   hot-plug, headless `verify`/`install` CLI.
 
-## How to build
+## Install
+
+### Dependencies
+
+- **OS:** 64-bit Linux (`x86_64`) with a Wayland desktop session (X11 is not supported).
+- **Graphics:** A Vulkan-capable GPU driver.
+- **Audio:** PipeWire or PulseAudio.
+- **Build:** A Rust toolchain with Edition 2024 support and Cargo, plus the standard system linker. No C/C++ development libraries (`alsa-lib`, `libpulse`, `libudev`, SDL, or X11 headers) are required.
+
+### Build and Install
 
 ```bash
 cargo build --release --bin th10
@@ -279,7 +308,29 @@ th10 --assets /path/to/th10_folder
 TH10_ASSETS_DIR=/path/to/th10_folder th10
 ```
 
-## Required game files (Japanese v1.00a)
+## Usage
+
+Direct launch reads `th10.dat` from `--assets`, `TH10_ASSETS_DIR`, the installed
+`$XDG_DATA_HOME/th10-rs`, or the current directory. Saves (`th10.cfg`,
+`scoreth10.dat`, `replay/`) live beside the data, exactly like the original.
+
+| Action | Keyboard | Gamepad |
+| --- | --- | --- |
+| Move | Arrows / WASD (or Numpad) | Left stick / D-pad |
+| Shot / Confirm | Z or J | A |
+| Bomb / Cancel | X or K | B |
+| Focus | Shift or L | RB |
+| Pause / Menu | Esc | Start |
+| Skip | Ctrl or I | X |
+| Fullscreen | F11 (or Alt+Enter) | — |
+
+Developer switches use `TH10_*` environment variables: `TH10_NO_AUDIO`,
+`TH10_NO_GAMEPAD`, `TH10_TURBO`, `TH10_INPUT` (scripted input words),
+`TH10_SHOT` + `TH10_SHOT_SIZE` (capture PNG to `/tmp/th10_shot.png` and exit),
+in-game Home/P snapshot key writing `snapshot/th000.bmp`..`th999.bmp` (24-bit BMP),
+`TH10_FONT`, `TH10_SEED`, `TH10_DIR`.
+
+## Game Assets (Japanese v1.00a)
 
 | File | Required? | Role | Original v1.00a size / SHA-256 |
 | :--- | :--- | :--- | :--- |
@@ -301,21 +352,7 @@ the actual size and SHA-256 of the files found. No hash baseline is enforced
 (hash values are informational), matching the sibling ports; patched or
 community-translated assets will have different hashes.
 
-## Technologies
-
-- **Language:** Rust (Edition 2024), `#![forbid(unsafe_code)]`.
-- **Windowing & input:** `winit` 0.30, Wayland-only (`wayland`,
-  `wayland-dlopen`, `wayland-csd-adwaita`), no X11. A tiny `ab_glyph`/fontconfig
-  helper selects a CJK+Latin font for GNOME/Adwaita CSD titles.
-- **Graphics:** `wgpu` 30, Vulkan only, executing `out::drawlist::Recorder`
-  command lists into an offscreen 640×480 frame and aspect-fitted blit.
-- **Audio:** pure-Rust `oxisound-core` + `oxisound-pulse`; SE WAVs from
-  `th10.dat`, BGM from `thbgm.dat` via `thbgm.fmt`; no ALSA/libpulse/cpal.
-- **Gamepad:** pure-Rust `/dev/input/js*` non-blocking reader; no `libudev`.
-- **Data/text:** `encoding_rs` (Shift-JIS/CP932), `image` (PNG/JPEG), `hound`,
-  `zip` (installer), `sha2`, `thiserror`, `bitflags`, `bytemuck`, `libm`.
-
-## Project layout
+## Project Layout
 
 ```text
 th10-rs/
@@ -372,27 +409,19 @@ th10-rs/
     └── cli.rs                  # end-to-end CLI/installer tests
 ```
 
-## Usage & controls
+## Technologies
 
-Direct launch reads `th10.dat` from `--assets`, `TH10_ASSETS_DIR`, the installed
-`$XDG_DATA_HOME/th10-rs`, or the current directory. Saves (`th10.cfg`,
-`scoreth10.dat`, `replay/`) live beside the data, exactly like the original.
-
-| Action | Keyboard | Gamepad |
-| --- | --- | --- |
-| Move | Arrows / WASD (or Numpad) | Left stick / D-pad |
-| Shot / Confirm | Z or J | A |
-| Bomb / Cancel | X or K | B |
-| Focus | Shift or L | RB |
-| Pause / Menu | Esc | Start |
-| Skip | Ctrl or I | X |
-| Fullscreen | F11 (or Alt+Enter) | — |
-
-Developer switches use `TH10_*` environment variables: `TH10_NO_AUDIO`,
-`TH10_NO_GAMEPAD`, `TH10_TURBO`, `TH10_INPUT` (scripted input words),
-`TH10_SHOT` + `TH10_SHOT_SIZE` (capture PNG to `/tmp/th10_shot.png` and exit),
-in-game Home/P snapshot key writing `snapshot/th000.bmp`..`th999.bmp` (24-bit BMP),
-`TH10_FONT`, `TH10_SEED`, `TH10_DIR`.
+- **Language:** Rust (Edition 2024), `#![forbid(unsafe_code)]`.
+- **Windowing & input:** `winit` 0.30, Wayland-only (`wayland`,
+  `wayland-dlopen`, `wayland-csd-adwaita`), no X11. A tiny `ab_glyph`/fontconfig
+  helper selects a CJK+Latin font for GNOME/Adwaita CSD titles.
+- **Graphics:** `wgpu` 30, Vulkan only, executing `out::drawlist::Recorder`
+  command lists into an offscreen 640×480 frame and aspect-fitted blit.
+- **Audio:** pure-Rust `oxisound-core` + `oxisound-pulse`; SE WAVs from
+  `th10.dat`, BGM from `thbgm.dat` via `thbgm.fmt`; no ALSA/libpulse/cpal.
+- **Gamepad:** pure-Rust `/dev/input/js*` non-blocking reader; no `libudev`.
+- **Data/text:** `encoding_rs` (Shift-JIS/CP932), `image` (PNG/JPEG), `hound`,
+  `zip` (installer), `sha2`, `thiserror`, `bitflags`, `bytemuck`, `libm`.
 
 ## Testing
 
@@ -408,8 +437,20 @@ bullet patterns/transforms/cancellation and shot-damage integration, score save/
 SHT parsing, RNG sequence, input repeat/mapping, installer staging, and CLI
 integration (`verify`/`install`/help).
 
+## Maintainers
+
+- [nicobm](https://github.com/nicobm)
+
+## Thanks
+
+- **[N0zoM1z0/th10](https://github.com/N0zoM1z0/th10)** for the C++ reconstruction of TH10 v1.00a used as the translation reference.
+- **[nicobm/th06-rs](https://github.com/nicobm/th06-rs)**, **[nicobm/th07-rs](https://github.com/nicobm/th07-rs)**, and **[nicobm/th08-rs](https://github.com/nicobm/th08-rs)** for the shared Linux-only, Wayland-only, pure safe Rust architecture.
+- **Team Shanghai Alice (ZUN)** for *東方風神録　～ Mountain of Faith.*
+
+## Contributing
+
+Questions and bug reports are welcome in [GitHub Issues](https://github.com/nicobm/th10-rs/issues). Pull requests are accepted; avoid adding copyrighted game data, keep the crate pure safe Rust, and make sure `cargo test` and `cargo clippy --all-targets -- -D warnings` pass before opening one.
+
 ## License
 
-MIT. This is an independent clean-room translation; Touhou Project and all game
-assets are © Team Shanghai Alice (ZUN). The C++ reconstruction reference is
-© N0zoM1z0 under the MIT license.
+MIT. Copyright © 2026 Nicolás. This is an independent clean-room translation; Touhou Project and all game assets are © Team Shanghai Alice (ZUN). See [`LICENSE`](LICENSE). The C++ reconstruction reference is © N0zoM1z0 under the MIT license.
