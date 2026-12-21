@@ -2597,26 +2597,6 @@ impl Running {
                 self.ascii_manager.draw_shadow = false;
                 self.ascii_manager.color = 0xffff_ffff;
             }
-            if let Some(descriptor) = stage_descriptor(session.stage_index) {
-                self.recorder.draw_text(
-                    40.0,
-                    24.0,
-                    format!(
-                        "Stage {}  {}  frame {}  active {}  draw {}  enemies {}  bullets {}  items {}  lasers {}",
-                        session.stage_index,
-                        descriptor.std_path,
-                        session.manager.stage_timer.current,
-                        session.stage.visible_object_count,
-                        session.stage.draw_count,
-                        session.enemy.enemies.len(),
-                        session.bullets.active_bullet_count,
-                        session.items.active_count(),
-                        session.lasers.lasers.len()
-                    ),
-                    [255, 255, 0, 255],
-                    0.7,
-                );
-            }
         } else if self.title_loaded.is_some() {
             self.recorder.clear(crate::out::drawlist::Rect::FULL, [0, 0, 0, 255]);
             for layer in 0..20 {
