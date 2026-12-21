@@ -116,7 +116,7 @@ fn verify_and_install_directory_without_touching_real_home() {
     assert!(sb.installed_bin().is_file());
     assert!(sb.data.join("icons/hicolor/scalable/apps/th10-rs.svg").is_file());
     let desktop = fs::read_to_string(sb.data.join("applications/th10-rs.desktop")).unwrap();
-    assert!(desktop.contains("Name=東方風神録 ～ Mountain of Faith.\n"));
+    assert!(desktop.contains("Name=東方風神録　～ Mountain of Faith.\n"));
     assert!(desktop.contains("StartupWMClass=th10\n"));
 }
 

@@ -596,7 +596,7 @@ fn exec_quote(value: &str) -> String {
 pub fn desktop_entry(paths: &InstallPaths) -> String {
     let exec = exec_quote(&paths.bin_path.to_string_lossy());
     format!(
-        "[Desktop Entry]\nType=Application\nName=東方風神録 ～ Mountain of Faith.\nComment=Pure-Rust Wayland/Vulkan port of 東方風神録 ～ Mountain of Faith.\nExec={exec}\nPath={}\nIcon=th10-rs\nStartupWMClass=th10\nTerminal=false\nCategories=Game;ArcadeGame;\n",
+        "[Desktop Entry]\nType=Application\nName=東方風神録　～ Mountain of Faith.\nComment=Pure-Rust Wayland/Vulkan port of 東方風神録　～ Mountain of Faith.\nExec={exec}\nPath={}\nIcon=th10-rs\nStartupWMClass=th10\nTerminal=false\nCategories=Game;ArcadeGame;\n",
         desktop_escape(&paths.data_dir.to_string_lossy())
     )
 }
@@ -723,7 +723,7 @@ pub fn install_from_source_at(
 
 pub fn print_cli_help() {
     println!(
-        "th10-rs — Pure-Rust Wayland/Vulkan port of 東方風神録 ～ Mountain of Faith. (v1.00a)\n\
+        "th10-rs (TH10 v1.00a) — Pure-Rust Wayland/Vulkan port of 東方風神録　～ Mountain of Faith.\n\
          \n\
          USAGE:\n\
            th10 [--assets <DIR>]              Launch the game\n\
@@ -753,7 +753,7 @@ pub fn print_missing_assets_help() {
         |p| p.data_dir.display().to_string(),
     );
     eprintln!(
-        "東方風神録 ～ Mountain of Faith. (v1.00a) assets were not found.\n\
+        "TH10 v1.00a assets for 東方風神録　～ Mountain of Faith. were not found.\n\
          \n\
          This repository contains NO game data. Provide your own legal Japanese copy\n\
          (a folder containing th10.dat, plus optional thbgm.dat).\n\
@@ -812,7 +812,7 @@ mod tests {
         assert_eq!(fs::read(paths.data_dir.join("th10.dat")).unwrap(), b"main");
         assert!(paths.bin_path.is_file());
         assert!(paths.desktop_path.is_file());
-        assert!(fs::read_to_string(&paths.desktop_path).unwrap().contains("Name=東方風神録 ～ Mountain of Faith.\n"));
+        assert!(fs::read_to_string(&paths.desktop_path).unwrap().contains("Name=東方風神録　～ Mountain of Faith.\n"));
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -2,11 +2,16 @@
 
 **Direct Wayland port — Linux-only, Wayland-only, pure safe Rust.**
 
-A **pure-Rust** reimplementation of **東方風神録 ～ Mountain of Faith.** (TH10 v1.00a),
+A **pure-Rust** reimplementation of **東方風神録　～ Mountain of Faith.** (TH10 v1.00a),
 translated from the C++ reconstruction [N0zoM1z0/th10](https://github.com/N0zoM1z0/th10)
 and built with the same architecture as [nicobm/th06-rs](https://github.com/nicobm/th06-rs),
 [nicobm/th07-rs](https://github.com/nicobm/th07-rs) and
 [nicobm/th08-rs](https://github.com/nicobm/th08-rs).
+
+> **Visible title convention:** `東方風神録　～ Mountain of Faith.` — kanji title,
+> full-width space `U+3000` before `～` (`U+FF5E`), one ASCII space after it, and a
+> trailing period. The same string is used for the window title, desktop entry and
+> PipeWire/PulseAudio client name.
 
 The repository targets a **native 64-bit Linux Wayland application** with Vulkan
 (`wgpu`), pure-Rust audio (`oxisound-core` + `oxisound-pulse`, speaking the native
@@ -17,7 +22,7 @@ installation. There is **no `unsafe`** anywhere in the crate
 input development libraries.
 
 > **Important:** This repository contains **no game data or copyrighted assets**.
-> You must legally own a copy of *東方風神録 ～ Mountain of Faith.* (original Japanese
+> You must legally own a copy of *東方風神録　～ Mountain of Faith.* (original Japanese
 > v1.00a edition) and supply your own `th10.dat` and `thbgm.dat`.
 
 ## Current status (stage + enemy milestone)

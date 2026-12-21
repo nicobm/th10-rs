@@ -3,7 +3,7 @@ name = "th10"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Pure-Rust Wayland/Vulkan translation of 東方風神録 ～ Mountain of Faith. (v1.00a)"
+description = "Pure-Rust Wayland/Vulkan translation (TH10 v1.00a) of 東方風神録　～ Mountain of Faith."
 default-run = "th10"
 
 [lib]

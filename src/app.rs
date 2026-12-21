@@ -2310,7 +2310,7 @@ impl Running {
             }
         } else {
             self.recorder.clear(crate::out::drawlist::Rect::FULL, [16, 12, 28, 255]);
-            let title = "東方風神録 ～ Mountain of Faith.";
+            let title = WINDOW_TITLE;
             self.recorder.draw_text(140.0, 150.0, title, [255, 255, 255, 255], 1.5);
             self.recorder.draw_text(
                 210.0,

@@ -1,4 +1,4 @@
-//! Pure safe Rust 2024 port of 東方風神録 ～ Mountain of Faith. (TH10 v1.00a).
+//! Pure safe Rust 2024 port (TH10 v1.00a) of 東方風神録　～ Mountain of Faith.
 //!
 //! Translated from the N0zoM1z0/th10 C++ reconstruction following the
 //! architecture of th06-rs / th07-rs / th08-rs: Linux-only, Wayland-only,

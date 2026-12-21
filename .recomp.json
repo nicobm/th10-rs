@@ -1,6 +1,6 @@
 {
   "$schema": "https://recomp.fyi/schema/v1.json",
-  "game": "東方風神録 ～ Mountain of Faith.",
+  "game": "東方風神録　～ Mountain of Faith.",
   "system": "PC (Windows)",
   "type": "port",
   "project": "th10-rs",
