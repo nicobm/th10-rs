@@ -211,6 +211,12 @@ texture table entries and caches linear and point-filter bind groups.
   bullet, laser, item, player and HUD sound events are queued in event order
   with DirectSound-style pan samples, flushed at the end of the gameplay step
   through the recovered 47-entry cue table and played on the Pulse mixer.
+- `SoundCommandQueue` mirrors `SoundPlayerView::commandQueue`: front-end,
+  gameplay, result and ending music requests enqueue FIFO commands
+  (preload/load/stop/release/fade/pause/unpause) with 16 preload slots; the
+  app calls `Audio::service_bgm_fades` once per update frame and
+  `Audio::process_sound_commands` after the update chain, matching the main
+  supervisor and render chain order.
 - Player death/respawn, bomb input and shot/field-effect interactions publish
   ordered `PlayerEvent`s (item bursts, bullet/laser cancellation requests,
   spell-bonus invalidation, sound cues, power display updates, game-over); the

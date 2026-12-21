@@ -71,7 +71,10 @@ statistics updates, embedded spell score/count digits, countdown digits with
 warning interrupts, and bonus/miss score-notice VMs. Gameplay sound events
 now flow through the 12-slot original sound queue (47 cue definitions with
 sample/volume/lifetime mapping and world-X pan quantization) and are mixed on
-the Pulse output. Transition effects are active too: screen/playfield fades,
+the Pulse output. BGM changes use the original 31-slot FIFO sound-command
+queue: preload slots, conditional release/load for stage, boss, results and
+ending music, 60 Hz supervised fade-out service, and pause/unpause around
+the pause menu. Transition effects are active too: screen/playfield fades,
 dim/pulse overlays, linear/envelope screen shake driven by the shared RNG,
 stage fade-out spawning and ECL screen-effect shake events. The boss gauge
 and boss-position marker are live as well: target/displayed life bar
@@ -221,8 +224,9 @@ Translated so far:
   flags), `HintOwner` (hint script parser/exporter, consumed entry VMs,
   proximity alpha fade, automatic/caution recording), `ResultMenu`
   (pause/confirm states, score registration, ranking/keyboard name entry,
-  replay slot/naming and row layout), `SoundQueue` (12-slot pan batching, cue
-  definitions and volume scaling), `TransitionManager` (fade/pulse/dim/shake
+  replay slot/naming and row layout), `SoundQueue` / `SoundCommandQueue`
+  (12-slot pan batching, cue definitions and volume scaling; 31-slot BGM
+  command FIFO, preload slots, scaled fade arguments), `TransitionManager` (fade/pulse/dim/shake
   effect kinds, priority draw ordering, shake RNG and app screen-shake
   publication), and `FrontEndController` (cursor, main menu/attract demo,
   options, key config with controller capture, difficulty/character/shot
@@ -230,8 +234,9 @@ Translated so far:
   screens, score profile helpers).
 - **Platform** — Wayland-only `winit` window/input (starts borderless
   fullscreen; windowed mode restores 1024×768), `wgpu` 30 Vulkan 640×480
-  renderer, `oxisound-pulse` stereo mixer with 37 SE buffers and `thbgm.dat`
-  streaming/looping, Linux joystick hot-plug, headless `verify`/`install` CLI.
+  renderer, `oxisound-pulse` stereo mixer with 37 SE buffers, `thbgm.dat`
+  streaming/looping, BGM command processing and fade service, Linux joystick
+  hot-plug, headless `verify`/`install` CLI.
 
 ## How to build
 

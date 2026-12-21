@@ -12,6 +12,109 @@ pub const SOUND_QUEUE_SLOTS: usize = 12;
 pub const SOUND_QUEUE_SAMPLES: usize = 128;
 pub const SOUND_PAN_SCALE: f32 = 5.208_333_5;
 
+/// `SoundPlayerCommandOpcode` in `Sound.cpp` (`commandQueue` switch).
+pub const SOUND_COMMAND_NONE: i32 = 0;
+pub const SOUND_COMMAND_PRELOAD_BGM: i32 = 1;
+pub const SOUND_COMMAND_LOAD_BGM: i32 = 2;
+pub const SOUND_COMMAND_STOP_BGM: i32 = 3;
+pub const SOUND_COMMAND_RELEASE_BGM: i32 = 4;
+pub const SOUND_COMMAND_FADE_BGM: i32 = 5;
+pub const SOUND_COMMAND_PAUSE_BGM: i32 = 6;
+pub const SOUND_COMMAND_UNPAUSE_BGM: i32 = 7;
+pub const SOUND_COMMAND_SET_BGM_VOLUME: i32 = 8;
+
+/// Only slots 0..30 are usable (`SoundPlayerView::QueueCommand` stops before
+/// index 31); commands are drained in FIFO order.
+pub const SOUND_COMMAND_CAPACITY: usize = 31;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SoundCommand {
+    pub path: String,
+    pub opcode: i32,
+    pub argument: i32,
+    pub step: i32,
+}
+
+/// Fixed-capacity command queue (`SoundPlayerView::commandQueue` at 0x1f88).
+#[derive(Clone, Debug, Default)]
+pub struct SoundCommandQueue {
+    commands: Vec<SoundCommand>,
+}
+
+impl SoundCommandQueue {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+
+    /// `QueueCommand` returns silently when all 31 usable slots are full.
+    pub fn queue(&mut self, path: &str, opcode: i32, argument: i32) -> bool {
+        if self.commands.len() >= SOUND_COMMAND_CAPACITY {
+            return false;
+        }
+        self.commands.push(SoundCommand {
+            path: path.to_owned(),
+            opcode,
+            argument,
+            step: 0,
+        });
+        true
+    }
+
+    /// Detaches all pending commands in queue order for `ProcessQueues`.
+    pub fn take_commands(&mut self) -> Vec<SoundCommand> {
+        std::mem::take(&mut self.commands)
+    }
+}
+
+/// `FrontEndLoadMusic` extension rewrite: the original overwrites the three
+/// bytes after the last dot with `wav`.
+pub fn wav_music_path(path: &str) -> String {
+    match path.rfind('.') {
+        Some(dot) => {
+            let mut out = path[..=dot].to_owned();
+            out.push_str("wav");
+            out
+        }
+        None => {
+            let mut out = path.to_owned();
+            out.push_str(".wav");
+            out
+        }
+    }
+}
+
+/// `FrontEndPlayMusic`: optionally release the current loaded track (when
+/// `g_FrontEndSupervisorFlags & 0x10` is set) before loading the given slot.
+pub fn queue_front_end_play_music(
+    queue: &mut SoundCommandQueue,
+    supervisor_flags: u32,
+    slot: i32,
+) {
+    if supervisor_flags & 0x10 != 0 {
+        queue.queue("dummy", SOUND_COMMAND_RELEASE_BGM, 0);
+    }
+    queue.queue("dummy", SOUND_COMMAND_LOAD_BGM, slot);
+}
+
+/// `GameQueueScaledSoundCommand` (FrontEnd.cpp 0x420C30): magnitudes are
+/// divided by the game speed only in the divergent `0 < speed <= 1` branch.
+pub fn scaled_sound_fade_argument(magnitude: f32, game_speed: f32) -> i32 {
+    let value: f64 = if game_speed == 0.0 || game_speed > 1.0 {
+        f64::from(magnitude)
+    } else {
+        f64::from(magnitude) / f64::from(game_speed)
+    };
+    value as i32
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SoundDefinition {
     pub source: i32,
@@ -258,5 +361,62 @@ mod tests {
         let volume = queue.flush(50)[0].volume;
         let expected = ((f32::from(SOUND_DEFINITIONS[4].volume) + 5000.0) * 0.875 - 5000.0) as i32;
         assert_eq!(volume, expected);
+    }
+
+    #[test]
+    fn command_queue_preserves_order_paths_and_capacity() {
+        let mut queue = SoundCommandQueue::new();
+        assert!(queue.is_empty());
+        assert!(queue.queue("bgm/th10_02.wav", SOUND_COMMAND_PRELOAD_BGM, 0));
+        assert!(queue.queue("dummy", SOUND_COMMAND_LOAD_BGM, 0));
+        assert_eq!(queue.len(), 2);
+        let commands = queue.take_commands();
+        assert!(queue.is_empty());
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0].path, "bgm/th10_02.wav");
+        assert_eq!(commands[0].opcode, SOUND_COMMAND_PRELOAD_BGM);
+        assert_eq!(commands[0].step, 0);
+        assert_eq!(commands[1].path, "dummy");
+        assert_eq!(commands[1].opcode, SOUND_COMMAND_LOAD_BGM);
+
+        for _ in 0..SOUND_COMMAND_CAPACITY {
+            assert!(queue.queue("", SOUND_COMMAND_FADE_BGM, 6));
+        }
+        assert!(!queue.queue("", SOUND_COMMAND_FADE_BGM, 6));
+        assert_eq!(queue.len(), SOUND_COMMAND_CAPACITY);
+    }
+
+    #[test]
+    fn play_music_queues_conditional_release_and_load_slot() {
+        let mut queue = SoundCommandQueue::new();
+        queue_front_end_play_music(&mut queue, 0, 1);
+        let commands = queue.take_commands();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].opcode, SOUND_COMMAND_LOAD_BGM);
+        assert_eq!(commands[0].argument, 1);
+        assert_eq!(commands[0].path, "dummy");
+
+        queue_front_end_play_music(&mut queue, 0x10, 0);
+        let commands = queue.take_commands();
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0].opcode, SOUND_COMMAND_RELEASE_BGM);
+        assert_eq!(commands[1].opcode, SOUND_COMMAND_LOAD_BGM);
+        assert_eq!(commands[1].argument, 0);
+    }
+
+    #[test]
+    fn front_end_load_music_rewrites_extension_to_wav() {
+        assert_eq!(wav_music_path("bgm/th10_02.mid"), "bgm/th10_02.wav");
+        assert_eq!(wav_music_path("bgm/th10_13.wav"), "bgm/th10_13.wav");
+        assert_eq!(wav_music_path("title"), "title.wav");
+    }
+
+    #[test]
+    fn scaled_sound_fade_argument_matches_speed_branches() {
+        assert_eq!(scaled_sound_fade_argument(6.0, 1.0), 6);
+        assert_eq!(scaled_sound_fade_argument(6.0, 0.5), 12);
+        assert_eq!(scaled_sound_fade_argument(3.0, 2.0), 3);
+        assert_eq!(scaled_sound_fade_argument(3.0, 0.0), 3);
+        assert_eq!(scaled_sound_fade_argument(2.0, 0.3), 6);
     }
 }

@@ -9,6 +9,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::core::sound::{
+    SoundCommand, SoundCommandQueue, SOUND_COMMAND_FADE_BGM, SOUND_COMMAND_LOAD_BGM,
+    SOUND_COMMAND_PAUSE_BGM, SOUND_COMMAND_PRELOAD_BGM, SOUND_COMMAND_RELEASE_BGM,
+    SOUND_COMMAND_SET_BGM_VOLUME, SOUND_COMMAND_STOP_BGM, SOUND_COMMAND_UNPAUSE_BGM,
+};
 use crate::formats::thbgm::{Track, parse_fmt};
 
 /// The 37 sound-effect filenames in load order (`g_SoundFileNames`).
@@ -99,6 +104,12 @@ impl Music {
     }
 }
 
+struct BgmFade {
+    progress: i32,
+    total: i32,
+    gain: f32,
+}
+
 struct Mixer {
     voices: Vec<Voice>,
     music: Option<Music>,
@@ -106,6 +117,7 @@ struct Mixer {
     bgm_volume: f32,
     sfx_volume: f32,
     stopped: bool,
+    bgm_fade: Option<BgmFade>,
 }
 
 impl Default for Mixer {
@@ -117,6 +129,34 @@ impl Default for Mixer {
             bgm_volume: 1.0,
             sfx_volume: 1.0,
             stopped: false,
+            bgm_fade: None,
+        }
+    }
+}
+
+impl Mixer {
+    /// `SoundPlayerView::ServiceBgmFades` (0x421E00) type-1 fade:
+    /// decrement progress; at zero stop the BGM, otherwise set the volume in
+    /// 1/100 dB from `progress * 5000 / total - 5000`.
+    fn service_bgm_fades(&mut self) {
+        let finished = {
+            let Some(fade) = self.bgm_fade.as_mut() else {
+                return;
+            };
+            fade.progress -= 1;
+            if fade.progress <= 0 {
+                true
+            } else {
+                if fade.total > 0 {
+                    let db = fade.progress * 5000 / fade.total - 5000;
+                    fade.gain = db_gain(db);
+                }
+                false
+            }
+        };
+        if finished {
+            self.bgm_fade = None;
+            self.stopped = true;
         }
     }
 }
@@ -129,8 +169,9 @@ impl Mixer {
                 Some(m) if !self.stopped => m.next_resampled(step),
                 _ => (0.0, 0.0),
             };
-            l *= self.bgm_volume;
-            r *= self.bgm_volume;
+            let fade = self.bgm_fade.as_ref().map_or(1.0, |fade| fade.gain);
+            l *= self.bgm_volume * fade;
+            r *= self.bgm_volume * fade;
             for v in self.voices.iter_mut().filter(|v| v.playing) {
                 let Some(w) = &v.wave else {
                     continue;
@@ -277,6 +318,10 @@ pub struct Audio {
     bgm_data: Option<Arc<Vec<u8>>>,
     loaded_se: bool,
     se_cache: HashMap<String, Option<Arc<Wave>>>,
+    sound_commands: SoundCommandQueue,
+    preloaded_bgm: [Option<String>; 16],
+    preload_bgm_mode: bool,
+    bgm_pause_enabled: bool,
 }
 
 impl Audio {
@@ -292,6 +337,10 @@ impl Audio {
             bgm_data: None,
             loaded_se: false,
             se_cache: HashMap::new(),
+            sound_commands: SoundCommandQueue::new(),
+            preloaded_bgm: std::array::from_fn(|_| None),
+            preload_bgm_mode: false,
+            bgm_pause_enabled: true,
         }
     }
 
@@ -401,6 +450,7 @@ impl Audio {
             cursor: 0.0,
         });
         m.stopped = false;
+        m.bgm_fade = None;
     }
 
     pub fn stop_bgm(&mut self) {
@@ -411,8 +461,128 @@ impl Audio {
         lock(&self.mixer).stopped = paused;
     }
 
+    /// `CSound::FadeOut` / `SOUND_COMMAND_FADE_BGM`: start a 60 Hz linear
+    /// fade-out over `seconds` seconds; `ServiceBgmFades` advances it.
+    pub fn fade_bgm(&mut self, seconds: f32) {
+        let frames = (seconds * 60.0) as i32;
+        let mut m = lock(&self.mixer);
+        if m.music.is_some() {
+            m.bgm_fade = Some(BgmFade {
+                progress: frames,
+                total: frames,
+                gain: 1.0,
+            });
+        }
+    }
+
+    /// `SoundPlayerView::ServiceBgmFades` (0x421E00): called once per update
+    /// frame by the main supervisor (`OnUpdate`).
+    pub fn service_bgm_fades(&mut self) {
+        lock(&self.mixer).service_bgm_fades();
+    }
+
     pub fn release_bgm(&mut self) {
-        lock(&self.mixer).music = None;
+        let mut m = lock(&self.mixer);
+        m.music = None;
+        m.bgm_fade = None;
+    }
+
+    /// Mirrors `configuration.options & 0x10` (preload mode), where
+    /// `PreloadBgm` stops the current stream before preloading and `LoadBgm`
+    /// builds the streaming sound from preloaded data.
+    pub fn set_preload_bgm_mode(&mut self, enabled: bool) {
+        self.preload_bgm_mode = enabled;
+    }
+
+    /// Mirrors `configuration.unknown01B == 1` for SOUND_COMMAND_PAUSE_BGM
+    /// and SOUND_COMMAND_UNPAUSE_BGM.
+    pub fn set_bgm_pause_enabled(&mut self, enabled: bool) {
+        self.bgm_pause_enabled = enabled;
+    }
+
+    /// `SoundPlayerView::QueueCommand` (0x43E460) / `FrontEndQueueSoundCommand`.
+    pub fn queue_sound_command(&mut self, path: &str, opcode: i32, argument: i32) {
+        self.sound_commands.queue(path, opcode, argument);
+    }
+
+    pub fn queue_preload_bgm(&mut self, path: &str, slot: i32) {
+        self.queue_sound_command(path, SOUND_COMMAND_PRELOAD_BGM, slot);
+    }
+
+    /// `FrontEndPlayMusic` command sequence (optional release, then load slot).
+    pub fn queue_front_end_play_music(&mut self, supervisor_flags: u32, slot: i32) {
+        crate::core::sound::queue_front_end_play_music(
+            &mut self.sound_commands,
+            supervisor_flags,
+            slot,
+        );
+    }
+
+    /// `SoundPlayerView::ProcessQueues` (0x43D7D0): drains the FIFO command
+    /// queue after the per-frame update chain.
+    pub fn process_sound_commands(&mut self) {
+        for command in self.sound_commands.take_commands() {
+            self.execute_sound_command(command);
+        }
+    }
+
+    fn execute_sound_command(&mut self, command: SoundCommand) {
+        match command.opcode {
+            SOUND_COMMAND_SET_BGM_VOLUME => {
+                // Current BGM volume is already held in the mixer by
+                // `set_bgm_volume`; this command re-applies the same value.
+            }
+            SOUND_COMMAND_PRELOAD_BGM => {
+                if self.preload_bgm_mode {
+                    self.stop_bgm();
+                }
+                self.ensure_started();
+                if let Some(slot) = usize::try_from(command.argument)
+                    .ok()
+                    .and_then(|index| self.preloaded_bgm.get_mut(index))
+                {
+                    *slot = Some(command.path);
+                }
+            }
+            SOUND_COMMAND_LOAD_BGM => {
+                let path = if command.argument >= 0 {
+                    usize::try_from(command.argument)
+                        .ok()
+                        .and_then(|index| self.preloaded_bgm.get(index))
+                        .and_then(|slot| slot.clone())
+                } else if command.path.is_empty() {
+                    None
+                } else {
+                    Some(command.path)
+                };
+                if let Some(path) = path
+                    && !path.is_empty()
+                    && path != "dummy"
+                {
+                    self.play_bgm_name(&path);
+                }
+            }
+            SOUND_COMMAND_STOP_BGM => self.stop_bgm(),
+            SOUND_COMMAND_RELEASE_BGM => self.release_bgm(),
+            SOUND_COMMAND_FADE_BGM => self.fade_bgm(command.argument as f32),
+            SOUND_COMMAND_PAUSE_BGM => {
+                if self.bgm_pause_enabled {
+                    let mut m = lock(&self.mixer);
+                    if m.music.is_some() {
+                        m.stopped = true;
+                    }
+                }
+            }
+            SOUND_COMMAND_UNPAUSE_BGM => {
+                if self.bgm_pause_enabled {
+                    let mut m = lock(&self.mixer);
+                    if m.music.is_some() {
+                        m.stopped = false;
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// SE play: `id` indexes the 37 `se_*.wav` buffers; pan/volume in 1/100 dB.
@@ -478,5 +648,102 @@ mod tests {
     fn db_gain_silence() {
         assert_eq!(db_gain(-10000), 0.0);
         assert!((db_gain(0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn bgm_fade_progresses_and_stops_at_zero() {
+        let mut mixer = Mixer::default();
+        mixer.music = Some(Music {
+            samples: Arc::new(vec![[1000, -1000]; 10]),
+            loop_start: 0,
+            cursor: 0.0,
+        });
+        mixer.bgm_fade = Some(BgmFade {
+            progress: 2,
+            total: 2,
+            gain: 1.0,
+        });
+        // Type-1 fade at progress 2/total 2 is 0 dB, then -25 dB at 1/2.
+        mixer.service_bgm_fades();
+        let fade = mixer.bgm_fade.as_ref().unwrap();
+        assert_eq!(fade.progress, 1);
+        assert!((fade.gain - db_gain(-2500)).abs() < 1e-6);
+        mixer.service_bgm_fades();
+        assert!(mixer.bgm_fade.is_none());
+        assert!(mixer.stopped);
+    }
+
+    fn test_audio_with_track() -> Audio {
+        let mut audio = Audio::new(
+            crate::sources::Source {
+                dir: std::path::PathBuf::from("/nonexistent-th10-audio-test"),
+                archive: None,
+            },
+            false,
+        );
+        // Skip PulseAudio stream creation; exercise only the mixer/command state.
+        audio.started = true;
+        audio.tracks = vec![Track {
+            name: "th10_01.wav".to_owned(),
+            start_offset: 0,
+            preload_alloc_size: 4,
+            intro_length: 0,
+            total_length: 4,
+            format: Default::default(),
+            format_word: 0,
+        }];
+        audio.bgm_data = Some(Arc::new(vec![0u8; 4]));
+        audio
+    }
+
+    #[test]
+    fn sound_commands_preload_load_fade_pause_and_release() {
+        let mut audio = test_audio_with_track();
+        audio.queue_sound_command("bgm/th10_01.wav", SOUND_COMMAND_PRELOAD_BGM, 0);
+        audio.queue_sound_command("dummy", SOUND_COMMAND_LOAD_BGM, 0);
+        audio.process_sound_commands();
+        assert_eq!(audio.preloaded_bgm[0].as_deref(), Some("bgm/th10_01.wav"));
+        assert!(lock(&audio.mixer).music.is_some());
+        assert!(!lock(&audio.mixer).stopped);
+
+        // 2-second fade starts at 120 frames (60 Hz), advances through the
+        // service call, and stops the BGM when it reaches zero.
+        audio.queue_sound_command("", SOUND_COMMAND_FADE_BGM, 2);
+        audio.process_sound_commands();
+        assert_eq!(lock(&audio.mixer).bgm_fade.as_ref().unwrap().progress, 120);
+        audio.service_bgm_fades();
+        assert_eq!(lock(&audio.mixer).bgm_fade.as_ref().unwrap().progress, 119);
+        lock(&audio.mixer).bgm_fade.as_mut().unwrap().progress = 1;
+        audio.service_bgm_fades();
+        assert!(lock(&audio.mixer).bgm_fade.is_none());
+        assert!(lock(&audio.mixer).stopped);
+        assert!(lock(&audio.mixer).music.is_some());
+
+        audio.queue_sound_command("dummy", SOUND_COMMAND_UNPAUSE_BGM, 0);
+        audio.process_sound_commands();
+        assert!(!lock(&audio.mixer).stopped);
+        audio.queue_sound_command("dummy", SOUND_COMMAND_PAUSE_BGM, 0);
+        audio.process_sound_commands();
+        assert!(lock(&audio.mixer).stopped);
+
+        audio.queue_sound_command("dummy", SOUND_COMMAND_RELEASE_BGM, 0);
+        audio.process_sound_commands();
+        assert!(lock(&audio.mixer).music.is_none());
+    }
+
+    #[test]
+    fn preload_command_releases_current_track_in_preload_mode() {
+        let mut audio = test_audio_with_track();
+        audio.set_preload_bgm_mode(true);
+        audio.queue_sound_command("bgm/th10_01.wav", SOUND_COMMAND_PRELOAD_BGM, 0);
+        audio.queue_sound_command("dummy", SOUND_COMMAND_LOAD_BGM, 0);
+        audio.process_sound_commands();
+        assert!(lock(&audio.mixer).music.is_some());
+        // A second preload in preload mode stops the current stream before
+        // replacing slot 1; the playing track is stopped but still loaded.
+        audio.queue_sound_command("bgm/th10_02.wav", SOUND_COMMAND_PRELOAD_BGM, 1);
+        audio.process_sound_commands();
+        assert!(lock(&audio.mixer).stopped);
+        assert_eq!(audio.preloaded_bgm[1].as_deref(), Some("bgm/th10_02.wav"));
     }
 }

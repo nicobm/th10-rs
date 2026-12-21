@@ -307,7 +307,6 @@ pub enum FrontEndControlButton {
 /// this over `AnmManager` and `Audio`; tests use an in-memory mock.
 pub trait FrontEndHost {
     fn play_se(&mut self, sound_id: i32);
-    fn start_title_music(&mut self);
     fn queue_sound_command(&mut self, command: &str, opcode: i32, argument: i32);
     fn apply_volumes(&mut self, bgm: i32, sfx: i32);
     fn create_vm(&mut self, script_index: i32) -> u32;
@@ -627,13 +626,15 @@ impl FrontEndController {
                 // before entering the menu; the manager keeps those ANMs live.
                 match self.transition_mode {
                     0 => {
-                        host.start_title_music();
-                        self.queue_sound_command(host, "", 4, 0);
+                        host.queue_music_load("bgm/th10_02.wav", 0);
+                        host.queue_music_play(0, 0);
                         self.set_screen(FrontEndScreen::MainMenu);
                         self.transition_counter = 1;
                         self.update_main_menu(input, host);
                     }
                     1 => {
+                        host.queue_music_load("bgm/th10_02.wav", 0);
+                        host.queue_music_play(0, 0);
                         if self.game_state.difficulty == 4 {
                             self.cursor.select(1);
                         }
@@ -642,7 +643,8 @@ impl FrontEndController {
                         self.update_main_menu_return(input, stats, host);
                     }
                     _ => {
-                        host.start_title_music();
+                        host.queue_music_load("bgm/th10_02.wav", 0);
+                        host.queue_music_play(0, 0);
                         self.set_screen(FrontEndScreen::MainMenu);
                         self.transition_counter = 1;
                         self.update_main_menu(input, host);
@@ -679,6 +681,16 @@ impl FrontEndController {
 
     fn queue_sound_command<H: FrontEndHost>(&self, host: &mut H, cmd: &str, op: i32, arg: i32) {
         host.queue_sound_command(cmd, op, arg);
+    }
+
+    /// `GameQueueScaledSoundCommand`: the fade-out argument follows the
+    /// current ANM game speed before being queued as SOUND_COMMAND_FADE_BGM.
+    fn queue_scaled_fade<H: FrontEndHost>(&self, host: &mut H, magnitude: f32) {
+        let argument = crate::core::sound::scaled_sound_fade_argument(
+            magnitude,
+            crate::core::timer::anm_game_speed(),
+        );
+        host.queue_sound_command("", crate::core::sound::SOUND_COMMAND_FADE_BGM, argument);
     }
 
     /// `FrontEndCursorView::UpdateMainMenu` (0x42D300).
@@ -1640,7 +1652,7 @@ impl FrontEndController {
                             self.game_state.next_stage = 7;
                         }
                         self.next_game_mode = Some(7);
-                        host.queue_sound_command("", 5, 6);
+                        self.queue_scaled_fade(host, 6.0);
                     } else {
                         self.delete_vm(0x64, host);
                         self.set_screen(FrontEndScreen::Stage);
@@ -1831,7 +1843,7 @@ impl FrontEndController {
                     self.selected_stage_mirror = stage;
                     self.game_state.selected_stage = stage;
                     self.game_state.next_stage = stage;
-                    host.queue_sound_command("", 5, 6);
+                    self.queue_scaled_fade(host, 6.0);
                     self.next_game_mode = Some(12);
                     let replay_index = self.selected_replay.max(0) as usize;
                     if let Some(preview) = self
@@ -2194,8 +2206,8 @@ impl FrontEndController {
                     self.set_screen(FrontEndScreen::MainMenuReturn);
                     self.cursor.pop();
                     host.destroy_active_replay();
-                    host.queue_sound_command("bgm/th10_02.wav", 1, 0);
-                    host.queue_sound_command("", 2, 0);
+                    host.queue_music_load("bgm/th10_02.wav", 0);
+                    host.queue_music_play(0, 0);
                     self.replay_files.fill(None);
                     self.replay_save_header = None;
                 }
@@ -3425,7 +3437,7 @@ impl FrontEndController {
                     self.selected_stage_mirror = stage;
                     self.game_state.selected_stage = stage;
                     self.game_state.next_stage = stage;
-                    host.queue_sound_command("", 5, 6);
+                    self.queue_scaled_fade(host, 6.0);
                     self.next_game_mode = Some(7);
                 }
             }
@@ -3499,7 +3511,6 @@ mod tests {
         sprites: Vec<(u32, i32)>,
         draw: Vec<(u32, bool)>,
         cleared: Vec<u32>,
-        bgm_started: bool,
         volumes: Option<(i32, i32)>,
         transitions: i32,
         controller_button: Option<i32>,
@@ -3535,9 +3546,6 @@ mod tests {
     impl FrontEndHost for MockHost {
         fn play_se(&mut self, sound_id: i32) {
             self.sounds.push(sound_id);
-        }
-        fn start_title_music(&mut self) {
-            self.bgm_started = true;
         }
         fn queue_sound_command(&mut self, cmd: &str, op: i32, arg: i32) {
             self.queue_commands.push((cmd.to_owned(), op, arg));
@@ -3735,7 +3743,8 @@ mod tests {
         let input = idle();
 
         fe.update(&input, &mut stats, &mut cfg, &mut host);
-        assert!(host.bgm_started);
+        assert_eq!(host.music_loaded, vec!["bgm/th10_02.wav".to_owned()]);
+        assert_eq!(host.music_played, vec![(0, 0)]);
         assert_eq!(fe.screen, FrontEndScreen::MainMenu);
         assert_eq!(fe.screen_state, 1);
         assert!(fe.vm_ids[0x58] != 0);

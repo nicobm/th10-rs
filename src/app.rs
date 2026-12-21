@@ -33,7 +33,7 @@ use crate::core::frontend::{
     FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost, FrontEndScreen, MUSIC_SEEN_OFFSET,
 };
 use crate::core::game_manager::{
-    GameManager, GameManagerHost, STAGES, StageDescriptor, stage_descriptor,
+    GameManager, GameManagerHost, STAGES, stage_descriptor,
 };
 use crate::core::ending::{EndingEvent, EndingRuntime};
 use crate::core::enemy::{EnemyEvent, EnemyManager, EnemyWorld, load_ecl_database};
@@ -42,7 +42,10 @@ use crate::core::player::{Player, PlayerEvent};
 use crate::core::replay_runtime::{ReplayMode, ReplayRuntime};
 use crate::core::popup::PopupManager;
 use crate::core::rng::Rng;
-use crate::core::sound::SoundQueue;
+use crate::core::sound::{
+    SOUND_COMMAND_FADE_BGM, SOUND_COMMAND_RELEASE_BGM, SOUND_COMMAND_STOP_BGM, SoundQueue,
+    scaled_sound_fade_argument,
+};
 use crate::core::stage::Stage;
 use crate::core::transition::TransitionManager;
 use crate::formats::ecl::EclFile;
@@ -151,9 +154,9 @@ struct GameRuntimeHost<'a> {
     character: i32,
     shot_type: i32,
     power: i16,
-    descriptor: StageDescriptor,
     pending_mode: &'a mut Option<i32>,
     transitions: &'a mut TransitionManager,
+    supervisor_flags: u32,
 }
 
 fn route_laser_events(
@@ -213,8 +216,13 @@ impl GameManagerHost for GameRuntimeHost<'_> {
         self.enemy.reset_stage(&mut world);
     }
 
-    fn play_music(&mut self, _music_index: i32) {
-        self.audio.play_bgm_name(self.descriptor.music_paths[0]);
+    fn play_music(&mut self, music_index: i32) {
+        // `FrontEndPlayMusic(0, musicIndex)`: load slot 0 and mark the track
+        // as seen in the profile regardless of command queue occupancy.
+        self.audio
+            .queue_front_end_play_music(self.supervisor_flags, 0);
+        let offset = MUSIC_SEEN_OFFSET + music_index.max(0) as usize;
+        self.stats.set_profile_byte(offset, 1);
     }
 
     fn update_gui(
@@ -261,7 +269,9 @@ impl GameManagerHost for GameRuntimeHost<'_> {
 
     fn stop_worker(&mut self) {}
 
-    fn queue_dummy_music(&mut self, _variant: i32) {}
+    fn queue_dummy_music(&mut self, variant: i32) {
+        self.audio.queue_sound_command("dummy", variant, 0);
+    }
 }
 
 /// Adapter wiring the deterministic front-end controller to the live ANM
@@ -276,6 +286,7 @@ struct RuntimeHost<'a> {
     ascii_loaded: Option<LoadedId>,
     text_loaded: Option<LoadedId>,
     new_pad_buttons: u32,
+    supervisor_flags: u32,
 }
 
 impl FrontEndHost for RuntimeHost<'_> {
@@ -285,11 +296,9 @@ impl FrontEndHost for RuntimeHost<'_> {
         }
     }
 
-    fn start_title_music(&mut self) {
-        self.audio.play_bgm_name("th10_02.wav");
+    fn queue_sound_command(&mut self, command: &str, opcode: i32, argument: i32) {
+        self.audio.queue_sound_command(command, opcode, argument);
     }
-
-    fn queue_sound_command(&mut self, _command: &str, _opcode: i32, _argument: i32) {}
 
     fn apply_volumes(&mut self, bgm: i32, sfx: i32) {
         self.audio.set_bgm_volume(bgm);
@@ -531,18 +540,15 @@ impl FrontEndHost for RuntimeHost<'_> {
             .or_else(|| self.source.read_disk("musiccmt.txt"))
     }
 
-    fn queue_music_load(&mut self, path: &str, _slot: i32) {
-        let mut name = path.to_owned();
-        if let Some(dot) = name.rfind('.') {
-            name.truncate(dot + 1);
-            name.push_str("wav");
-        } else {
-            name.push_str(".wav");
-        }
-        self.audio.play_bgm_name(&name);
+    fn queue_music_load(&mut self, path: &str, slot: i32) {
+        let name = crate::core::sound::wav_music_path(path);
+        self.audio.queue_preload_bgm(&name, slot);
     }
 
-    fn queue_music_play(&mut self, _slot: i32, _track: i32) {}
+    fn queue_music_play(&mut self, slot: i32, _track: i32) {
+        self.audio
+            .queue_front_end_play_music(self.supervisor_flags, slot);
+    }
 
     fn start_demo_replay(&mut self, path: &str) -> bool {
         let raw = self
@@ -597,10 +603,14 @@ impl ResultHost for ResultAppHost<'_> {
         }
     }
 
-    fn music_command(&mut self, _command: &str, _opcode: i32, _arg: i32) {}
+    fn music_command(&mut self, command: &str, opcode: i32, arg: i32) {
+        self.audio.queue_sound_command(command, opcode, arg);
+    }
 
     fn result_music(&mut self) {
-        self.audio.play_bgm_name("bgm/th10_17.wav");
+        // `FrontEndLoadMusic(0, "bgm/th10_17.wav")`; the following
+        // Release/Load commands are issued by `ResultMenu`.
+        self.audio.queue_preload_bgm("bgm/th10_17.wav", 0);
     }
 
     fn create_vm(
@@ -838,6 +848,8 @@ impl Running {
         audio.ensure_started();
         audio.set_bgm_volume(i32::from(cfg.bgm_volume));
         audio.set_sfx_volume(i32::from(cfg.sfx_volume));
+        audio.set_bgm_pause_enabled(cfg.unknown_01b == 1);
+        audio.set_preload_bgm_mode(cfg.options & 0x10 != 0);
         if title_loaded.is_none() {
             audio.play_bgm_name("th10_02.wav");
         }
@@ -865,6 +877,8 @@ impl Running {
             }
         }
 
+        let mut frontend = FrontEndController::new();
+        frontend.supervisor_flags = cfg.options;
         Ok(Self {
             gfx,
             source,
@@ -898,7 +912,7 @@ impl Running {
             hint,
             ending: None,
             replay: None,
-            frontend: FrontEndController::new(),
+            frontend,
             game_requested: None,
             game: None,
         })
@@ -1099,6 +1113,18 @@ impl Running {
         hud.stage_ui_anm = stage_ui_loaded;
         let msg_path = descriptor.msg_paths[character.clamp(0, 1) as usize];
         let message_file = self.source.read(msg_path).map(Arc::new);
+        // GameManagerCreate: GamePrepareDummyMusic + FrontEndLoadMusic for
+        // the stage theme (slot 0) and boss theme (slot 1).
+        let dummy_opcode = if self.cfg.options & 0x10 != 0 {
+            SOUND_COMMAND_RELEASE_BGM
+        } else {
+            SOUND_COMMAND_STOP_BGM
+        };
+        self.audio.queue_sound_command("dummy", dummy_opcode, 0);
+        self.audio
+            .queue_preload_bgm(descriptor.music_paths[0], 0);
+        self.audio
+            .queue_preload_bgm(descriptor.music_paths[1], 1);
         let mut manager = GameManager::new(i32::from(replay_playback), stage_index);
         manager.finish_initialize(true);
         if let Some(replay) = self.replay.as_mut()
@@ -1159,6 +1185,7 @@ impl Running {
 
     fn reset_frontend_to_title(&mut self) {
         self.frontend = FrontEndController::new();
+        self.frontend.supervisor_flags = self.cfg.options;
         self.frontend.transition_mode = 1;
         self.frontend.set_screen(FrontEndScreen::Initialize);
         self.game_requested = None;
@@ -1240,14 +1267,22 @@ impl Running {
             .as_ref()
             .and_then(|ending| ending.runtime.pending_resource_slot);
         let source = self.source.clone();
+        let supervisor_flags = self.frontend.supervisor_flags;
         for event in events {
             match event {
                 EndingEvent::SoundSample(sample) => {
                     self.sound_queue.queue_effect(sample, 0);
                 }
-                EndingEvent::SoundCommand(_) => {}
+                EndingEvent::SoundCommand(magnitude) => {
+                    let argument = scaled_sound_fade_argument(
+                        magnitude,
+                        crate::core::timer::anm_game_speed(),
+                    );
+                    self.audio.queue_sound_command("", SOUND_COMMAND_FADE_BGM, argument);
+                }
                 EndingEvent::Music { path, track } => {
-                    self.audio.play_bgm_name(&path);
+                    self.audio.queue_preload_bgm(&path, 0);
+                    self.audio.queue_front_end_play_music(supervisor_flags, 0);
                     let offset = MUSIC_SEEN_OFFSET + track.max(0) as usize;
                     self.stats.set_profile_byte(offset, 1);
                 }
@@ -1323,9 +1358,11 @@ impl Running {
 
     fn step(&mut self) {
         self.poll_input();
+        self.audio.service_bgm_fades();
         self.ascii_manager.update();
         if self.ending.is_some() {
             self.step_ending();
+            self.audio.process_sound_commands();
             self.frame += 1;
             return;
         }
@@ -1464,9 +1501,9 @@ impl Running {
                 character,
                 shot_type,
                 power,
-                descriptor,
                 pending_mode,
                 transitions,
+                supervisor_flags: frontend.supervisor_flags,
             };
             let _ = manager.update(
                 &mut host,
@@ -1892,11 +1929,19 @@ impl Running {
                 active_dialogue.complete_stage_requested = false;
                 if active_dialogue.event18_requested {
                     active_dialogue.event18_requested = false;
-                    audio.play_bgm_name(descriptor.music_paths[1]);
+                    // FrontEndPlayMusic(1, g_GameStageUpdate->value28).
+                    audio.queue_front_end_play_music(frontend.supervisor_flags, 1);
+                    let offset = MUSIC_SEEN_OFFSET + descriptor.value28.max(0) as usize;
+                    stats.set_profile_byte(offset, 1);
                 }
                 if active_dialogue.event21_requested {
                     active_dialogue.event21_requested = false;
-                    log::debug!("dialogue event21 stage-clear sound command");
+                    let magnitude = if hud.stage != 6 { 2.0 } else { 8.0 };
+                    let argument = scaled_sound_fade_argument(
+                        magnitude,
+                        crate::core::timer::anm_game_speed(),
+                    );
+                    audio.queue_sound_command("", SOUND_COMMAND_FADE_BGM, argument);
                 }
                 if finished {
                     active_dialogue.close(anm);
@@ -2062,6 +2107,7 @@ impl Running {
                     quit,
                     ..
                 } = self;
+                let supervisor_flags = frontend.supervisor_flags;
                 let mut host = RuntimeHost {
                     anm,
                     audio,
@@ -2072,6 +2118,7 @@ impl Running {
                     ascii_loaded: *ascii_loaded,
                     text_loaded: *text_loaded,
                     new_pad_buttons: *new_pad_buttons,
+                    supervisor_flags,
                 };
                 frontend.update(input, stats, cfg, &mut host);
                 if let Some(mode) = frontend.take_mode_request() {
@@ -2126,6 +2173,7 @@ impl Running {
             log::error!("stage start failed: {e:#}");
             self.game_requested = Some(7);
         }
+        self.audio.process_sound_commands();
         self.frame += 1;
     }
 
