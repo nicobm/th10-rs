@@ -119,6 +119,9 @@ texture table entries and caches linear and point-filter bind groups.
 - `AnmManager::set_vm_sprite_with_anm_by_id` implements `SetSpriteWithAnm`:
   sprite lookup uses an explicit loaded ANM while leaving the VM's own
   `anm_file`/script identity intact (used by dialogue portrait sprite commands).
+- `GameUiVmTransitionGlobals` implements the supervisor-overlay transition VMs
+  (`GameUiVmInterrupts.cpp`): three layer-15 VMs from scripts 0/1/2, secondary
+  viewport/capture defaults, and interrupt 1/2 fan-out with id clearing.
 - `Supervisor` models `MainSupervisorView::UpdateGameMode`: numeric modes and
   owner actions are emitted as a `SupervisorStep` so the shell can apply
   create/delete/select-stage/release operations in order; mode 12 rewrites to

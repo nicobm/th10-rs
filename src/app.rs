@@ -672,7 +672,11 @@ impl ResultHost for ResultAppHost<'_> {
         }
     }
 
-    fn request_capture(&mut self, _vm_id: u32, _x: i32, _y: i32, _width: i32, _height: i32) {}
+    fn request_capture(&mut self, vm_id: u32, x: i32, y: i32, width: i32, height: i32) {
+        let _ = self
+            .anm
+            .request_capture_rectangle(vm_id, x, y, width, height);
+    }
 
     fn load_replay(&mut self, filename: &str) -> Option<ReplayPreview> {
         let path = format!("replay/{filename}");

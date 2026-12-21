@@ -608,6 +608,25 @@ pub struct AnmManager {
     pub active_camera: Option<StageCamera>,
     pub scripts_started_this_frame: u32,
     pub vms_processed_this_frame: u32,
+    pub capture_anm_index: i32,
+    pub capture_surface_index: i32,
+    pub capture_destination_x: i32,
+    pub capture_destination_y: i32,
+    pub capture_destination_width: i32,
+    pub capture_destination_height: i32,
+    pub capture_source_x: i32,
+    pub capture_source_y: i32,
+    pub capture_source_width: i32,
+    pub capture_source_height: i32,
+    pub capture_request_state: i32,
+    pub transition_viewport_unknown_2c: i32,
+    pub transition_viewport_unknown_30: i32,
+    pub transition_viewport_width: i32,
+    pub transition_viewport_height: i32,
+    pub transition_viewport_unknown_3c: i32,
+    pub transition_viewport_unknown_40: i32,
+    pub transition_viewport_width2: i32,
+    pub transition_viewport_height2: i32,
 }
 
 impl Default for AnmManager {
@@ -644,6 +663,25 @@ impl AnmManager {
             active_camera: None,
             scripts_started_this_frame: 0,
             vms_processed_this_frame: 0,
+            capture_anm_index: -1,
+            capture_surface_index: -1,
+            capture_destination_x: 0,
+            capture_destination_y: 0,
+            capture_destination_width: 0,
+            capture_destination_height: 0,
+            capture_source_x: 0,
+            capture_source_y: 0,
+            capture_source_width: 0,
+            capture_source_height: 0,
+            capture_request_state: 0,
+            transition_viewport_unknown_2c: 0,
+            transition_viewport_unknown_30: 0,
+            transition_viewport_width: 0,
+            transition_viewport_height: 0,
+            transition_viewport_unknown_3c: 0,
+            transition_viewport_unknown_40: 0,
+            transition_viewport_width2: 0,
+            transition_viewport_height2: 0,
         }
     }
 
@@ -1179,6 +1217,47 @@ impl AnmManager {
         if slot >= 0x1000 {
             // Keep the vector stable; heap slots simply become reusable free entries.
         }
+    }
+
+    /// `AnmRenderManagerView::RequestCaptureRectangle` (0x424480): snapshot
+    /// the source sprite crop and publish destination/capture ANM fields.
+    pub fn request_capture_rectangle(
+        &mut self,
+        id: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> i32 {
+        let Some(slot) = self.find_vm_slot(id) else {
+            return -1;
+        };
+        let vm = &self.vms[slot].vm;
+        let Some(sprite) = vm.loaded_sprite else {
+            return -1;
+        };
+        let source_height = sprite.height as i32;
+        let source_width = sprite.width as i32;
+        let source_y = sprite.source_y as i32;
+        let source_x = sprite.source_x as i32;
+        let file_index = vm
+            .anm_file
+            .and_then(|loaded| self.loadeds.get(loaded))
+            .map_or(-1, |loaded| loaded.file_index);
+        if self.capture_surface_index >= 0 {
+            return -1;
+        }
+        self.capture_surface_index = file_index;
+        self.capture_destination_x = x;
+        self.capture_destination_y = y;
+        self.capture_destination_width = width;
+        self.capture_destination_height = height;
+        self.capture_source_x = source_x;
+        self.capture_source_height = source_height;
+        self.capture_source_y = source_y;
+        self.capture_source_width = source_width;
+        self.capture_request_state = 0;
+        0
     }
 
     pub fn set_sprite(&self, vm: &mut AnmVm, sprite_index: i32) -> i32 {

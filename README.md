@@ -175,7 +175,9 @@ Translated so far:
   exact LZSS codec, `th10.cfg` (0x34 bytes), `scoreth10.dat` (7 CR records + ST
   tail, 110 spells), `.rpy` wire v5 replays, ANM v4/THTX, SCPT/ECL v1,
   `.std` stage data, `.sht` player option data, `thbgm.fmt` tracks.
-- **Core (`src/core`)** — exact ANM `SetVmPosition`/`SetVmWorldPosition`
+- **Core (`src/core`)** — `GameUiVmTransitionGlobals` transition VM creation /
+  positioning / interrupt helpers and `RequestCaptureRectangle` capture state,
+  exact ANM `SetVmPosition`/`SetVmWorldPosition`
   positionOffset and root-child propagation semantics (direct shot/music-row
   position writes kept separate), TH10 supervisor mode graph (`Supervisor`/
   `UpdateGameMode` transitions for startup, front-end, game, replay launch,
@@ -315,6 +317,7 @@ th10-rs/
 │   │   ├── replay_runtime.rs   # Replay record/playback stage runtime
 │   │   ├── ending.rs           # Ending script VM / text / unlocks
 │   │   ├── supervisor.rs       # Main supervisor mode transition graph
+│   │   ├── ui_interrupts.rs    # Game UI transition VMs and interrupts
 │   │   ├── hint.rs             # Hint overlay parser/runtime/exporter
 │   │   ├── result.rs           # Pause/result menu state machine
 │   │   ├── hud.rs              # Score/lives/power HUD embedded VMs
