@@ -76,8 +76,9 @@ queue: preload slots, conditional release/load for stage, boss, results and
 ending music, 60 Hz supervised fade-out service, and pause/unpause around
 the pause menu. Transition effects are active too: screen/playfield fades,
 dim/pulse overlays, linear/envelope screen shake driven by the shared RNG,
-stage fade-out spawning and ECL screen-effect shake events. Dialogue
-visibility gates the spell countdown and HUD boss gauge the same way as the
+stage fade-out spawning and ECL screen-effect shake events. Power-max overflow and life extend create the original `specialVmId9E18`
+layer-15 notice VMs (scripts 0x49/0x4b), replacing the previous notice.
+Dialogue visibility gates the spell countdown and HUD boss gauge the same way as the
 original (the gauge VM/values clear and the boss marker keeps updating), and
 also suppresses player hits, firing, rank gain and type-3 shots as in the
 original Player gates. Active enemies gate focus movement/options, and replay

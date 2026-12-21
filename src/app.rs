@@ -1196,6 +1196,9 @@ impl Running {
             );
             replay.capture_record_player(&player);
         }
+        if let Some(previous) = self.game.as_mut() {
+            previous.hud.cleanup(&mut self.anm);
+        }
         log::info!(
             "started stage {stage_index}: {} ({} ANM, {} / {}, {} enemy animations)",
             descriptor.std_path,
@@ -2029,6 +2032,9 @@ impl Running {
                         sound_queue.queue_cue(cue, position_x);
                     }
                     ItemEvent::SoundSample(id) => sound_queue.queue_effect(id, 0),
+                    ItemEvent::SpecialNotice(script) => {
+                        hud.show_special_notice(anm, script)
+                    }
                 }
             }
             let mut complete_stage_requested = false;

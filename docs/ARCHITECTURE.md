@@ -252,6 +252,10 @@ texture table entries and caches linear and point-filter bind groups.
   hits, firing and type-3 shots; replay playback suppresses death cautions. Focused mode owns a
   layer-9 bullet.anm script 0x160 VM positioned through `SetVmPosition` and
   interrupted or marked for deletion when focus ends.
+- `Hud::show_special_notice` owns `GuiView::specialVmId9E18`: power
+  overflow (AddPower overshoot) and life extend create layer-15 scripts 0x49
+  / 0x4b, deleting the previous notice; `Hud::cleanup` releases all
+  manager-owned HUD VMs when a stage session is replaced.
 - HUD stage-element updates run with the same dialogue gate as `Gui.cpp`:
   an active dialogue hides the spell countdown and interrupts/clears the boss
   gauge VM/values while the boss-position marker phase still updates.

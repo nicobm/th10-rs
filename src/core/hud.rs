@@ -63,6 +63,8 @@ pub struct Hud {
     pub spell_panel_visible: bool,
     pub spell_countdown_visible: bool,
     pub spell_notice_vm_id: u32,
+    /// `GuiView::specialVmId9E18` (power-overflow/high-score/extend notices).
+    pub special_vm_id_9e18: u32,
     pub spell_notice_digit_ids: [u32; 8],
     pub spell_panel_vm_ids: [u32; 3],
     pub spell_managed_vm_id: u32,
@@ -118,6 +120,7 @@ impl Hud {
             spell_panel_visible: false,
             spell_countdown_visible: false,
             spell_notice_vm_id: 0,
+            special_vm_id_9e18: 0,
             spell_notice_digit_ids: [0; 8],
             spell_panel_vm_ids: [0; 3],
             spell_managed_vm_id: 0,
@@ -332,6 +335,37 @@ impl Hud {
         );
     }
 
+    /// Marks every manager-owned HUD VM for deletion before a game session is
+    /// replaced (stage transitions create a fresh HUD owner in this port).
+    pub fn cleanup(&mut self, anm: &mut AnmManager) {
+        let mut ids = Vec::new();
+        ids.push(self.spell_notice_vm_id);
+        ids.extend(self.spell_notice_digit_ids);
+        ids.extend(self.spell_panel_vm_ids);
+        ids.push(self.spell_managed_vm_id);
+        ids.push(self.spell_effect_vm_id);
+        ids.extend(self.spell_stage_animation_ids.iter().copied());
+        ids.extend(self.reset_vm_ids.iter().copied());
+        ids.push(self.boss_gauge_vm_id);
+        ids.extend(self.boss_gauge_segment_vm_ids);
+        ids.push(self.special_vm_id_9e18);
+        for id in ids {
+            if id != 0 {
+                anm.mark_for_deletion(id);
+            }
+        }
+        self.spell_notice_vm_id = 0;
+        self.spell_notice_digit_ids = [0; 8];
+        self.spell_panel_vm_ids = [0; 3];
+        self.spell_managed_vm_id = 0;
+        self.spell_effect_vm_id = 0;
+        self.spell_stage_animation_ids.clear();
+        self.reset_vm_ids.clear();
+        self.boss_gauge_vm_id = 0;
+        self.boss_gauge_segment_vm_ids = [0; 10];
+        self.special_vm_id_9e18 = 0;
+    }
+
     fn execute_vm(anm: &mut AnmManager, vm: &mut AnmVm) {
         if vm.anm_file.is_some() {
             anm.execute_standalone_vm(vm);
@@ -486,6 +520,19 @@ impl Hud {
             self.spell_managed_vm_id = 0;
         }
         self.spell_panel_visible = false;
+    }
+
+    /// `ItemPowerDisplayOwnerView::AddPower` / `GameScoreStateView::AddLives`
+    /// notice side effect through `GuiView::specialVmId9E18`: replace the
+    /// previous VM with a layer-15 script, or clear when no front ANM exists.
+    pub fn show_special_notice(&mut self, anm: &mut AnmManager, script: i32) {
+        if self.special_vm_id_9e18 != 0 {
+            anm.mark_for_deletion(self.special_vm_id_9e18);
+            self.special_vm_id_9e18 = 0;
+        }
+        if let Some(loaded) = self.front_anm {
+            self.special_vm_id_9e18 = anm.create_vm_variant0(loaded, script, 15);
+        }
     }
 
     /// `GuiShowScoreNotice` case 0 (captured spell bonus) or miss notice
@@ -942,6 +989,7 @@ impl Hud {
                 let extended = game_state.add_lives(1);
                 if extended {
                     self.pending_sounds.push(0x2c);
+                    self.show_special_notice(anm, 0x4b);
                 }
                 self.extend_index = self.extend_index.wrapping_add(1);
                 self.set_lives_display_count(game_state.lives);
@@ -1446,5 +1494,37 @@ mod tests {
         assert!(!hud.spell_countdown_visible);
         assert_eq!(hud.previous_spell_seconds, 20);
         assert_eq!(hud.spell_countdown_vms[0].pending_interrupt, 7);
+    }
+
+    #[test]
+    fn special_notice_slot_replaces_previous_layer15_vm() {
+        use std::sync::Arc;
+        let mut anm = AnmManager::new();
+        let empty = Arc::new(Vec::new());
+        anm.loadeds.push(crate::core::anm::AnmLoaded {
+            file_index: 6,
+            path: "front.anm".to_owned(),
+            chunks: Vec::new(),
+            sprites: Vec::new(),
+            scripts: vec![empty; 0x4c],
+            textures: Vec::new(),
+        });
+        let mut hud = Hud::new(Some(0), None);
+        hud.show_special_notice(&mut anm, 0x49);
+        let first = hud.special_vm_id_9e18;
+        assert_ne!(first, 0);
+        let slot = anm.find_vm_slot(first).unwrap();
+        assert_eq!(anm.vms[slot].vm.script_index, 0x49);
+        assert_eq!(anm.vms[slot].vm.render_layer, 15);
+        hud.show_special_notice(&mut anm, 0x4b);
+        let second = hud.special_vm_id_9e18;
+        assert_ne!(second, first);
+        let old_slot = anm.find_vm_slot(first).unwrap();
+        assert_ne!(
+            anm.vms[old_slot].vm.flags & crate::core::anm::F_DELETION_PENDING,
+            0
+        );
+        let slot = anm.find_vm_slot(second).unwrap();
+        assert_eq!(anm.vms[slot].vm.script_index, 0x4b);
     }
 }

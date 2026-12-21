@@ -46,6 +46,9 @@ pub enum ItemEvent {
     SoundCue { cue: i32, position_x: f32 },
     /// `EnemySoundQueueView::QueueSoundSample(id, 0)`.
     SoundSample(i32),
+    /// `ItemPowerDisplayOwnerView::powerNoticeVmId` / `GuiView::specialVmId9E18`
+    /// creation side effect (scripts 0x49 power overflow, 0x4b extend).
+    SpecialNotice(i32),
 }
 
 /// `ItemRecordView` fields used by update/draw/spawn.
@@ -526,6 +529,9 @@ impl ItemManager {
                     value: power / 20,
                     percent: ((power % 20) * 100) / 20,
                 });
+                if result.overshot {
+                    self.events.push(ItemEvent::SpecialNotice(0x49));
+                }
                 if result.threshold_crossed {
                     player.rebuild_options(anm, score.power);
                     self.events.push(ItemEvent::ValuePopup {
@@ -625,6 +631,9 @@ impl ItemManager {
                     value: power / 20,
                     percent: ((power % 20) * 100) / 20,
                 });
+                if result.overshot {
+                    self.events.push(ItemEvent::SpecialNotice(0x49));
+                }
                 if result.threshold_crossed {
                     player.rebuild_options(anm, score.power);
                     self.events.push(ItemEvent::ValuePopup {
@@ -655,6 +664,7 @@ impl ItemManager {
                 score.add_rank(256);
                 if extended {
                     self.events.push(ItemEvent::SoundSample(0x2c));
+                    self.events.push(ItemEvent::SpecialNotice(0x4b));
                 }
             }
             _ => {}
