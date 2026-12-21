@@ -987,13 +987,13 @@ impl Running {
         if self.input.pressed & 0x0800 != 0 {
             self.snapshot_requested = true;
         }
-        if (self.title_loaded.is_none()
-            || self.game_requested.is_some()
-            || self.game.is_some())
-            && self.input.pressed & PAUSE != 0
-        {
-            // Diagnostic fallback and the pending-gameplay placeholder keep
-            // Esc as quit; the translated front-end uses Esc as menu cancel.
+        let placeholder_active = self.title_loaded.is_none()
+            || (self.game.is_none() && self.game_requested.is_some());
+        if placeholder_active && self.input.pressed & PAUSE != 0 {
+            // Only the asset-less diagnostic frame / pending-gameplay
+            // placeholder keep Esc as quit. A real gameplay session routes
+            // PAUSE through ResultMenu to open the pause menu, and the title
+            // front-end uses the same bit as menu cancel.
             self.quit = true;
         }
     }

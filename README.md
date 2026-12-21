@@ -27,7 +27,7 @@ th10
 th10 --assets /path/to/th10_folder
 ```
 
-Controls: `WASD`/arrows move, `Z`/`J` shot/confirm, `X`/`K` bomb/cancel, `Shift`/`L` focus, `I`/`Ctrl` skip, `Esc` pause, `F11` fullscreen. Useful flags: `TH10_NO_AUDIO=1`, `TH10_NO_GAMEPAD=1`, `TH10_FONT`, `TH10_DIR`.
+Controls: `WASD`/arrows move, `Z`/`J` shot/confirm, `X`/`K` bomb/cancel, `Shift`/`L` focus, `I`/`Ctrl` skip, `Esc` pause, `F11` fullscreen. Xbox-layout gamepad: `A` shot/confirm, `B` bomb/cancel, `RB` focus, `X` skip, `Start` pause/menu. Useful flags: `TH10_NO_AUDIO=1`, `TH10_NO_GAMEPAD=1`, `TH10_FONT`, `TH10_DIR`.
 
 ## Required Game Files
 
