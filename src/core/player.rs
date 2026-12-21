@@ -1645,9 +1645,11 @@ impl Player {
             target_size,
             None,
             None,
+            false,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn calculate_damage_to_target_with_bomb(
         &mut self,
         mgr: &mut AnmManager,
@@ -1656,6 +1658,7 @@ impl Player {
         target_size: crate::core::types::Float2,
         bomb: Option<&BombController>,
         globals: Option<&EnemyGlobals>,
+        boss_present: bool,
     ) -> i32 {
         if self.update_timer1.current == self.update_timer1.previous {
             return 0;
@@ -1743,7 +1746,7 @@ impl Player {
                 target_position,
                 globals,
                 self.character,
-                game_state.unknown10 != 0,
+                boss_present,
             );
             damage = damage.wrapping_add(contribution);
         }

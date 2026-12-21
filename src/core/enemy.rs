@@ -1143,6 +1143,7 @@ fn enemy_runtime_update(
             Float2::new(enemy.damage_hitbox.x, enemy.damage_hitbox.y),
             world.bomb,
             Some(&manager.globals),
+            manager.has_boss(),
         );
         if world.player.runtime_state == 2 || world.player.runtime_state == 0 {
             damage /= 5;
