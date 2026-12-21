@@ -230,6 +230,11 @@ texture table entries and caches linear and point-filter bind groups.
   copies the playfield source rectangle into the destination crop of the
   capture ANM render-target texture, so the pause/result secondary VM displays
   the captured playfield on the following frame (`MainServiceAnmScreenshots`).
+- `GUI_MSG_COMPLETE_STAGE` runs practice unlocks unless Extra difficulty 4;
+  stage 6/7 award faith/power bonuses even in replay playback but only
+  non-playback clears spawn the ending/result transition and increment the
+  full-clear counter. Stages 1-5 advance selectedStage for both normal and
+  replay playback (`nextStage` stays the run start).
 - Result/pause transition requests map to supervisor modes: 4 returns to the
   title frontend, 10 performs `SelectNextStage` (selected = nextStage, which
   stays at the run's starting stage), and 13 retries the current stage; both

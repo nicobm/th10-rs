@@ -2123,29 +2123,24 @@ impl Running {
             let replay_playback = replay
                 .as_ref()
                 .is_some_and(|runtime| runtime.mode == ReplayMode::Playback);
-            if complete_stage_requested && replay_playback {
-                return_to_title = true;
-            } else if complete_stage_requested && !*stage_clear_done {
+            if complete_stage_requested && !*stage_clear_done {
                 *stage_clear_done = true;
                 let stage_number = manager.stage_index;
                 let shot_slot = (character * 3 + shot_type) as usize;
                 let difficulty = frontend.game_state.difficulty.clamp(0, 4);
                 let stage0 = stage_number.saturating_sub(1) as usize;
-                if stage0 < 6 {
+                // GUI_MSG_COMPLETE_STAGE: unlock practice stage bytes unless
+                // Extra difficulty 4.
+                if difficulty != 4 && stage0 < 6 {
                     let base = shot_slot * crate::formats::score::RECORD_SIZE
                         + crate::formats::score::PROFILE_PRACTICE_STAGES
                         + (difficulty as usize * 6 + stage0) * 8;
                     stats.set_profile_byte(base + 4, 1);
                     stats.set_profile_byte(base + 5, 1);
                 }
-                let clear_offset = shot_slot * crate::formats::score::RECORD_SIZE
-                    + 0x4d0
-                    + difficulty as usize * 4;
-                let clears = stats.profile_i32(clear_offset);
-                if clears < 99999 {
-                    stats.set_profile_i32(clear_offset, clears + 1);
-                }
                 if stage_number == 6 {
+                    // Bonuses are awarded even in replay playback before the
+                    // replay branch jumps to the stage-result return.
                     let faith = frontend.game_state.faith;
                     let power = i32::from(frontend.game_state.power);
                     let power_level = power / 20;
@@ -2164,8 +2159,19 @@ impl Running {
                         };
                     add_gui_score(&mut frontend.game_state, bonus);
                     hud.gui_flags |= 0x20;
-                    transitions.spawn(0x31, 5, 120, 0, 0, 0);
-                    *ending_countdown = Some(120);
+                    if replay_playback {
+                        return_to_title = true;
+                    } else {
+                        transitions.spawn(0x31, 5, 120, 0, 0, 0);
+                        *ending_countdown = Some(120);
+                        let clear_offset = shot_slot * crate::formats::score::RECORD_SIZE
+                            + 0x4d0
+                            + difficulty as usize * 4;
+                        let clears = stats.profile_i32(clear_offset);
+                        if clears < 99999 {
+                            stats.set_profile_i32(clear_offset, clears + 1);
+                        }
+                    }
                 } else if stage_number == 7 {
                     let faith = frontend.game_state.faith;
                     let power = i32::from(frontend.game_state.power);
@@ -2174,16 +2180,27 @@ impl Running {
                         + (power / 20).wrapping_mul(40_000_000);
                     add_gui_score(&mut frontend.game_state, bonus);
                     hud.gui_flags |= 0x20;
-                    let mut result_host = ResultAppHost {
-                        anm,
-                        audio,
-                        source,
-                        replay,
-                        front_loaded: *front_loaded,
-                        capture_loaded: *capture_loaded,
-                        pending_mode,
-                    };
-                    result.complete_stage_transition(&mut result_host, stats, result_ctx);
+                    if replay_playback {
+                        return_to_title = true;
+                    } else {
+                        let mut result_host = ResultAppHost {
+                            anm,
+                            audio,
+                            source,
+                            replay,
+                            front_loaded: *front_loaded,
+                            capture_loaded: *capture_loaded,
+                            pending_mode,
+                        };
+                        result.complete_stage_transition(&mut result_host, stats, result_ctx);
+                        let clear_offset = shot_slot * crate::formats::score::RECORD_SIZE
+                            + 0x4d0
+                            + difficulty as usize * 4;
+                        let clears = stats.profile_i32(clear_offset);
+                        if clears < 99999 {
+                            stats.set_profile_i32(clear_offset, clears + 1);
+                        }
+                    }
                 } else if stage_number < 6 {
                     let next = stage_number + 1;
                     frontend.selected_stage = next;
@@ -2191,6 +2208,7 @@ impl Running {
                     frontend.game_state.selected_stage = next;
                     // `nextStage` keeps the run's starting stage (GameProgression
                     // advance_stage only moves selectedStage); mode 10 uses it.
+                    // Replay playback advances stages just like normal play.
                     start_stage_request = Some(next);
                 }
             }
