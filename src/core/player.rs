@@ -351,6 +351,7 @@ pub struct Player {
     pub saved_draw_position: Float3,
     pub effect_rows: [PlayerEffectRow; 33],
     pub runtime_gate_value: i32,
+    pub auxiliary_gauge_span: i32,
     pub events: Vec<PlayerEvent>,
 }
 
@@ -425,6 +426,7 @@ impl Player {
             saved_draw_position: Float3::ZERO,
             effect_rows: [PlayerEffectRow::default(); 33],
             runtime_gate_value: 0,
+            auxiliary_gauge_span: 0,
             events: Vec::new(),
         };
         player.update_timer0.set_current(-1);
@@ -1907,6 +1909,27 @@ impl Player {
         );
         self.draw_vm.position_offset = position;
         mgr.draw_external_vm(&mut self.draw_vm, rec);
+        if self.auxiliary_gauge_span != 0 {
+            let left = fmath::floor_f(self.draw_position.x + 225.0 - 16.0);
+            let right = left + self.auxiliary_gauge_span as f32 * 0.292_307_7;
+            let top = fmath::floor_f(self.draw_position.y + 17.0 - 24.0);
+            let bottom = top + 2.0;
+            rec.draw_rect(
+                crate::out::drawlist::Rect::new(left, top, right - left, bottom - top),
+                Color::from_argb(0x8000_0000).to_bgra_bytes(),
+                crate::out::drawlist::Blend::Alpha,
+            );
+            rec.draw_rect(
+                crate::out::drawlist::Rect::new(
+                    left - 1.0,
+                    top - 1.0,
+                    right - 1.0 - (left - 1.0),
+                    bottom - 1.0 - (top - 1.0),
+                ),
+                Color::from_argb(0xffff_ffff).to_bgra_bytes(),
+                crate::out::drawlist::Blend::Alpha,
+            );
+        }
     }
 
     /// `PlayerResetRuntimeState` plus `RebuildPlayerOptions`.

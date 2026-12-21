@@ -175,7 +175,9 @@ Translated so far:
   exact LZSS codec, `th10.cfg` (0x34 bytes), `scoreth10.dat` (7 CR records + ST
   tail, 110 spells), `.rpy` wire v5 replays, ANM v4/THTX, SCPT/ECL v1,
   `.std` stage data, `.sht` player option data, `thbgm.fmt` tracks.
-- **Core (`src/core`)** — `GameUiVmTransitionGlobals` transition VM creation /
+- **Core (`src/core`)** — at-the-player auxiliary faith gauge and
+  bottom-left HUD faith gauge bars (alpha/color/geometry from `PlayerDraw` and
+  `GuiDraw`), `GameUiVmTransitionGlobals` transition VM creation /
   positioning / interrupt helpers and `RequestCaptureRectangle` capture state,
   exact ANM `SetVmPosition`/`SetVmWorldPosition`
   positionOffset and root-child propagation semantics (direct shot/music-row

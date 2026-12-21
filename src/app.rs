@@ -2161,6 +2161,16 @@ impl Running {
             for layer in 1..=8 {
                 self.anm.draw_layer(layer, &mut self.recorder);
             }
+            let auxiliary_span = if !session.enemy.has_boss()
+                && session.dialogue.is_none()
+                && session.result.state == 0
+                && self.frontend.game_state.timer.current != 0
+            {
+                self.frontend.game_state.timer.current
+            } else {
+                0
+            };
+            session.player.auxiliary_gauge_span = auxiliary_span;
             session.player.draw(&mut self.anm, &mut self.recorder);
             for layer in 9..=10 {
                 self.anm.draw_layer(layer, &mut self.recorder);

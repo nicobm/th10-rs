@@ -90,6 +90,7 @@ pub struct Hud {
     pub game_flags: u32,
     pub spell_seconds: i32,
     pub previous_spell_seconds: i32,
+    pub faith_bar_value: i32,
     pub initialized: bool,
     pub pending_sounds: Vec<i32>,
 }
@@ -144,6 +145,7 @@ impl Hud {
             game_flags: 0,
             spell_seconds: -1,
             previous_spell_seconds: -1,
+            faith_bar_value: 0,
             initialized: false,
             pending_sounds: Vec::new(),
         }
@@ -964,6 +966,7 @@ impl Hud {
             }
             self.gui_flags &= !1;
         }
+        self.faith_bar_value = game_state.timer.current;
         let mut value = game_state.faith;
         let mut divisor = 10000i32;
         Self::execute_vm(anm, &mut self.faith_vms[0]);
@@ -1040,6 +1043,20 @@ impl Hud {
         }
         for vm in &mut self.faith_vms {
             anm.draw_external_vm(vm, rec);
+        }
+        if self.faith_bar_value != 0 {
+            let alpha = u32::from(self.faith_vms[0].primary_color.a) << 24;
+            let right = 51.0 + self.faith_bar_value as f32 * 0.292_307_7;
+            rec.draw_rect(
+                Rect::new(51.0, 461.0, right - 51.0, 2.0),
+                Color::from_argb(alpha).to_bgra_bytes(),
+                Blend::Alpha,
+            );
+            rec.draw_rect(
+                Rect::new(50.0, 460.0, right - 1.0 - 50.0, 2.0),
+                Color::from_argb(alpha | 0x00ff_ffff).to_bgra_bytes(),
+                Blend::Alpha,
+            );
         }
         if self.boss_gauge_displayed > 0.0 {
             let right = self.boss_gauge_displayed * 342.0 + 41.0;
