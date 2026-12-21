@@ -178,7 +178,8 @@ texture table entries and caches linear and point-filter bind groups.
   gates pass; states 1..5 implement the pause and confirmation menus; states
   6..13/21 implement result opening, score registration (`unknown00`/GUI
   display sync, profile high-score insertion), ranking keyboard name entry,
-  replay slot previews/naming, and close transitions. VM/audio/replay/transition
+  replay slot previews/naming, close transitions, and Return-from-game/ending
+  frontend initialization modes 2 (replay list) / 3 (score entry). VM/audio/replay/transition
   effects go through `ResultHost`; profile score-table and last-name mutations
   are applied directly to `Statistics`. `draw_rows` emits the shadowed ASCII
   rows for app rendering.

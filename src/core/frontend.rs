@@ -409,7 +409,6 @@ pub struct FrontEndController {
     pub selected_stage: i32,
     pub selected_stage_mirror: i32,
     pub front_end_flags: u32,
-    pub transition_counter: i32,
     pub transition_mode: i32,
     pub game_state: GameScoreState,
     pub next_game_mode: Option<i32>,
@@ -468,7 +467,6 @@ impl FrontEndController {
             selected_stage: 0,
             selected_stage_mirror: 0,
             front_end_flags: 0,
-            transition_counter: 0,
             transition_mode: 0,
             game_state: GameScoreState::default(),
             next_game_mode: None,
@@ -624,30 +622,57 @@ impl FrontEndController {
             FrontEndScreen::Initialize => {
                 // The original marks VMs from ANM slots 6/7/2/3/0 for deletion
                 // before entering the menu; the manager keeps those ANMs live.
-                match self.transition_mode {
-                    0 => {
+                if self.transition_mode == 3 {
+                    // Return from an ending: high-score name entry.
+                    self.cursor.count = 10;
+                    self.cursor.select(0);
+                    self.cursor.push();
+                    self.set_screen(FrontEndScreen::ScoreEntry);
+                    self.create_vm(0x5b, host);
+                    self.mark_vm_interrupt(0x5b, 9, host);
+                    self.transition_mode = 1;
+                    self.front_end_flags |= FRONT_END_DRAW_CALLBACK_UNLOCKED;
+                    self.update_score_entry(input, stats, host);
+                } else {
+                    if self.front_end_flags & FRONT_END_FLAG_DEMO_TRANSITION == 0 {
                         host.queue_music_load("bgm/th10_02.wav", 0);
                         host.queue_music_play(0, 0);
-                        self.set_screen(FrontEndScreen::MainMenu);
-                        self.transition_counter = 1;
-                        self.update_main_menu(input, host);
+                    } else {
+                        self.game_state.difficulty = self.saved_difficulty;
                     }
-                    1 => {
-                        host.queue_music_load("bgm/th10_02.wav", 0);
-                        host.queue_music_play(0, 0);
-                        if self.game_state.difficulty == 4 {
-                            self.cursor.select(1);
+                    self.front_end_flags &= !FRONT_END_FLAG_DEMO_TRANSITION;
+                    match self.transition_mode {
+                        0 => {
+                            self.set_screen(FrontEndScreen::MainMenu);
+                            self.transition_mode = 1;
+                            self.update_main_menu(input, host);
                         }
-                        self.set_screen(FrontEndScreen::MainMenuReturn);
-                        self.create_vm(0x5b, host);
-                        self.update_main_menu_return(input, stats, host);
-                    }
-                    _ => {
-                        host.queue_music_load("bgm/th10_02.wav", 0);
-                        host.queue_music_play(0, 0);
-                        self.set_screen(FrontEndScreen::MainMenu);
-                        self.transition_counter = 1;
-                        self.update_main_menu(input, host);
+                        1 => {
+                            if self.game_state.difficulty == 4 {
+                                self.cursor.select(1);
+                            }
+                            self.set_screen(FrontEndScreen::MainMenuReturn);
+                            self.create_vm(0x5b, host);
+                            self.update_main_menu_return(input, stats, host);
+                        }
+                        2 => {
+                            // Return from a replay/demo: open the replay list at
+                            // the fifth menu entry with the draw callback unlocked.
+                            self.cursor.count = 10;
+                            self.cursor.select(3);
+                            self.cursor.push();
+                            self.set_screen(FrontEndScreen::Replay);
+                            self.create_vm(0x5b, host);
+                            self.mark_vm_interrupt(0x5b, 9, host);
+                            self.transition_mode = 1;
+                            self.front_end_flags |= FRONT_END_DRAW_CALLBACK_UNLOCKED;
+                            self.update_replay(input, host);
+                        }
+                        _ => {
+                            self.set_screen(FrontEndScreen::MainMenu);
+                            self.transition_mode = 1;
+                            self.update_main_menu(input, host);
+                        }
                     }
                 }
             }
@@ -1719,8 +1744,10 @@ impl FrontEndController {
         self.game_state.next_stage = stage as i32;
         self.game_state.character = preview.header.character.clamp(0, 1);
         self.game_state.shot_type = preview.header.shot_type.clamp(0, 2);
+        self.saved_difficulty = self.game_state.difficulty;
         self.game_state.difficulty = preview.header.difficulty.clamp(0, 4);
         self.front_end_flags |= FRONT_END_FLAG_DEMO_TRANSITION;
+        self.transition_mode = i32::from(self.screen != FrontEndScreen::MainMenu);
         self.next_game_mode = Some(12);
         self.idle_frames = 0;
     }
@@ -1845,6 +1872,7 @@ impl FrontEndController {
                     self.game_state.next_stage = stage;
                     self.queue_scaled_fade(host, 6.0);
                     self.next_game_mode = Some(12);
+                    self.transition_mode = 2;
                     let replay_index = self.selected_replay.max(0) as usize;
                     if let Some(preview) = self
                         .replay_files
@@ -4375,7 +4403,9 @@ mod tests {
         assert_eq!(fe.selected_stage, 3);
         assert_eq!(fe.game_state.character, 1);
         assert_eq!(fe.game_state.shot_type, 2);
+        assert_eq!(fe.saved_difficulty, 1);
         assert_eq!(fe.game_state.difficulty, 3);
+        assert_eq!(fe.transition_mode, 0);
         assert_eq!(host.started_demo.as_deref(), Some("demo/demo1.rpy"));
         assert_eq!(fe.next_demo, 1);
         assert_eq!(fe.idle_frames, 0);
@@ -4388,5 +4418,90 @@ mod tests {
         active.current = 0x0001;
         fe2.update(&active, &mut stats, &mut cfg, &mut host);
         assert_eq!(fe2.idle_frames, 0);
+    }
+
+    #[test]
+    fn initialize_mode2_opens_replay_screen_with_locked_callback_interrupt() {
+        let mut host = MockHost::default();
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut cfg = Config::default();
+        let mut fe = FrontEndController::new();
+        fe.transition_mode = 2;
+        let input = idle();
+        fe.update(&input, &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen, FrontEndScreen::Replay);
+        assert_eq!(fe.transition_mode, 1);
+        assert!(fe.front_end_flags & FRONT_END_DRAW_CALLBACK_UNLOCKED != 0);
+        let root_id = host
+            .created
+            .iter()
+            .find(|(_, script)| *script == 0x5b)
+            .map(|(id, _)| *id)
+            .expect("mode 2 creates VM 0x5b");
+        assert_eq!(fe.vm_ids[0x5b], root_id);
+        assert!(host.interrupts.contains(&(root_id, 9)));
+        assert!(host.created.iter().any(|(_, script)| *script == 0x65));
+        // Title music is loaded before the mode 2 replay-menu dispatch.
+        assert_eq!(host.music_loaded, vec!["bgm/th10_02.wav".to_owned()]);
+        assert!(host.music_played.contains(&(0, 0)));
+    }
+
+    #[test]
+    fn initialize_mode3_opens_score_entry_and_queues_score_entry_bgm() {
+        let mut host = MockHost::default();
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut cfg = Config::default();
+        let mut fe = FrontEndController::new();
+        fe.transition_mode = 3;
+        fe.game_state.character = 1;
+        fe.game_state.shot_type = 2;
+        fe.game_state.difficulty = 2;
+        fe.game_state.score = 2_000_000;
+        let input = idle();
+        fe.update(&input, &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen, FrontEndScreen::ScoreEntry);
+        assert_eq!(fe.transition_mode, 1);
+        assert!(fe.front_end_flags & FRONT_END_DRAW_CALLBACK_UNLOCKED != 0);
+        let root_id = host
+            .created
+            .iter()
+            .find(|(_, script)| *script == 0x5b)
+            .map(|(id, _)| *id)
+            .expect("mode 3 creates VM 0x5b");
+        assert!(host.interrupts.contains(&(root_id, 9)));
+        assert!(host.created.iter().any(|(_, script)| *script == 0x5e));
+        assert!(host.created.iter().any(|(_, script)| *script == 0x68));
+        assert_eq!(host.music_loaded, vec!["bgm/th10_17.wav".to_owned()]);
+        assert!(host.music_played.contains(&(0, 17)));
+        let shot = 1 * 3 + 2;
+        let row = &stats.records[shot].rank_scores[2][0];
+        assert_eq!(row.score, 2_000_000);
+    }
+
+    #[test]
+    fn initialize_mode1_and_demo_transition_restore_saved_difficulty() {
+        let mut host = MockHost::default();
+        let mut stats = Statistics::new(&mut crate::core::rng::Rng::default());
+        let mut cfg = Config::default();
+        let mut fe = FrontEndController::new();
+        fe.transition_mode = 1;
+        fe.game_state.difficulty = 4;
+        let input = idle();
+        fe.update(&input, &mut stats, &mut cfg, &mut host);
+        assert_eq!(fe.screen, FrontEndScreen::MainMenuReturn);
+        assert_eq!(host.music_loaded, vec!["bgm/th10_02.wav".to_owned()]);
+
+        // A demo transition suppresses the title music load and restores the
+        // difficulty saved before the attract replay replaced it.
+        let mut demo = FrontEndController::new();
+        demo.transition_mode = 0;
+        demo.saved_difficulty = 3;
+        demo.game_state.difficulty = 1;
+        demo.front_end_flags |= FRONT_END_FLAG_DEMO_TRANSITION;
+        let mut host2 = MockHost::default();
+        demo.update(&input, &mut stats, &mut cfg, &mut host2);
+        assert_eq!(demo.game_state.difficulty, 3);
+        assert!(host2.music_loaded.is_empty());
+        assert_eq!(demo.front_end_flags & FRONT_END_FLAG_DEMO_TRANSITION, 0);
     }
 }

@@ -231,7 +231,7 @@ Translated so far:
   publication), and `FrontEndController` (cursor, main menu/attract demo,
   options, key config with controller capture, difficulty/character/shot
   type/stage selection, replay/replay-save/practice/music-room/score-entry
-  screens, score profile helpers).
+  screens, score profile helpers; frontend recreation preserves the C++ global score/demo/replay-cursor/transition state and routes post-ending returns into high-score name entry and replay returns into the replay list).
 - **Platform** — Wayland-only `winit` window/input (starts borderless
   fullscreen; windowed mode restores 1024×768), `wgpu` 30 Vulkan 640×480
   renderer, `oxisound-pulse` stereo mixer with 37 SE buffers, `thbgm.dat`

@@ -30,7 +30,8 @@ use crate::core::laser::{
 use crate::core::config::Config;
 use crate::core::hud::Hud;
 use crate::core::frontend::{
-    FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost, FrontEndScreen, MUSIC_SEEN_OFFSET,
+    FRONT_END_FLAG_DEMO_TRANSITION, FRONT_END_RENDER_LAYER, FrontEndController, FrontEndHost,
+    FrontEndScreen, MUSIC_SEEN_OFFSET,
 };
 use crate::core::game_manager::{
     GameManager, GameManagerHost, STAGES, stage_descriptor,
@@ -1184,10 +1185,33 @@ impl Running {
     }
 
     fn reset_frontend_to_title(&mut self) {
-        self.frontend = FrontEndController::new();
-        self.frontend.supervisor_flags = self.cfg.options;
-        self.frontend.transition_mode = 1;
-        self.frontend.set_screen(FrontEndScreen::Initialize);
+        self.reset_frontend_with_mode(None);
+    }
+
+    /// `FrontEndControllerView` recreation. The C++ globals (game score state,
+    /// demo transition state, replay cursor, transition counter and BGM/SFX
+    /// attenuation) survive frontend destruction; `forced_mode` overrides the
+    /// preserved counter when the supervisor sets it (mode 15 forces 3 for
+    /// post-ending score entry).
+    fn reset_frontend_with_mode(&mut self, forced_mode: Option<i32>) {
+        let old = std::mem::take(&mut self.frontend);
+        for slot in [0usize, 2, 3, 6, 7, 25, 26] {
+            if let Some(loaded) = self.anm.loaded_slots.get(slot).copied().flatten() {
+                self.anm.mark_loaded_vms_for_deletion(loaded);
+            }
+        }
+        let mut frontend = FrontEndController::new();
+        frontend.supervisor_flags = self.cfg.options;
+        frontend.transition_mode = forced_mode.unwrap_or(old.transition_mode);
+        frontend.game_state = old.game_state;
+        frontend.saved_difficulty = old.saved_difficulty;
+        frontend.replay_cursor = old.replay_cursor;
+        frontend.next_demo = old.next_demo;
+        frontend.bgm_attenuation = old.bgm_attenuation;
+        frontend.sfx_attenuation = old.sfx_attenuation;
+        frontend.front_end_flags = old.front_end_flags & FRONT_END_FLAG_DEMO_TRANSITION;
+        frontend.set_screen(FrontEndScreen::Initialize);
+        self.frontend = frontend;
         self.game_requested = None;
     }
 
@@ -1352,7 +1376,7 @@ impl Running {
                 self.anm.update_primary();
                 self.anm.update_secondary();
             }
-            self.reset_frontend_to_title();
+            self.reset_frontend_with_mode(Some(3));
         }
     }
 
