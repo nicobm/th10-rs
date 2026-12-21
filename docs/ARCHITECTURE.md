@@ -122,7 +122,8 @@ texture table entries and caches linear and point-filter bind groups.
 - The HUD and player draw faith gauge bars with the original geometry and
   colors: bottom-left HUD bar from `game_state.timer.current` with alpha from
   the first faith-digit VM, and the at-player auxiliary bar whose span the app
-  enables when no boss/dialogue/result is active.
+  enables when configuration option bit 0x80 is set and no
+  boss/dialogue/result is active, matching `PlayerDrawCallbackBody`.
 - `GameUiVmTransitionGlobals` implements the supervisor-overlay transition VMs
   (`GameUiVmInterrupts.cpp`): three layer-15 VMs from scripts 0/1/2, secondary
   viewport/capture defaults, and interrupt 1/2 fan-out with id clearing.

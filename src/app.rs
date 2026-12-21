@@ -2365,7 +2365,11 @@ impl Running {
             for layer in 1..=8 {
                 self.anm.draw_layer(layer, &mut self.recorder);
             }
-            let auxiliary_span = if !session.enemy.has_boss()
+            // PlayerDrawCallbackBody gate: g_PlayerDrawGate54 aliases the
+            // GameManager configuration options low byte (bit 0x80), then
+            // checks no boss, no dialogue and results state 0.
+            let auxiliary_span = if self.cfg.options & 0x80 != 0
+                && !session.enemy.has_boss()
                 && session.dialogue.is_none()
                 && session.result.state == 0
                 && self.frontend.game_state.timer.current != 0
