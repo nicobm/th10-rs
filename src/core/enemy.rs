@@ -2638,6 +2638,10 @@ impl EclHost for EnemyEclHost<'_, '_> {
             0x152 => {
                 let dialog = self.arg_int(vm, db, ins, 0);
                 self.manager.events.push(EnemyEvent::StartDialog { index: dialog });
+                // `EnemyReadDialog` creates GuiView.message synchronously:
+                // a following wait opcode (0x153) in the same ECL update must
+                // already observe the active dialogue and block.
+                self.manager.globals.dialogue_waiting = true;
                 self.manager.events.push(EnemyEvent::ClearBullets { to_items: false });
                 self.kill_all_enemies();
             }
@@ -3520,6 +3524,49 @@ mod tests {
         assert!((child.world_motion.position.x - 1.0).abs() < 1e-4);
         assert!((child.world_motion.position.y - 2.0).abs() < 1e-4);
         assert!(manager.enemies.iter().all(|e| e.flags & 0x400 != 0));
+    }
+
+    #[test]
+    fn start_dialog_sets_wait_gate_synchronously_for_following_wait_opcode() {
+        let mut main_code = Vec::new();
+        emit(&mut main_code, 0, 0x28, &[0], 0); // ENTER_FRAME 0
+        emit(&mut main_code, 0, 0x152, &[0], 0); // START_DIALOG 0
+        emit(&mut main_code, 0, 0x153, &[], 0); // WAIT_DIALOG
+        emit(&mut main_code, 0, 0x152, &[1], 0); // START_DIALOG 1
+        emit(&mut main_code, 0, 0x00, &[], 0);
+        let db = scpt(&[("main", main_code)]);
+        let mut manager = EnemyManager::new(db, vec![None]);
+        let mut anm = AnmManager::new();
+        let mut player = test_player();
+        let mut score = GameScoreState::default();
+        let mut world = test_world(&mut anm, &mut player, &mut score);
+        let _ = manager
+            .spawn(&mut world, b"main", EnemySpawnRequest::default())
+            .unwrap();
+        assert!(manager.globals.dialogue_waiting);
+        let dialogs: Vec<i32> = manager
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                EnemyEvent::StartDialog { index } => Some(*index),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(dialogs, vec![0]);
+        // Clear the spawn-time update guard, then release the dialogue and
+        // verify the following StartDialog opcode executes.
+        manager.update(&mut world);
+        manager.globals.dialogue_waiting = false;
+        manager.update(&mut world);
+        let dialogs: Vec<i32> = manager
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                EnemyEvent::StartDialog { index } => Some(*index),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(dialogs, vec![0, 1]);
     }
 
     #[test]

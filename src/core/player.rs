@@ -1558,8 +1558,12 @@ impl Player {
         }
 
         if state1_frame {
+            // `g_PlayerDrawGate9EB8->value9EB8 == 0` (GuiView.message is NULL):
+            // the bomb/power-transition input is ignored while a stage
+            // dialogue is active.
             if let Some(bomb_ref) = bomb.as_mut()
                 && bomb_ref.mode == 0
+                && !self.dialogue_active
                 && (i32::from(game_state.power) / 20) != 0
                 && input & BOMB != 0
             {
@@ -2522,6 +2526,43 @@ mod tests {
             .events
             .iter()
             .any(|e| matches!(e, PlayerEvent::CancelAllBullets { .. })));
+    }
+
+    #[test]
+    fn dialogue_gates_bomb_input() {
+        let mut mgr = AnmManager::new();
+        let mut player = Player::new(fixture_sht(0), 0, 0, 100);
+        player.update_timer1.set_current(5);
+        player.update_timer1.previous = 4;
+        player.dialogue_active = true;
+        let mut score = GameScoreState {
+            character: 0,
+            power: 100,
+            faith: 8000,
+            rank: 0,
+            ..GameScoreState::default()
+        };
+        let mut bomb = BombController::new(None);
+        player.events.clear();
+        player.update_with_bomb(
+            &mut mgr,
+            None,
+            Some(&mut bomb),
+            None,
+            BOMB,
+            &mut score,
+            0,
+            0,
+        );
+        // GuiView.message != NULL suppresses StartPowerTransition entirely.
+        assert_eq!(bomb.mode, 0);
+        assert_eq!(score.power, 100);
+        assert_eq!(score.faith, 8000);
+        assert_eq!(score.rank, 0);
+        assert!(!player
+            .events
+            .iter()
+            .any(|e| matches!(e, PlayerEvent::PowerDisplay { .. })));
     }
 
     #[test]

@@ -62,11 +62,15 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
    (shots/options/screen effects) over the active stage camera and renders
    ANM modes 4–8 as camera-facing/projected/3D quads; the stage drawing sets a
    `Scissor(PLAYFIELD)` draw command so the Vulkan renderer clips projected
-   stage quads to the 384×448 playfield. Without title assets the app falls
-   back to a diagnostic text frame — and `Gfx::render` renders it into a
-   640×480 `Rgba8Unorm` frame texture, then aspect-fits that texture onto the
-   Vulkan swapchain. Texture samplers use repeat addressing to match D3D9's
-   default wrap state for scrolling stage textures.
+   stage quads to the 384×448 playfield. Draw-chain callbacks mirror
+   `AnmDrawCallbacks.cpp`: layer 14 clears screen shake and layers 15/16/19
+   switch to the full-screen 640×480 UI camera with the scissor cleared, so
+   the `front.anm` frame/sidebar and HUD VMs are not clipped to the playfield.
+   Without title assets the app falls back to a diagnostic text frame — and
+   `Gfx::render` renders it into a 640×480 `Rgba8Unorm` frame texture, then
+   aspect-fits that texture onto the Vulkan swapchain. Texture samplers use
+   repeat addressing to match D3D9's default wrap state for scrolling stage
+   textures.
 4. `TH10_SHOT=<frame>` reads back the frame texture to `/tmp/th10_shot.png`
    (optionally resized to `TH10_SHOT_SIZE=WxH`) and exits.
 
@@ -85,6 +89,10 @@ texture table entries and caches linear and point-filter bind groups.
   x87/MSVC helpers; integer VM arithmetic uses explicit wrapping operations.
 - `Timer` reads the global `g_AnmGameSpeed` atomic to preserve the original's
   pointer-to-global semantics (including ANM `UNIT_SPEED` temporary override).
+- `OP_RENDER_STATE` decodes one payload dword as two native u16 fields
+  (`stateA = low word`, `stateB = high word`), matching
+  `AnmRawInstructionView::renderStateWords`; this drives left/center/right and
+  top/middle/bottom anchoring for both menus and HUD sprites.
 - `AnmManager::add_vm` preserves `layer_next`/`layer_prev` because
   `InitializeVm` executes scripts and attaches child VMs before
   `AddVmVariant0`; clearing those links there would break interrupt propagation
@@ -198,8 +206,10 @@ texture table entries and caches linear and point-filter bind groups.
 - `Dialogue` owns the stage message VM: `.msg` text payloads decode through
   the original XOR stream, portraits/name/text-box VMs live on layer 15 and
   text lines are emitted as renderer text overlays. ECL ECL_STAGE_CLEAR_BONUS
-  events open the indexed message and set `EnemyGlobals.dialogue_waiting` so
-  ECL_WAIT_DIALOGUE blocks until the stream ends.
+  events open the indexed message; ECL `StartDialog` also sets
+  `EnemyGlobals.dialogue_waiting` synchronously so a following wait opcode in
+  the same ECL update blocks until the stream ends (the boss is not spawned
+  before the pre-battle dialogue closes).
 - `AsciiManager` mirrors the ANM string queues (cleared each calc frame at
   priority 4) and draws regular/GUI strings with `ascii.anm` glyph sprites at
   the high/low draw priority points.
@@ -249,7 +259,9 @@ texture table entries and caches linear and point-filter bind groups.
   enemies gate focus/option follow speed, rank gain, firing cadence and
   at-player gauge drawing and as the bomb auxiliary damage gate
   (`GetDamageAtPosition`'s boss-present `value10`); dialogue suppresses direct
-  hits, firing and type-3 shots; replay playback suppresses death cautions. Focused mode owns a
+  hits, firing, type-3 shots and bomb/power-transition input
+  (`g_PlayerDrawGate9EB8->value9EB8 == 0` in the state-1 bomb block); replay
+  playback suppresses death cautions. Focused mode owns a
   layer-9 bullet.anm script 0x160 VM positioned through `SetVmPosition` and
   interrupted or marked for deletion when focus ends.
 - `Hud::show_stage_clear_caption` replaces `specialVmId9E14` with front.anm

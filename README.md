@@ -54,9 +54,10 @@ and item VM rendering are active. The player combat state machine now covers
 hit/death transitions, respawn rise/state 0, invulnerability timers, field
 effect rows, shot tracking/option-origin callbacks and death item bursts.
 The bomb/power-transition controller is now wired as well: bomb input consumes
-power, updates the power display and faith, spawns the bomb VM (including the
-special spell scripts), drifts/cancels enemy bullets and lasers around the
-expanding radius and contributes auxiliary bomb damage to enemies. The enemy
+power (ignored while stage dialogue is active), updates the power display and
+faith, spawns the bomb VM (including the special spell scripts), drifts/cancels
+enemy bullets and lasers around the expanding radius and contributes auxiliary
+bomb damage to enemies. The enemy
 laser manager is live too: ECL line/timed laser creation and control opcodes,
 the 18-command straight-laser program, timed wait/grow/hold/shrink phases,
 player contact/graze checks, pattern cancellation with beam splitting, item
@@ -80,8 +81,12 @@ stage fade-out spawning and ECL screen-effect shake events. Power-max overflow a
 layer-15 notice VMs (scripts 0x49/0x4b), replacing the previous notice.
 Dialogue visibility gates the spell countdown and HUD boss gauge the same way as the
 original (the gauge VM/values clear and the boss marker keeps updating), and
-also suppresses player hits, firing, rank gain and type-3 shots as in the
-original Player gates. Active enemies gate focus movement/options, and replay
+also suppresses player hits, firing, rank gain, type-3 shots and bomb input as
+in the original Player gates; ECL dialog-start waits synchronously so the boss
+spawns only after the pre-battle conversation closes. The `front.anm` frame,
+sidebar and HUD draw through the full-screen UI viewport (layers 15/16/19)
+without the playfield scissor, and the menu/HUD anchor decoding for ANM
+`OP_RENDER_STATE` uses both u16 words of its payload. Active enemies gate focus movement/options, and replay
 playback suppresses death caution hints. The boss gauge
 and boss-position marker are live as well: target/displayed life bar
 smoothing, gauge marker colors from ECL, segment VMs, player-position hide
