@@ -23,7 +23,7 @@ fn main() -> anyhow::Result<()> {
         println!("  sub {i}: {name} @ {instr:#x}");
         if args.get(1).is_none_or(|filter| filter == &name) {
             let mut off = *instr;
-            for _ in 0..64 {
+            for _ in 0..100000 {
                 let Some(ins) = Instruction::read(&file.raw, off) else {
                     break;
                 };
@@ -44,7 +44,7 @@ fn main() -> anyhow::Result<()> {
                     ins.size,
                     args.join(", ")
                 );
-                if ins.opcode <= 1 || ins.size < 0x10 {
+                if ins.opcode == 1 || ins.size < 0x10 {
                     break;
                 }
                 off = ins.next_offset();
