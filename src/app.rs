@@ -3050,6 +3050,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn game_title_uses_exact_visible_convention() {
+        assert_eq!(
+            WINDOW_TITLE,
+            "東方風神録\u{3000}\u{FF5E} Mountain of Faith."
+        );
+        let chars: Vec<char> = WINDOW_TITLE.chars().collect();
+        assert_eq!(chars[5], '\u{3000}');
+        assert_eq!(chars[6], '\u{FF5E}');
+        assert_eq!(chars[7], ' ');
+        assert!(WINDOW_TITLE.ends_with("Faith."));
+        assert_eq!(title(), WINDOW_TITLE);
+    }
+
+    #[test]
     fn gui_score_add_divides_by_ten_and_clamps() {
         let mut state = crate::core::game_state::GameScoreState::default();
         add_gui_score(&mut state, 12345);
