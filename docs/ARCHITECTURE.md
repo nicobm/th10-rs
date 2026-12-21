@@ -68,9 +68,11 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
    the `front.anm` frame/sidebar and HUD VMs are not clipped to the playfield.
    Without title assets the app falls back to a diagnostic text frame — and
    `Gfx::render` renders it into a 640×480 `Rgba8Unorm` frame texture, then
-   aspect-fits that texture onto the Vulkan swapchain. Texture samplers use
-   repeat addressing to match D3D9's default wrap state for scrolling stage
-   textures.
+   aspect-fits that texture onto the Vulkan swapchain. Tiled/scrolling stage
+   quads whose UVs extend outside [0,1] use repeat addressing to match D3D9's
+   wrap state, while sprites whose UVs stay inside [0,1] use clamp-to-edge
+   samplers so linear filtering cannot bleed the opposite texture border into
+   an edge (the stray pixel bar above dialogue portraits).
 4. `TH10_SHOT=<frame>` reads back the frame texture to `/tmp/th10_shot.png`
    (optionally resized to `TH10_SHOT_SIZE=WxH`) and exits.
 

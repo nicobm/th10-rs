@@ -52,6 +52,8 @@ struct GpuTex {
     data: Arc<[u8]>,
     linear: wgpu::BindGroup,
     point: wgpu::BindGroup,
+    linear_clamp: wgpu::BindGroup,
+    point_clamp: wgpu::BindGroup,
     _tex: wgpu::Texture,
 }
 
@@ -67,6 +69,16 @@ enum BindRef {
     Temp(usize),
 }
 
+struct DrawCall {
+    add: bool,
+    bind: BindRef,
+    point: bool,
+    wrap: bool,
+    start: u32,
+    count: u32,
+    scissor: Option<Rect>,
+}
+
 pub struct Gfx {
     instance: wgpu::Instance,
     surface: Option<wgpu::Surface<'static>>,
@@ -80,7 +92,19 @@ pub struct Gfx {
     frame_bind: wgpu::BindGroup,
     linear_sampler: wgpu::Sampler,
     point_sampler: wgpu::Sampler,
+    linear_clamp_sampler: wgpu::Sampler,
+    point_clamp_sampler: wgpu::Sampler,
     gpu_textures: Vec<Option<GpuTex>>,
+}
+
+/// Select Repeat only when a quad actually samples outside the base texture
+/// range (tiled backgrounds / UV scrolling); ordinary sprites clamp so linear
+/// filtering cannot bleed the opposite texture border into an edge.
+fn quad_needs_wrap(vertices: &[Vertex; 4]) -> bool {
+    const EPS: f32 = 1.0e-4;
+    vertices.iter().any(|v| {
+        v.uv[0] < -EPS || v.uv[0] > 1.0 + EPS || v.uv[1] < -EPS || v.uv[1] > 1.0 + EPS
+    })
 }
 
 fn extent(w: u32, h: u32) -> wgpu::Extent3d {
@@ -189,6 +213,24 @@ impl Gfx {
         let point_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,
             address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        // Sprites whose UVs stay inside [0,1] must clamp at texture borders:
+        // with linear filtering + Repeat, the first/last row bleeds across
+        // the opposite edge (visible as a one-pixel bar above dialogue
+        // portraits). Tiled/scrolling quads with UVs beyond [0,1] keep Repeat.
+        let linear_clamp_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let point_clamp_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
@@ -329,7 +371,7 @@ impl Gfx {
             multiview_mask: None,
             cache: None,
         });
-        let frame_bind = make_bind(&device, &blit_layout, &frame_view, &linear_sampler);
+        let frame_bind = make_bind(&device, &blit_layout, &frame_view, &linear_clamp_sampler);
         let white_tex = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
@@ -348,12 +390,18 @@ impl Gfx {
         let white_view = white_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let white_linear = make_bind(&device, &layout, &white_view, &linear_sampler);
         let white_point = make_bind(&device, &layout, &white_view, &point_sampler);
+        let white_linear_clamp =
+            make_bind(&device, &layout, &white_view, &linear_clamp_sampler);
+        let white_point_clamp =
+            make_bind(&device, &layout, &white_view, &point_clamp_sampler);
         let white = GpuTex {
             width: 1,
             height: 1,
             data: Arc::from([255u8, 255, 255, 255]),
             linear: white_linear,
             point: white_point,
+            linear_clamp: white_linear_clamp,
+            point_clamp: white_point_clamp,
             _tex: white_tex,
         };
 
@@ -375,6 +423,8 @@ impl Gfx {
             frame_bind,
             linear_sampler,
             point_sampler,
+            linear_clamp_sampler,
+            point_clamp_sampler,
             gpu_textures: vec![Some(white)],
         })
     }
@@ -420,12 +470,26 @@ impl Gfx {
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
             let linear = make_bind(&self.device, &self.pipelines.layout, &view, &self.linear_sampler);
             let point = make_bind(&self.device, &self.pipelines.layout, &view, &self.point_sampler);
+            let linear_clamp = make_bind(
+                &self.device,
+                &self.pipelines.layout,
+                &view,
+                &self.linear_clamp_sampler,
+            );
+            let point_clamp = make_bind(
+                &self.device,
+                &self.pipelines.layout,
+                &view,
+                &self.point_clamp_sampler,
+            );
             self.gpu_textures[i] = Some(GpuTex {
                 width: data.width,
                 height: data.height,
                 data: data.rgba.clone(),
                 linear,
                 point,
+                linear_clamp,
+                point_clamp,
                 _tex: tex,
             });
         }
@@ -537,7 +601,7 @@ impl Renderer for Gfx {
         self.sync_textures(rec);
         let mut verts: Vec<Vertex> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
-        let mut calls: Vec<(bool, BindRef, bool, u32, u32, Option<Rect>)> = Vec::new();
+        let mut calls: Vec<DrawCall> = Vec::new();
         let mut scissor: Option<Rect> = None;
         let mut temp_texs: Vec<wgpu::Texture> = Vec::new();
         let mut temp_binds: Vec<wgpu::BindGroup> = Vec::new();
@@ -557,7 +621,15 @@ impl Renderer for Gfx {
                     let start = indices.len() as u32;
                     verts.extend(v);
                     indices.extend(quad_indices(base));
-                    calls.push((false, BindRef::Gpu(0), false, start, 6, scissor));
+                    calls.push(DrawCall {
+                        add: false,
+                        bind: BindRef::Gpu(0),
+                        point: false,
+                        wrap: false,
+                        start,
+                        count: 6,
+                        scissor,
+                    });
                 }
                 DrawCmd::Quad {
                     texture,
@@ -574,7 +646,16 @@ impl Renderer for Gfx {
                     verts.extend_from_slice(vertices);
                     indices.extend(quad_indices(base));
                     let add = *blend == Blend::Add;
-                    calls.push((add, BindRef::Gpu(tex), *point_filter, start, 6, scissor));
+                    let wrap = quad_needs_wrap(vertices);
+                    calls.push(DrawCall {
+                        add,
+                        bind: BindRef::Gpu(tex),
+                        point: *point_filter,
+                        wrap,
+                        start,
+                        count: 6,
+                        scissor,
+                    });
                 }
                 DrawCmd::Text {
                     x,
@@ -609,7 +690,7 @@ impl Renderer for Gfx {
                         &self.device,
                         &self.pipelines.layout,
                         &view,
-                        &self.linear_sampler,
+                        &self.linear_clamp_sampler,
                     );
                     let wf = w as f32;
                     let hf = h as f32;
@@ -625,7 +706,15 @@ impl Renderer for Gfx {
                     indices.extend(quad_indices(base));
                     temp_texs.push(tex);
                     temp_binds.push(bind);
-                    calls.push((false, BindRef::Temp(temp_binds.len() - 1), false, start, 6, scissor));
+                    calls.push(DrawCall {
+                        add: false,
+                        bind: BindRef::Temp(temp_binds.len() - 1),
+                        point: false,
+                        wrap: false,
+                        start,
+                        count: 6,
+                        scissor,
+                    });
                 }
                 DrawCmd::Scissor(rect) => {
                     scissor = *rect;
@@ -684,8 +773,8 @@ impl Renderer for Gfx {
             if let (Some(vb), Some(ib)) = (&vb, &ib) {
                 pass.set_vertex_buffer(0, vb.slice(..));
                 pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                for (add, bind, point, start, count, scissor) in calls {
-                    if let Some(rect) = scissor {
+                for call in calls {
+                    if let Some(rect) = call.scissor {
                         let x = rect.x.max(0.0) as u32;
                         let y = rect.y.max(0.0) as u32;
                         let w = (rect.x + rect.w).clamp(0.0, 640.0) as u32;
@@ -694,24 +783,26 @@ impl Renderer for Gfx {
                     } else {
                         pass.set_scissor_rect(0, 0, 640, 480);
                     }
-                    pass.set_pipeline(if add {
+                    pass.set_pipeline(if call.add {
                         &self.pipelines.add
                     } else {
                         &self.pipelines.alpha
                     });
-                    match bind {
+                    match call.bind {
                         BindRef::Gpu(i) => {
                             if let Some(Some(t)) = self.gpu_textures.get(i) {
-                                pass.set_bind_group(
-                                    0,
-                                    if point { &t.point } else { &t.linear },
-                                    &[],
-                                );
+                                let bind = match (call.point, call.wrap) {
+                                    (true, true) => &t.point,
+                                    (true, false) => &t.point_clamp,
+                                    (false, true) => &t.linear,
+                                    (false, false) => &t.linear_clamp,
+                                };
+                                pass.set_bind_group(0, bind, &[]);
                             }
                         }
                         BindRef::Temp(i) => pass.set_bind_group(0, &temp_binds[i], &[]),
                     }
-                    pass.draw_indexed(start..start + count, 0, 0..1);
+                    pass.draw_indexed(call.start..call.start + call.count, 0, 0..1);
                 }
             }
         }
@@ -720,5 +811,27 @@ impl Renderer for Gfx {
         drop(temp_binds);
         self.blit_to_surface();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quad(uv0: [f32; 2], uv1: [f32; 2]) -> [Vertex; 4] {
+        [
+            Vertex::screen(0.0, 0.0, 0.0, uv0[0], uv0[1], [0; 4]),
+            Vertex::screen(1.0, 0.0, 0.0, uv1[0], uv0[1], [0; 4]),
+            Vertex::screen(0.0, 1.0, 0.0, uv0[0], uv1[1], [0; 4]),
+            Vertex::screen(1.0, 1.0, 0.0, uv1[0], uv1[1], [0; 4]),
+        ]
+    }
+
+    #[test]
+    fn sprite_uvs_clamp_but_tiled_uvs_wrap() {
+        assert!(!quad_needs_wrap(&quad([0.0, 0.0], [1.0, 1.0])));
+        assert!(!quad_needs_wrap(&quad([0.25, 0.5], [0.75, 0.9])));
+        assert!(quad_needs_wrap(&quad([0.0, 0.0], [1.996, 0.996])));
+        assert!(quad_needs_wrap(&quad([-0.1, 0.0], [0.9, 1.0])));
     }
 }
