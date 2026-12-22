@@ -181,13 +181,25 @@ impl Recorder {
 
     /// Screen-space rectangle in pixel coordinates; color BGRA.
     pub fn draw_rect(&mut self, rect: Rect, color: [u8; 4], blend: Blend) {
+        self.draw_rect_gradient(rect, [color; 4], blend);
+    }
+
+    /// Screen-space untextured rectangle with per-corner BGRA colours in
+    /// top-left, top-right, bottom-left, bottom-right order
+    /// (`AnmFloatRectView::DrawGradient` / `DrawColoredRectangle`).
+    pub fn draw_rect_gradient(
+        &mut self,
+        rect: Rect,
+        colors: [[u8; 4]; 4],
+        blend: Blend,
+    ) {
         let (x0, y0) = (rect.x, rect.y);
         let (x1, y1) = (rect.x + rect.w, rect.y + rect.h);
         let v = [
-            Vertex::screen(x0, y0, 0.0, 0.0, 0.0, color),
-            Vertex::screen(x1, y0, 0.0, 1.0, 0.0, color),
-            Vertex::screen(x0, y1, 0.0, 0.0, 1.0, color),
-            Vertex::screen(x1, y1, 0.0, 1.0, 1.0, color),
+            Vertex::screen(x0, y0, 0.0, 0.0, 0.0, colors[0]),
+            Vertex::screen(x1, y0, 0.0, 1.0, 0.0, colors[1]),
+            Vertex::screen(x0, y1, 0.0, 0.0, 1.0, colors[2]),
+            Vertex::screen(x1, y1, 0.0, 1.0, 1.0, colors[3]),
         ];
         self.draw_quad(None, v, blend, false);
     }

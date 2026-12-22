@@ -127,3 +127,124 @@ pub fn log_path() -> Option<std::path::PathBuf> {
     let s = state();
     s.dir.as_ref().map(|d| d.join(LOG_FILE))
 }
+
+/// In-memory error accumulator corresponding to TH10's `GameErrorContext`
+/// (`GameErrorContext.cpp`). The original uses an 0x2000-byte buffer with
+/// an 0x1fff-byte append boundary and writes `log.txt` when flushed.
+#[derive(Clone, Debug, Default)]
+pub struct GameErrorContext {
+    buffer: Vec<u8>,
+    fatal: bool,
+}
+
+impl GameErrorContext {
+    pub const BUFFER_LIMIT: usize = 0x1fff;
+    pub const FATAL_TMP_LIMIT: usize = 0x200;
+    const FLUSH_SEPARATOR: &'static str = "---------------------------------------------------------- \r\n";
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_fatal(&self) -> bool {
+        self.fatal
+    }
+
+    pub fn buffer_bytes(&self) -> &[u8] {
+        &self.buffer
+    }
+
+    pub fn reset_buffer(&mut self) {
+        self.buffer.clear();
+    }
+
+    fn append(&mut self, bytes: &[u8]) {
+        if self.buffer.len() + bytes.len() < Self::BUFFER_LIMIT {
+            self.buffer.extend_from_slice(bytes);
+        }
+    }
+
+    /// `GameErrorContext::Log` (0x?): append when the complete message still
+    /// fits strictly below the 0x1fff-byte boundary; return the format text.
+    pub fn log<'a>(&mut self, message: &'a str) -> &'a str {
+        self.append(message.as_bytes());
+        message
+    }
+
+    /// `GameErrorContext::Fatal`: truncate through the original 0x200-byte
+    /// temporary, append under the shared boundary, and latch the fatal bit.
+    pub fn fatal<'a>(&mut self, message: &'a str) -> &'a str {
+        let bytes = message.as_bytes();
+        let len = bytes.len().min(Self::FATAL_TMP_LIMIT - 1);
+        self.append(&bytes[..len]);
+        self.fatal = true;
+        message
+    }
+
+    /// `GameErrorContext::Flush`: append the separator through `Log`, then
+    /// return the complete accumulated byte stream when it is non-empty.
+    pub fn flush(&mut self) -> Option<Vec<u8>> {
+        if self.buffer.is_empty() {
+            return None;
+        }
+        self.log(Self::FLUSH_SEPARATOR);
+        Some(self.buffer.clone())
+    }
+
+    /// Writes the flushed buffer to `path` when non-empty.
+    pub fn flush_to(&mut self, path: &std::path::Path) -> std::io::Result<bool> {
+        let Some(bytes) = self.flush() else {
+            return Ok(false);
+        };
+        std::fs::write(path, bytes)?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_error_context_appends_up_to_original_boundary() {
+        let mut context = GameErrorContext::new();
+        let first = "a".repeat(GameErrorContext::BUFFER_LIMIT - 1);
+        assert_eq!(context.log(&first), first);
+        assert_eq!(context.buffer_bytes().len(), GameErrorContext::BUFFER_LIMIT - 1);
+        // One more byte would reach 0x1fff (the NUL slot), so it is dropped.
+        context.log("b");
+        assert_eq!(context.buffer_bytes().len(), GameErrorContext::BUFFER_LIMIT - 1);
+        context.reset_buffer();
+        assert!(context.buffer_bytes().is_empty());
+    }
+
+    #[test]
+    fn game_error_fatal_truncates_temporary_and_flush_writes_separator() {
+        let mut context = GameErrorContext::new();
+        let long = "x".repeat(GameErrorContext::FATAL_TMP_LIMIT + 40);
+        assert_eq!(context.fatal(&long), long);
+        assert!(context.is_fatal());
+        assert_eq!(context.buffer_bytes().len(), GameErrorContext::FATAL_TMP_LIMIT - 1);
+
+        let mut flushed = context.flush().unwrap();
+        let separator = GameErrorContext::FLUSH_SEPARATOR.as_bytes();
+        assert!(flushed.ends_with(separator));
+        assert!(flushed.starts_with(&vec![b'x'; GameErrorContext::FATAL_TMP_LIMIT - 1]));
+        // Flush does not clear the buffer, matching the original.
+        flushed = context.flush().unwrap();
+        assert!(flushed.len() > GameErrorContext::FATAL_TMP_LIMIT - 1);
+
+        let mut empty = GameErrorContext::new();
+        assert!(empty.flush().is_none());
+        let path = std::env::temp_dir().join(format!(
+            "th10-game-error-context-{}.txt",
+            std::process::id()
+        ));
+        assert!(!empty.flush_to(&path).unwrap());
+        assert!(!path.exists());
+        assert!(context.flush_to(&path).unwrap());
+        let written = std::fs::read(&path).unwrap();
+        assert_eq!(written, context.buffer_bytes());
+        let _ = std::fs::remove_file(path);
+    }
+}

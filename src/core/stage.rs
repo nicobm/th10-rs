@@ -11,7 +11,7 @@ use crate::core::types::{Float3, Matrix};
 use crate::formats::std::{
     Primitive, ScriptInstruction, StageData, StageHeader, StageObject, Vec3,
 };
-use crate::out::drawlist::{Rect, Recorder, TexId, Vertex};
+use crate::out::drawlist::{Rect, Recorder};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StageFog {
@@ -189,6 +189,29 @@ impl Default for StageCamera {
 }
 
 impl StageCamera {
+    /// `StageResetPublishedCameras` (0x4216F0): default for the secondary
+    /// full-screen 640x480 camera view.
+    pub fn secondary_default() -> Self {
+        Self {
+            position: Float3::new(0.0, 0.0, 1000.0),
+            direction: Float3::ZERO,
+            up: Float3::new(0.0, 1.0, 0.0),
+            value_048: 0.523_598_8,
+            viewport: Rect::new(0.0, 0.0, 640.0, 480.0),
+            viewport_min_z: 0.0,
+            viewport_max_z: 1.0,
+            value_0e4: 1,
+            rocking_offset: Float3::ZERO,
+            ..Self::default()
+        }
+    }
+
+    /// `StageResetPublishedCameras` (0x4216F0): resets both adjacent
+    /// published camera views and returns `(published, secondary)`.
+    pub fn reset_published_cameras() -> (Self, Self) {
+        (Self::default(), Self::secondary_default())
+    }
+
     /// `StageCameraStateView::ConfigureCamera`.
     pub fn configure(&mut self) {
         let eye = self.position.add(self.rocking_offset);
@@ -437,7 +460,9 @@ impl Stage {
     }
 
     pub fn reset_camera(&mut self) {
-        self.camera = StageCamera::default();
+        let (published, _secondary) = StageCamera::reset_published_cameras();
+        self.camera = published;
+        self.published_camera = published;
         self.camera.position = Float3::new(0.0, 0.0, -600.0);
         self.camera.direction = Float3::new(0.0, 300.0, 600.0);
         self.camera.up = Float3::new(0.0, 1.0, 0.0);
@@ -701,9 +726,66 @@ impl Stage {
         1
     }
 
-    fn bounds_culled(&self, position: Float3, camera: &StageCamera) -> bool {
-        let delta = position.sub(camera.position.add(camera.rocking_offset));
-        delta.length_squared() > self.cull_distance_squared
+    /// `StageObjectView::BoundsCulled` (0x403090): distance reject followed
+    /// by projecting all eight object bounds corners and checking the
+    /// playfield screen rectangle. The target leaves `minimumX` above
+    /// `maximumX` until a corner in front of the camera updates it.
+    pub fn bounds_culled(
+        object: &crate::formats::std::StageObject,
+        instance_position: Float3,
+        camera: &StageCamera,
+        cull_distance_squared: f32,
+    ) -> bool {
+        let object_position = Float3::new(
+            object.position.x,
+            object.position.y,
+            object.position.z,
+        );
+        let delta = object_position
+            .add(instance_position)
+            .sub(camera.position.add(camera.rocking_offset));
+        if delta.x * delta.x + delta.y * delta.y + delta.z * delta.z > cull_distance_squared {
+            return true;
+        }
+        let half = Float3::new(
+            object.extent.x * 0.5,
+            object.extent.y * 0.5,
+            object.extent.z * 0.5,
+        );
+        let corners = [
+            Float3::new(object_position.x + half.x, object_position.y + half.y, object_position.z + half.z),
+            Float3::new(object_position.x + half.x, object_position.y + half.y, object_position.z - half.z),
+            Float3::new(object_position.x + half.x, object_position.y - half.y, object_position.z + half.z),
+            Float3::new(object_position.x + half.x, object_position.y - half.y, object_position.z - half.z),
+            Float3::new(object_position.x - half.x, object_position.y + half.y, object_position.z + half.z),
+            Float3::new(object_position.x - half.x, object_position.y + half.y, object_position.z - half.z),
+            Float3::new(object_position.x - half.x, object_position.y - half.y, object_position.z + half.z),
+            Float3::new(object_position.x - half.x, object_position.y - half.y, object_position.z - half.z),
+        ];
+        let world = Matrix::translation(instance_position.x, instance_position.y, instance_position.z);
+        let mut minimum_x = 424.0f32;
+        let mut maximum_x = 24.0f32;
+        let mut minimum_y = 472.0f32;
+        let mut maximum_y = 8.0f32;
+        for corner in corners {
+            let projected = camera.project(corner, &world);
+            if projected.z >= 0.0 && projected.z <= 1.0 {
+                if projected.x < minimum_x {
+                    minimum_x = projected.x;
+                } else if projected.x > maximum_x {
+                    maximum_x = projected.x;
+                }
+                if projected.y < minimum_y {
+                    minimum_y = projected.y;
+                } else if projected.y > maximum_y {
+                    maximum_y = projected.y;
+                }
+            }
+        }
+        !(maximum_x >= 32.0
+            && minimum_x <= 416.0
+            && maximum_y >= 16.0
+            && minimum_y <= 464.0)
     }
 
     /// `StageDrawInstances` (0x403A30).
@@ -728,7 +810,12 @@ impl Stage {
                 continue;
             }
             let position = Float3::new(instance.position.x, instance.position.y, instance.position.z);
-            if self.bounds_culled(position, &self.published_camera) {
+            if Self::bounds_culled(
+                object,
+                position,
+                &self.published_camera,
+                self.cull_distance_squared,
+            ) {
                 culled += 1;
                 continue;
             }
@@ -839,5 +926,94 @@ pub fn object_extents(position: Vec3, extent: Vec3) -> ([Float3; 2], Float3) {
     )
 }
 
-#[allow(dead_code)]
-fn _vertex_placeholder(_: TexId, _: Vertex) {}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formats::std::Vec3;
+
+    fn test_object(position: [f32; 3], extent: [f32; 3]) -> crate::formats::std::StageObject {
+        crate::formats::std::StageObject {
+            id: 0,
+            layer: 0,
+            flags: 0,
+            position: Vec3 {
+                x: position[0],
+                y: position[1],
+                z: position[2],
+            },
+            extent: Vec3 {
+                x: extent[0],
+                y: extent[1],
+                z: extent[2],
+            },
+            primitives: Vec::new(),
+        }
+    }
+
+    fn configured_camera() -> StageCamera {
+        let mut camera = StageCamera::default();
+        camera.position = Float3::new(0.0, 0.0, -600.0);
+        camera.direction = Float3::new(0.0, 300.0, 600.0);
+        camera.up = Float3::new(0.0, 1.0, 0.0);
+        camera.configure();
+        camera
+    }
+
+    #[test]
+    fn published_and_secondary_camera_defaults_match_original() {
+        let (published, secondary) = StageCamera::reset_published_cameras();
+        assert_eq!(published.position, Float3::new(0.0, 0.0, 1000.0));
+        assert_eq!(published.direction, Float3::ZERO);
+        assert_eq!(published.up, Float3::new(0.0, 1.0, 0.0));
+        assert_eq!(published.value_048, 0.523_598_8);
+        assert_eq!(published.viewport, Rect::new(32.0, 16.0, 384.0, 448.0));
+        assert_eq!(published.value_0e4, 0);
+        assert_eq!(secondary.position, Float3::new(0.0, 0.0, 1000.0));
+        assert_eq!(secondary.viewport, Rect::new(0.0, 0.0, 640.0, 480.0));
+        assert_eq!(secondary.value_0e4, 1);
+    }
+
+    #[test]
+    fn bounds_culling_projects_all_corners_and_rejects_far_or_offscreen_objects() {
+        let camera = configured_camera();
+        let visible = test_object([-32.0, 224.0, 0.0], [32.0, 32.0, 32.0]);
+        assert!(!Stage::bounds_culled(
+            &visible,
+            Float3::ZERO,
+            &camera,
+            9_610_000.0
+        ));
+        // Distance rejection happens before the projected-bounds pass.
+        let far = test_object([0.0, 0.0, 5000.0], [32.0, 32.0, 32.0]);
+        assert!(Stage::bounds_culled(
+            &far,
+            Float3::ZERO,
+            &camera,
+            9_610_000.0
+        ));
+        // Well inside the distance sphere but behind the camera / outside
+        // the projected playfield rectangle.
+        let behind = test_object([0.0, 0.0, -1200.0], [32.0, 32.0, 32.0]);
+        assert!(Stage::bounds_culled(
+            &behind,
+            Float3::ZERO,
+            &camera,
+            9_610_000.0
+        ));
+        // Instance translation participates in both the distance and world
+        // projection, matching the target's D3DXMatrixTranslation input.
+        let offscreen = test_object([4000.0, 224.0, 0.0], [32.0, 32.0, 32.0]);
+        assert!(Stage::bounds_culled(
+            &offscreen,
+            Float3::ZERO,
+            &camera,
+            9_610_000.0
+        ));
+        assert!(!Stage::bounds_culled(
+            &visible,
+            Float3::new(0.0, 0.0, 0.0),
+            &camera,
+            f32::MAX
+        ));
+    }
+}

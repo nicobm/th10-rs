@@ -64,8 +64,8 @@ reference checkout (only `matches.csv` joined with `function-origins.csv` and
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 745 / 751 (99.20%) | 274,313 / 276,152 (99.33%) |
-| Rust verified by module tests | 615 / 751 (81.89%) | 234,453 / 276,152 (84.90%) |
-| Rust ported (not unit-verified per module) | 110 / 751 (14.65%) | 32,756 / 276,152 (11.86%) |
+| Rust verified by module tests | 621 / 751 (82.69%) | 236,383 / 276,152 (85.60%) |
+| Rust ported (not unit-verified per module) | 104 / 751 (13.85%) | 30,826 / 276,152 (11.16%) |
 | Rust partial / approximate | 20 / 751 (2.66%) | 7,104 / 276,152 (2.57%) |
 | Excluded (debug-only C++ code) | 6 / 751 (0.80%) | 1,839 / 276,152 (0.67%) |
 
@@ -85,7 +85,7 @@ reference checkout (only `matches.csv` joined with `function-origins.csv` and
 | `Hint` | `src/core/hint.rs` | verified | 15 | 7,179 | Hint file loading, automatic entries, display and export |
 | `EnemyLaser` | `src/core/laser.rs` | verified | 17 | 6,665 | Laser pool, types 0/1, pattern cancel, contact and draw |
 | `Sound` | `src/core/sound.rs`<br>`src/audio/audio.rs` | verified | 20 | 6,483 | Sound queues, BGM commands, fades and SE/BGM playback |
-| `StageScript` | `src/core/stage.rs`<br>`src/formats/std.rs`<br>`src/app.rs` | ported | 11 | 6,299 | Stage script VM, camera/fog, object scripts and stage draw |
+| `StageScript` | `src/core/stage.rs`<br>`src/formats/std.rs`<br>`src/app.rs` | ported | 11 | 6,299 | Stage script VM, camera/fog interpolation, exact 8-corner bounds culling; D3D fog render-state calls not modeled |
 | `ItemManager` | `src/core/item.rs` | verified | 15 | 4,443 | Item spawn, gravity, attraction, pickup, power conversion and draw |
 | `GameManager` | `src/core/game_manager.rs`<br>`src/core/game_state.rs` | verified | 12 | 4,358 | Stage timer/flags and new-session score/rank reset |
 | `ZWave` | `src/audio/audio.rs` | ported | 20 | 4,186 | ZWAV decoding/streaming replaced by the pure-Rust mixer |
@@ -93,7 +93,7 @@ reference checkout (only `matches.csv` joined with `function-origins.csv` and
 | `Ending` | `src/core/ending.rs` | verified | 10 | 3,889 | Ending script VM, text rows and animation banks |
 | `ScriptViewer` | `src/app.rs`<br>`src/core/popup.rs`<br>`src/core/bomb.rs` | ported | 13 | 3,847 | Game loop wiring, popups, bomb views and stage lifecycle glue |
 | `Stage` | `src/core/stage.rs`<br>`src/formats/std.rs` | ported | 8 | 3,841 | Stage file lifecycle, objects, instances and early/late draw |
-| `TextRenderer` | `src/render/text.rs` | partial | 9 | 3,696 | Text is rasterized through ab_glyph as VM overlays instead of the original texture glyph pipeline |
+| `TextRenderer` | `src/render/text.rs` | partial | 9 | 3,696 | CPU fill/invert-alpha/alpha-bleed/blend buffer paths translated and tested; glyph rasterization still uses ab_glyph instead of GDI MS Gothic |
 | `Midi` | `src/audio/audio.rs` | partial | 11 | 3,408 | WAV/BGM playback exists through oxisound; original MIDI synth path is not reproduced |
 | `Input` | `src/core/input.rs`<br>`src/joystick.rs`<br>`src/platform/padmap.rs` | verified | 12 | 3,032 | Keyboard, gamepad mapping, repeat timing and scripted debug input |
 | `AsciiManager` | `src/core/ascii.rs` | verified | 16 | 3,020 | ASCII/string queues, glyph bank selection and drawing |
@@ -107,10 +107,10 @@ reference checkout (only `matches.csv` joined with `function-origins.csv` and
 | `GameUnassigned` | `src/core/transition.rs` | verified | 5 | 1,250 | Transition effect callbacks assigned outside a named module |
 | `TransitionEffect` | `src/core/transition.rs` | verified | 9 | 1,110 | Fade, dim, pulse and shake transition effects |
 | `Bomb` | `src/core/bomb.rs` | verified | 6 | 1,050 | Bomb state, auxiliary damage and power-transition cancellation |
-| `Anm` | `src/core/anm.rs` | ported | 2 | 984 | Colored rectangle and gradient helpers mapped onto recorder primitives |
+| `Anm` | `src/core/anm.rs`<br>`src/out/drawlist.rs` | verified | 2 | 984 | Colored rectangle and per-corner gradient quads translated to Recorder primitives |
 | `GameUi` | `src/core/ui_interrupts.rs` | verified | 2 | 537 | VM interrupt publication, child propagation and transition state |
-| `GameErrorContext` | `src/crashlog.rs` | ported | 3 | 481 | Error logging routed through crash/log reporting rather than the original in-game context |
-| `StageCamera` | `src/core/stage.rs` | ported | 1 | 465 | Stage camera reset/default projection state |
+| `GameErrorContext` | `src/crashlog.rs` | verified | 3 | 481 | 0x1fff error buffer Log/Fatal/Flush semantics and truncation; platform log sink stays in crashlog |
+| `StageCamera` | `src/core/stage.rs` | verified | 1 | 465 | Published 384x448 playfield and secondary 640x480 camera reset defaults |
 | `GameScore` | `src/core/game_state.rs` | verified | 3 | 400 | Score, faith, power, lives and rank state rules |
 | `MainStartup` | `src/startup.rs` | ported | 2 | 360 | Startup version/runtime initialization |
 | `RandomMath` | `src/core/rng.rs` | verified | 4 | 341 | Deterministic TH10 RNG state, 16/32-bit and float draws |

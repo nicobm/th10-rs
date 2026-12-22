@@ -11,7 +11,7 @@ BulletManager	src/core/bullet.rs	verified	Bullet pool, spawn patterns, transform
 Hint	src/core/hint.rs	verified	Hint file loading, automatic entries, display and export
 EnemyLaser	src/core/laser.rs	verified	Laser pool, types 0/1, pattern cancel, contact and draw
 Sound	src/core/sound.rs;src/audio/audio.rs	verified	Sound queues, BGM commands, fades and SE/BGM playback
-StageScript	src/core/stage.rs;src/formats/std.rs;src/app.rs	ported	Stage script VM, camera/fog, object scripts and stage draw
+StageScript	src/core/stage.rs;src/formats/std.rs;src/app.rs	ported	Stage script VM, camera/fog interpolation, exact 8-corner bounds culling; D3D fog render-state calls not modeled
 ItemManager	src/core/item.rs	verified	Item spawn, gravity, attraction, pickup, power conversion and draw
 GameManager	src/core/game_manager.rs;src/core/game_state.rs	verified	Stage timer/flags and new-session score/rank reset
 ZWave	src/audio/audio.rs	ported	ZWAV decoding/streaming replaced by the pure-Rust mixer
@@ -19,7 +19,7 @@ Replay	src/core/replay_runtime.rs;src/formats/replay.rs	verified	Replay recordin
 Ending	src/core/ending.rs	verified	Ending script VM, text rows and animation banks
 ScriptViewer	src/app.rs;src/core/popup.rs;src/core/bomb.rs	ported	Game loop wiring, popups, bomb views and stage lifecycle glue
 Stage	src/core/stage.rs;src/formats/std.rs	ported	Stage file lifecycle, objects, instances and early/late draw
-TextRenderer	src/render/text.rs	partial	Text is rasterized through ab_glyph as VM overlays instead of the original texture glyph pipeline
+TextRenderer	src/render/text.rs	partial	CPU fill/invert-alpha/alpha-bleed/blend buffer paths translated and tested; glyph rasterization still uses ab_glyph instead of GDI MS Gothic
 Midi	src/audio/audio.rs	partial	WAV/BGM playback exists through oxisound; original MIDI synth path is not reproduced
 Input	src/core/input.rs;src/joystick.rs;src/platform/padmap.rs	verified	Keyboard, gamepad mapping, repeat timing and scripted debug input
 AsciiManager	src/core/ascii.rs	verified	ASCII/string queues, glyph bank selection and drawing
@@ -33,10 +33,10 @@ Chain	src/core/chain.rs	verified	Priority update/draw chains and callback dispat
 GameUnassigned	src/core/transition.rs	verified	Transition effect callbacks assigned outside a named module
 TransitionEffect	src/core/transition.rs	verified	Fade, dim, pulse and shake transition effects
 Bomb	src/core/bomb.rs	verified	Bomb state, auxiliary damage and power-transition cancellation
-Anm	src/core/anm.rs	ported	Colored rectangle and gradient helpers mapped onto recorder primitives
+Anm	src/core/anm.rs;src/out/drawlist.rs	verified	Colored rectangle and per-corner gradient quads translated to Recorder primitives
 GameUi	src/core/ui_interrupts.rs	verified	VM interrupt publication, child propagation and transition state
-GameErrorContext	src/crashlog.rs	ported	Error logging routed through crash/log reporting rather than the original in-game context
-StageCamera	src/core/stage.rs	ported	Stage camera reset/default projection state
+GameErrorContext	src/crashlog.rs	verified	0x1fff error buffer Log/Fatal/Flush semantics and truncation; platform log sink stays in crashlog
+StageCamera	src/core/stage.rs	verified	Published 384x448 playfield and secondary 640x480 camera reset defaults
 GameScore	src/core/game_state.rs	verified	Score, faith, power, lives and rank state rules
 MainStartup	src/startup.rs	ported	Startup version/runtime initialization
 RandomMath	src/core/rng.rs	verified	Deterministic TH10 RNG state, 16/32-bit and float draws

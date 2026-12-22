@@ -32,6 +32,37 @@ use crate::formats::anm::{
 use crate::out::drawlist::{Blend, Recorder, TexId, Vertex};
 use crate::core::types::FloatRect;
 
+/// `DrawColoredRectangle` (0x43BDA0): untextured screen-space rectangle with
+/// one diffuse colour and inverse-source-alpha destination blending.
+pub fn draw_colored_rectangle(rec: &mut Recorder, rect: FloatRect, color: u32) {
+    let bgra = Color::from_argb(color).to_bgra_bytes();
+    rec.draw_rect(
+        crate::out::drawlist::Rect::new(
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+        ),
+        bgra,
+        Blend::Alpha,
+    );
+}
+
+/// `AnmFloatRectView::DrawGradient` (0x43BFA0): four independent per-corner
+/// diffuse colours in top-left, top-right, bottom-left, bottom-right order.
+pub fn draw_gradient_rectangle(rec: &mut Recorder, rect: FloatRect, colors: [u32; 4]) {
+    rec.draw_rect_gradient(
+        crate::out::drawlist::Rect::new(
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+        ),
+        colors.map(|color| Color::from_argb(color).to_bgra_bytes()),
+        Blend::Alpha,
+    );
+}
+
 pub type LoadedId = usize;
 
 // Flags (AnmVmView::flags35C).
@@ -3627,4 +3658,55 @@ mod tests {
         // Unrelated texture pixels stay untouched.
         assert_eq!(&data.rgba[0..4], &[0, 0, 0, 0]);
     }
+    #[test]
+    fn anm_rectangle_helpers_emit_untextured_colored_quads() {
+        use crate::core::types::FloatRect;
+        use crate::out::drawlist::DrawCmd;
+
+        let rect = FloatRect {
+            left: 10.5,
+            top: 20.0,
+            right: 110.5,
+            bottom: 70.25,
+        };
+        let mut rec = Recorder::new();
+        draw_colored_rectangle(&mut rec, rect, 0x8033_cc99);
+        match &rec.cmds[0] {
+            DrawCmd::Quad {
+                texture: None,
+                vertices,
+                blend: Blend::Alpha,
+                point_filter: false,
+            } => {
+                for vertex in vertices {
+                    assert_eq!(vertex.color, [0x99, 0xcc, 0x33, 0x80]);
+                }
+                assert_eq!(vertices[0].pos[1], 1.0 - 20.0 / 240.0);
+                assert_eq!(vertices[3].pos[1], 1.0 - 70.25 / 240.0);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        rec.begin_frame();
+        draw_gradient_rectangle(
+            &mut rec,
+            rect,
+            [0xff00_0001, 0xff00_0100, 0xff01_0000, 0xff11_2233],
+        );
+        match &rec.cmds[0] {
+            DrawCmd::Quad {
+                texture: None,
+                vertices,
+                blend: Blend::Alpha,
+                ..
+            } => {
+                assert_eq!(vertices[0].color, [0x01, 0x00, 0x00, 0xff]);
+                assert_eq!(vertices[1].color, [0x00, 0x01, 0x00, 0xff]);
+                assert_eq!(vertices[2].color, [0x00, 0x00, 0x01, 0xff]);
+                assert_eq!(vertices[3].color, [0x33, 0x22, 0x11, 0xff]);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
 }
