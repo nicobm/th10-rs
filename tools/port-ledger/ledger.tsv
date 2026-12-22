@@ -14,7 +14,7 @@ Sound	src/core/sound.rs;src/audio/audio.rs	verified	Sound queues, BGM commands, 
 StageScript	src/core/stage.rs;src/formats/std.rs;src/app.rs	verified	Stage script VM, camera/fog interpolation, object VM updates, exact 8-corner bounds culling, camera configure matrices and StageDrawInstances fog/camera-mode state; D3D device calls represented by core state
 ItemManager	src/core/item.rs	verified	Item spawn, gravity, attraction, pickup, power conversion and draw
 GameManager	src/core/game_manager.rs;src/core/game_state.rs	verified	Stage timer/flags and new-session score/rank reset
-ZWave	src/audio/audio.rs	ported	ZWAV decoding/streaming replaced by the pure-Rust mixer
+ZWave	src/audio/zwave.rs	verified	Pure-Rust wave-file memory/file read/reopen/reset, sound construction/fill/restore/play/volume/stop/pause/unpause/reset, streaming buffer notifications, CSoundManager factories and primary format state with safe DirectSound buffer model and tests
 Replay	src/core/replay_runtime.rs;src/formats/replay.rs	verified	Replay recording, playback, stage snapshots and .rpy serialization
 Ending	src/core/ending.rs	verified	Ending script VM, text rows and animation banks
 ScriptViewer	src/core/script_viewer.rs;src/core/popup.rs;src/app.rs;src/core/bomb.rs	verified	Debug script viewer state machine, cursors, manager lifecycle, debug enemy spawn/resume, ASCII rows/overlay VM; popup owner Initialize/GameCreateOwner42B660 with priority 15/35 tasks and digit VM; game loop wiring, popups and bomb views

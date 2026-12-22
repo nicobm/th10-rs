@@ -110,13 +110,13 @@ cargo llvm-cov --all-targets --summary-only
 
 | Metric | Covered | Required | Coverage |
 | :--- | ---: | ---: | ---: |
-| Golden format / pipeline checks | 26 | 26 | 100.00% |
-| Headless scenarios | 27 | 27 | 100.00% |
+| Golden format / pipeline checks | 27 | 27 | 100.00% |
+| Headless scenarios | 30 | 30 | 100.00% |
 | Live-asset scenarios | 0 | 14 | 0.00% |
-| All required scenarios | 27 | 41 | 65.85% |
+| All required scenarios | 30 | 44 | 68.18% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 264.
+Detected Rust `#[test]` functions: 270.
 
 ### Engineering guardrails
 
@@ -158,6 +158,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | Stage script camera fog and clear | stage | `test:src/core/stage.rs::stage_script_sets_camera_direction_fov_fog_and_clear_color` | covered | Stage opcodes updating camera/fog/clear color |
 | Stage early/late draw transition state | stage | `test:src/core/stage.rs::draw_early_late_transition_tint_clear_and_mix_state` | covered | Fog clear, tint/mix state, transition spawn and countdown |
 | Startup version archive lookup | startup | `test:src/startup.rs::startup_version_loads_archive_and_exact_version_name` | covered | th10.dat and th10_0100a.ver startup loader path |
+| ZWave streaming wave buffer model | audio | `test:src/audio/zwave.rs::streaming_factory_sets_notifications_and_handles_playback` | covered | DirectSound buffer notifications, streaming fill/silence/loop progress and reset |
 
 ### Required scenario coverage
 
@@ -190,6 +191,9 @@ Guardrails passing: 3 / 3 (100.00%).
 | sound_queue_and_fade_service | headless | `test:src/core/sound.rs::play_music_queues_conditional_release_and_load_slot` | covered | Sound command queue and conditional release/load |
 | transition_state_and_draw | headless | `test:src/core/transition.rs::shake_envelope_respects_flags_and_runs_three_phases` | covered | Transition update phases and shake publication |
 | debug_script_test_viewer | headless | `test:src/core/spt_test.rs::active_vm_runs_until_instruction_clears_then_retires` | covered | Debug SptTest cursor/VM lifecycle |
+| debug_script_viewer_state | headless | `test:src/core/script_viewer.rs::state_zero_enumerates_files_and_state_one_draw_rows` | covered | Debug ScriptViewer file enumeration, cursors and draw rows |
+| stage_transition_draw_state | headless | `test:src/core/stage.rs::draw_early_late_transition_tint_clear_and_mix_state` | covered | Stage early/late fog clear, tint/mix state and transition request/countdown |
+| direct_sound_streaming_playback | headless | `test:src/audio/zwave.rs::streaming_factory_sets_notifications_and_handles_playback` | covered | DirectSound buffer notifications, streaming fill and progress |
 | title_boot_render | live-assets | — | uncovered | Title frame rendering on Wayland/Vulkan with real assets not scripted |
 | main_menu_navigation | live-assets | — | uncovered | Real-asset main menu navigation not scripted |
 | options_and_key_config_live | live-assets | — | uncovered | Live options/key-config screens not scripted |

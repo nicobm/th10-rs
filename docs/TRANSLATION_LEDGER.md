@@ -69,8 +69,8 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
-| Rust verified by module tests | 682 / 751 (90.81%) | 257,516 / 276,152 (93.25%) |
-| Rust ported (not unit-verified per module) | 60 / 751 (7.99%) | 14,940 / 276,152 (5.41%) |
+| Rust verified by module tests | 702 / 751 (93.48%) | 261,702 / 276,152 (94.77%) |
+| Rust ported (not unit-verified per module) | 40 / 751 (5.33%) | 10,754 / 276,152 (3.89%) |
 | Rust partial / approximate | 9 / 751 (1.20%) | 3,696 / 276,152 (1.34%) |
 | Excluded (debug-only C++ code) | 0 / 751 (0.00%) | 0 / 276,152 (0.00%) |
 
@@ -93,7 +93,7 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | `StageScript` | `src/core/stage.rs`<br>`src/formats/std.rs`<br>`src/app.rs` | verified | 11 | 6,299 | Stage script VM, camera/fog interpolation, object VM updates, exact 8-corner bounds culling, camera configure matrices and StageDrawInstances fog/camera-mode state; D3D device calls represented by core state |
 | `ItemManager` | `src/core/item.rs` | verified | 15 | 4,443 | Item spawn, gravity, attraction, pickup, power conversion and draw |
 | `GameManager` | `src/core/game_manager.rs`<br>`src/core/game_state.rs` | verified | 12 | 4,358 | Stage timer/flags and new-session score/rank reset |
-| `ZWave` | `src/audio/audio.rs` | ported | 20 | 4,186 | ZWAV decoding/streaming replaced by the pure-Rust mixer |
+| `ZWave` | `src/audio/zwave.rs` | verified | 20 | 4,186 | Pure-Rust wave-file memory/file read/reopen/reset, sound construction/fill/restore/play/volume/stop/pause/unpause/reset, streaming buffer notifications, CSoundManager factories and primary format state with safe DirectSound buffer model and tests |
 | `Replay` | `src/core/replay_runtime.rs`<br>`src/formats/replay.rs` | verified | 10 | 4,012 | Replay recording, playback, stage snapshots and .rpy serialization |
 | `Ending` | `src/core/ending.rs` | verified | 10 | 3,889 | Ending script VM, text rows and animation banks |
 | `ScriptViewer` | `src/core/script_viewer.rs`<br>`src/core/popup.rs`<br>`src/app.rs`<br>`src/core/bomb.rs` | verified | 13 | 3,847 | Debug script viewer state machine, cursors, manager lifecycle, debug enemy spawn/resume, ASCII rows/overlay VM; popup owner Initialize/GameCreateOwner42B660 with priority 15/35 tasks and digit VM; game loop wiring, popups and bomb views |
