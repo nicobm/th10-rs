@@ -204,6 +204,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn se_log_enabled() -> bool {
+    std::env::var_os("TH10_SE_LOG").is_some()
+}
+
 fn db_gain(db: i32) -> f32 {
     if db <= -10000 {
         0.0
@@ -443,6 +447,7 @@ impl Audio {
             ]);
         }
         let loop_start = (track.intro_length as usize / 4).min(samples.len());
+        let sample_count = samples.len();
         let mut m = lock(&self.mixer);
         m.music = Some(Music {
             samples: Arc::new(samples),
@@ -451,6 +456,15 @@ impl Audio {
         });
         m.stopped = false;
         m.bgm_fade = None;
+        drop(m);
+        if se_log_enabled() {
+            log::info!(
+                "audio: BGM {} samples={} loop_start={}",
+                track.name,
+                sample_count,
+                loop_start
+            );
+        }
     }
 
     pub fn stop_bgm(&mut self) {
@@ -600,6 +614,11 @@ impl Audio {
         v.gain = [g * db_gain(-pan.max(0)), g * db_gain(pan.min(0))];
         v.pos = 0.0;
         v.playing = v.wave.is_some();
+        let started = v.playing;
+        drop(m);
+        if started && se_log_enabled() {
+            log::info!("audio: SE {id} pan={pan} volume={volume}");
+        }
     }
 
     pub fn set_bgm_volume(&mut self, percent: i32) {

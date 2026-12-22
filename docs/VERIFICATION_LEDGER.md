@@ -112,8 +112,8 @@ cargo llvm-cov --all-targets --summary-only
 | :--- | ---: | ---: | ---: |
 | Golden format / pipeline checks | 28 | 28 | 100.00% |
 | Headless scenarios | 31 | 31 | 100.00% |
-| Live-asset scenarios | 7 | 14 | 50.00% |
-| All required scenarios | 38 | 45 | 84.44% |
+| Live-asset scenarios | 14 | 14 | 100.00% |
+| All required scenarios | 45 | 45 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
 Detected Rust `#[test]` functions: 292.
@@ -201,13 +201,13 @@ Guardrails passing: 3 / 3 (100.00%).
 | options_and_key_config_live | live-assets | `example:tools/verify_gameplay.rs::options_and_key_config_live` | covered | Scripted options and key-config screens with non-blank and pairwise diff assertions |
 | difficulty_and_start_game_live | live-assets | `example:tools/verify_gameplay.rs::difficulty_and_start_game_live` | covered | Scripted difficulty, character and shot selection captures with diffs into stage 1 |
 | stage1_playfield_and_enemies | live-assets | `example:tools/verify_gameplay.rs::stage1_playfield_and_enemies` | covered | Scripted stage 1 start with movement/shooting and diff against start frame |
-| stage1_boss_dialogue_and_spellcard | live-assets | — | uncovered | Stage 1 boss dialogue and spell-card flow not scripted |
+| stage1_boss_dialogue_and_spellcard | live-assets | `example:tools/verify_gameplay.rs::stage1_boss_dialogue_and_spellcard` | covered | Scripted long Stage 1 run with TH10_INVULN harness flag reaches live boss dialogue and spell-card captures with diffs |
 | pause_and_retry_live | live-assets | `example:tools/verify_gameplay.rs::pause_and_retry_live` | covered | Scripted pause menu, resume confirmation and retry confirmation with diffs |
-| death_gameover_and_result_live | live-assets | — | uncovered | Live death, game-over and result flow not scripted |
-| score_entry_and_replay_save_live | live-assets | — | uncovered | Live score entry, name editing and replay save not scripted |
-| replay_playback_live | live-assets | — | uncovered | Live replay playback from saved/attract files not scripted |
-| stages2_to6_and_extra_live | live-assets | — | uncovered | Remaining stages and Extra flow not scripted |
-| ending_playback_live | live-assets | — | uncovered | Ending scripts/animation playback from real assets not scripted |
+| death_gameover_and_result_live | live-assets | `example:tools/verify_gameplay.rs::death_gameover_and_result_live` | covered | Scripted Stage 1 death through Game Over screen and result choice menu with diffs |
+| score_entry_and_replay_save_live | live-assets | `example:tools/verify_gameplay.rs::score_entry_and_replay_save_live` | covered | Scripted low-score Game Over into score entry, name editing and replay save; validates saved .rpy and diff |
+| replay_playback_live | live-assets | `example:tools/verify_gameplay.rs::replay_playback_live` | covered | Scripted replay menu selection and live .rpy playback launch into Stage 1 with capture diff and log check |
+| stages2_to6_and_extra_live | live-assets | `example:tools/verify_gameplay.rs::stages2_to6_and_extra_live` | covered | Replay-driven live playback loads/renders stages 2-6; unlocked-score Extra Start flow enters stage 7 with capture diffs and logs |
+| ending_playback_live | live-assets | `example:tools/verify_gameplay.rs::ending_playback_live` | covered | Direct harness launch plays live ending script/animation assets with start/later capture diffs; campaign clear trigger not scripted |
 | practice_and_music_room_live | live-assets | `example:tools/verify_gameplay.rs::practice_and_music_room_live` | covered | Scripted practice records and music room captures with non-blank and diff assertions |
-| live_audio_bgm_and_sfx | live-assets | — | uncovered | Live PulseAudio BGM and SE output not asserted |
+| live_audio_bgm_and_sfx | live-assets | `example:tools/verify_gameplay.rs::live_audio_bgm_and_sfx` | covered | Live oxisound-pulse output opens; title BGM sample data and menu confirm SE32 mixed on live stream (log assertions; no raw sink capture) |
 <!-- VERIFICATION-LEDGER:END -->

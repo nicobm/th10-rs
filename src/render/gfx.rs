@@ -103,6 +103,7 @@ pub struct Gfx {
     dump_at_frame: u64,
     exit_after_frames: Option<u64>,
     exit_requested: bool,
+    capture_needed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,7 +470,16 @@ impl Gfx {
             dump_at_frame,
             exit_after_frames,
             exit_requested: false,
+            capture_needed: false,
         })
+    }
+
+    /// When fast-forwarding, tell the renderer whether this logical frame
+    /// needs its GPU output because the app will read back the frame texture
+    /// (capture request, BMP snapshot, or `TH10_SHOT`). Ordinary fast frames
+    /// skip scene rendering and swapchain work entirely.
+    pub fn set_capture_needed(&mut self, needed: bool) {
+        self.capture_needed = needed;
     }
 
     pub fn exit_requested(&self) -> bool {
@@ -718,6 +728,12 @@ impl Renderer for Gfx {
             self.dump_at_frame,
             self.exit_after_frames,
         );
+        if action.fast_render && !action.should_dump && !self.capture_needed {
+            if action.exit_now {
+                self.exit_requested = true;
+            }
+            return Ok(());
+        }
         self.sync_textures(rec);
         let mut verts: Vec<Vertex> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();

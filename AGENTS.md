@@ -122,6 +122,12 @@ verification environment variables.
   processes and runs every case in a temporary sandbox with links/hardlinks to
   the real game assets so `th10.cfg`, `scoreth10.dat`, `th10.log`, snapshots and
   `replay/` writes never modify the user's assets folder.
+- Harness-only long-run/diagnostic flags: `TH10_INVULN=1` keeps the player's
+  hit highlight active so the scripted Stage 1 boss dialogue/spell-card capture
+  can reach those states; `TH10_SE_LOG=1` emits BGM/SE mix diagnostics used by
+  the live audio case; `TH10_VERIFY_ENDING=1` enters the real ending script and
+  animation loader directly for the ending playback capture. They change
+  nothing on the default game path.
 - `verify_gameplay` must keep producing real PNG captures and honest evidence
   (non-blank, color/diff assertions, valid saved files). Do not point
   `tools/verify-ledger/scenarios.tsv` at a case that does not exist or does not

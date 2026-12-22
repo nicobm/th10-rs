@@ -101,6 +101,14 @@ unchanged (visible fullscreen Wayland window and normal input):
   score, log and replay writes stay out of the assets directory. It decodes the
   resulting PNGs and asserts non-black coverage, luma, color count, inter-frame
   visual differences and saved-state validity before reporting pass/fail.
+- Long-run and diagnostic harness flags: `TH10_INVULN=1` keeps the player hit
+  timer active for the scripted Stage 1 boss dialogue/spell-card case, and
+  `TH10_SE_LOG=1` logs live BGM sample loads and SE voice triggers on the
+  opened `oxisound-pulse` stream, and `TH10_VERIFY_ENDING=1` enters the real
+  ending script/animation runtime directly for the ending capture case.
+  `verify_gameplay` also writes a valid saved `.rpy` to exercise replay
+  playback, uses replay playback to load stages 2-6, and uses an unlocked-score
+  sandbox fixture to start the live Extra stage 7.
 
 ## Textures and resources
 

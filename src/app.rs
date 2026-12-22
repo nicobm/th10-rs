@@ -95,6 +95,7 @@ struct Running {
     frame: u64,
     input_script: Option<(Vec<u16>, usize)>,
     script_keys: Vec<(u32, u32, u16)>,
+    invuln: bool,
     quit: bool,
     save_dir: Option<std::path::PathBuf>,
     pacer: Pacer,
@@ -927,6 +928,7 @@ impl Running {
         };
         let mut pacer = Pacer::new(settings_turbo);
         pacer.set_fast_frames(settings.fast_frames || settings.exit_after_frames.is_some());
+        let invuln = settings.invuln;
         let popups = PopupManager::new(ascii_loaded);
         let sound_queue = SoundQueue::new();
         let ascii_manager = AsciiManager::new(ascii_loaded);
@@ -942,7 +944,7 @@ impl Running {
 
         let mut frontend = FrontEndController::new();
         frontend.supervisor_flags = cfg.options;
-        Ok(Self {
+        let mut running = Self {
             gfx,
             source,
             settings,
@@ -957,6 +959,7 @@ impl Running {
             frame: 0,
             input_script,
             script_keys,
+            invuln,
             quit: false,
             save_dir,
             pacer,
@@ -982,7 +985,11 @@ impl Running {
             frontend,
             game_requested: None,
             game: None,
-        })
+        };
+        if crate::settings::env_bool("TH10_VERIFY_ENDING") {
+            running.start_ending();
+        }
+        Ok(running)
     }
 
     fn poll_input(&mut self) {
@@ -1514,6 +1521,7 @@ impl Running {
                 source,
                 replay,
                 fps_counter,
+                invuln,
                 ..
             } = self;
             let session = game.as_mut().expect("game session");
@@ -1544,6 +1552,9 @@ impl Running {
                 stage_clear_done,
                 ..
             } = session;
+            if *invuln {
+                player.highlight_timer.set_current(0x118);
+            }
             if result.state == 0
                 && let Some(replay) = replay.as_mut()
                 && replay.mode == ReplayMode::Playback
@@ -2496,6 +2507,10 @@ impl Running {
     fn draw(&mut self) {
         self.recorder.begin_frame();
         self.recorder.clear_color = [0, 0, 0, 255];
+        let capture_needed = self.settings.shot_frame.is_some()
+            || self.snapshot_requested
+            || self.anm.capture_surface_index >= 0;
+        self.gfx.set_capture_needed(capture_needed);
         if self.ending.is_some() {
             self.recorder.clear(crate::out::drawlist::Rect::FULL, [0, 0, 0, 255]);
             if let Some(ending) = self.ending.as_ref() {
