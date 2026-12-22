@@ -636,7 +636,7 @@ impl FrontEndController {
                 } else {
                     if self.front_end_flags & FRONT_END_FLAG_DEMO_TRANSITION == 0 {
                         host.queue_music_load("bgm/th10_02.wav", 0);
-                        host.queue_music_play(0, 0);
+                        Self::front_end_play_music(host, stats, 0, 0);
                     } else {
                         self.game_state.difficulty = self.saved_difficulty;
                     }
@@ -706,6 +706,23 @@ impl FrontEndController {
 
     fn queue_sound_command<H: FrontEndHost>(&self, host: &mut H, cmd: &str, op: i32, arg: i32) {
         host.queue_sound_command(cmd, op, arg);
+    }
+
+    /// `FrontEndPlayMusic` (0x420B10): queue playback on `slot` and publish
+    /// the profile music-seen byte `0x1d892 + track`. The original queues the
+    /// command before writing the profile byte; target callers include the
+    /// title/menu BGM (track 0), score-entry BGM (track 17), stage `musicIndex`
+    /// and dialogue event18 `value28` (the latter two are handled by app hosts).
+    fn front_end_play_music<H: FrontEndHost>(
+        host: &mut H,
+        stats: &mut Statistics,
+        slot: i32,
+        track: i32,
+    ) {
+        host.queue_music_play(slot, track);
+        if let Ok(index) = usize::try_from(track) {
+            stats.set_profile_byte(MUSIC_SEEN_OFFSET + index, 1);
+        }
     }
 
     /// `GameQueueScaledSoundCommand`: the fade-out argument follows the
@@ -2241,7 +2258,7 @@ impl FrontEndController {
                     self.cursor.pop();
                     host.destroy_active_replay();
                     host.queue_music_load("bgm/th10_02.wav", 0);
-                    host.queue_music_play(0, 0);
+                    Self::front_end_play_music(host, stats, 0, 0);
                     self.replay_files.fill(None);
                     self.replay_save_header = None;
                 }
@@ -3046,7 +3063,7 @@ impl FrontEndController {
                     }
                     self.set_screen(FrontEndScreen::MainMenuReturn);
                     host.queue_music_load("bgm/th10_02.wav", 0);
-                    host.queue_music_play(0, 0);
+                    Self::front_end_play_music(host, stats, 0, 0);
                     self.cursor.pop();
                 }
             }
@@ -3084,7 +3101,7 @@ impl FrontEndController {
             0 => {
                 self.cursor.count = 30;
                 host.queue_music_load("bgm/th10_17.wav", 0);
-                host.queue_music_play(0, 17);
+                Self::front_end_play_music(host, stats, 0, 17);
                 let existing = self.vm_ids.get(0x5e).copied().unwrap_or(0);
                 if existing == 0 || !host.vm_exists(existing) {
                     self.create_vm(0x5e, host);
@@ -3779,6 +3796,7 @@ mod tests {
         fe.update(&input, &mut stats, &mut cfg, &mut host);
         assert_eq!(host.music_loaded, vec!["bgm/th10_02.wav".to_owned()]);
         assert_eq!(host.music_played, vec![(0, 0)]);
+        assert_eq!(stats.profile_byte(MUSIC_SEEN_OFFSET), 1);
         assert_eq!(fe.screen, FrontEndScreen::MainMenu);
         assert_eq!(fe.screen_state, 1);
         assert!(fe.vm_ids[0x58] != 0);
@@ -4309,6 +4327,7 @@ mod tests {
         fe.update(&idle(), &mut stats, &mut cfg, &mut host);
         assert_eq!(fe.screen_state, 1);
         assert_eq!(fe.cursor.count, 30);
+        assert_eq!(stats.profile_byte(MUSIC_SEEN_OFFSET + 17), 1);
         assert_eq!(fe.cursor.current, 0);
         assert_eq!(fe.score_entry_unavailable, 0);
         let shot = 1 * 3 + 2;
