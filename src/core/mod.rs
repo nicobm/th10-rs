@@ -25,6 +25,7 @@ pub mod replay_runtime;
 pub mod result;
 pub mod rng;
 pub mod sound;
+pub mod spt_test;
 pub mod stage;
 pub mod supervisor;
 pub mod timer;

@@ -63,11 +63,11 @@ reference checkout (only `matches.csv` joined with `function-origins.csv` and
 | Measure | Functions | Authored C++ bytes |
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
-| Rust implementation present (verified + ported + partial) | 745 / 751 (99.20%) | 274,313 / 276,152 (99.33%) |
-| Rust verified by module tests | 621 / 751 (82.69%) | 236,383 / 276,152 (85.60%) |
+| Rust implementation present (verified + ported + partial) | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
+| Rust verified by module tests | 638 / 751 (84.95%) | 241,630 / 276,152 (87.50%) |
 | Rust ported (not unit-verified per module) | 104 / 751 (13.85%) | 30,826 / 276,152 (11.16%) |
-| Rust partial / approximate | 20 / 751 (2.66%) | 7,104 / 276,152 (2.57%) |
-| Excluded (debug-only C++ code) | 6 / 751 (0.80%) | 1,839 / 276,152 (0.67%) |
+| Rust partial / approximate | 9 / 751 (1.20%) | 3,696 / 276,152 (1.34%) |
+| Excluded (debug-only C++ code) | 0 / 751 (0.00%) | 0 / 276,152 (0.00%) |
 
 ### Per-module ledger
 
@@ -94,12 +94,12 @@ reference checkout (only `matches.csv` joined with `function-origins.csv` and
 | `ScriptViewer` | `src/app.rs`<br>`src/core/popup.rs`<br>`src/core/bomb.rs` | ported | 13 | 3,847 | Game loop wiring, popups, bomb views and stage lifecycle glue |
 | `Stage` | `src/core/stage.rs`<br>`src/formats/std.rs` | ported | 8 | 3,841 | Stage file lifecycle, objects, instances and early/late draw |
 | `TextRenderer` | `src/render/text.rs` | partial | 9 | 3,696 | CPU fill/invert-alpha/alpha-bleed/blend buffer paths translated and tested; glyph rasterization still uses ab_glyph instead of GDI MS Gothic |
-| `Midi` | `src/audio/audio.rs` | partial | 11 | 3,408 | WAV/BGM playback exists through oxisound; original MIDI synth path is not reproduced |
+| `Midi` | `src/audio/midi.rs` | verified | 11 | 3,408 | Pure-Rust SMF parser, track timing, running status, channels, fades, loop markers and event dispatch with tests; platform MM MIDI output replaced by MidiSink |
 | `Input` | `src/core/input.rs`<br>`src/joystick.rs`<br>`src/platform/padmap.rs` | verified | 12 | 3,032 | Keyboard, gamepad mapping, repeat timing and scripted debug input |
 | `AsciiManager` | `src/core/ascii.rs` | verified | 16 | 3,020 | ASCII/string queues, glyph bank selection and drawing |
 | `EnemyGameState` | `src/core/enemy.rs`<br>`src/core/hud.rs` | verified | 1 | 2,432 | Enemy game-state lifecycle, spell bonus invalidation and draw callbacks |
 | `SpellPanel` | `src/core/hud.rs` | verified | 5 | 1,901 | Spell-panel VMs, bonus/count display and panel draw pass |
-| `SptTest` | — | excluded | 6 | 1,839 | Debug script-test view not part of the shipped game flow |
+| `SptTest` | `src/core/spt_test.rs` | verified | 6 | 1,839 | Debug script-test state machine, wrapped cursors, ASCII rows and neutral-host ECL VM run; Win32 file listing/loader/supervisor routed through host trait |
 | `FileSystem` | `src/formats/archive.rs`<br>`src/formats/crypt.rs`<br>`src/sources.rs`<br>`src/startup.rs` | verified | 12 | 1,802 | Archive lookup, cipher profiles, source resolution and install paths |
 | `GameStatistics` | `src/formats/score.rs` | verified | 6 | 1,632 | Score/profile layout, encryption/checksum, record helpers and persistence |
 | `Startup` | `src/startup.rs`<br>`src/settings.rs`<br>`src/sources.rs` | ported | 7 | 1,318 | Startup resolution, environment switches and asset source setup |

@@ -20,12 +20,12 @@ Ending	src/core/ending.rs	verified	Ending script VM, text rows and animation ban
 ScriptViewer	src/app.rs;src/core/popup.rs;src/core/bomb.rs	ported	Game loop wiring, popups, bomb views and stage lifecycle glue
 Stage	src/core/stage.rs;src/formats/std.rs	ported	Stage file lifecycle, objects, instances and early/late draw
 TextRenderer	src/render/text.rs	partial	CPU fill/invert-alpha/alpha-bleed/blend buffer paths translated and tested; glyph rasterization still uses ab_glyph instead of GDI MS Gothic
-Midi	src/audio/audio.rs	partial	WAV/BGM playback exists through oxisound; original MIDI synth path is not reproduced
+Midi	src/audio/midi.rs	verified	Pure-Rust SMF parser, track timing, running status, channels, fades, loop markers and event dispatch with tests; platform MM MIDI output replaced by MidiSink
 Input	src/core/input.rs;src/joystick.rs;src/platform/padmap.rs	verified	Keyboard, gamepad mapping, repeat timing and scripted debug input
 AsciiManager	src/core/ascii.rs	verified	ASCII/string queues, glyph bank selection and drawing
 EnemyGameState	src/core/enemy.rs;src/core/hud.rs	verified	Enemy game-state lifecycle, spell bonus invalidation and draw callbacks
 SpellPanel	src/core/hud.rs	verified	Spell-panel VMs, bonus/count display and panel draw pass
-SptTest	-	excluded	Debug script-test view not part of the shipped game flow
+SptTest	src/core/spt_test.rs	verified	Debug script-test state machine, wrapped cursors, ASCII rows and neutral-host ECL VM run; Win32 file listing/loader/supervisor routed through host trait
 FileSystem	src/formats/archive.rs;src/formats/crypt.rs;src/sources.rs;src/startup.rs	verified	Archive lookup, cipher profiles, source resolution and install paths
 GameStatistics	src/formats/score.rs	verified	Score/profile layout, encryption/checksum, record helpers and persistence
 Startup	src/startup.rs;src/settings.rs;src/sources.rs	ported	Startup resolution, environment switches and asset source setup
