@@ -670,16 +670,6 @@ impl Default for AnmManager {
     }
 }
 
-/// Half-texel padding for atlas sub-rectangles so linear filtering never
-/// samples the neighbouring sprite; full-texture tiles keep exact UV bounds.
-fn atlas_uv_padding(extent: f32, texture_extent: f32) -> f32 {
-    if extent > 1.0 && extent < texture_extent {
-        0.5
-    } else {
-        0.0
-    }
-}
-
 impl AnmManager {
     pub fn new() -> Self {
         Self {
@@ -795,12 +785,11 @@ impl AnmManager {
                 let source_y = spr.y;
                 let source_right = spr.x + spr.w;
                 let source_bottom = spr.y + spr.h;
-                // Inset atlas sub-sprites by half a texel when not UV-scrolling
-                // so linear filtering never bleeds an adjacent atlas sprite
-                // (for example the red border beside the tiny green items).
-                // Full-texture tiles keep exact UVs so tiled backgrounds stay seamless.
-                let pad_u = atlas_uv_padding(spr.w, tw);
-                let pad_v = atlas_uv_padding(spr.h, th);
+                // `AnmLoadedView::LoadSprite` normalizes the exact source
+                // rectangle. Do not inset UVs: squeezing a sub-sprite by a
+                // whole texel makes linear sampling blend neighbouring texels
+                // across every pixel and visibly blurs the asset. Edge bleed
+                // is handled by clamp-to-edge samplers in the renderer.
                 sprites.push(FlatSprite {
                     texture,
                     source_x,
@@ -809,10 +798,10 @@ impl AnmManager {
                     source_bottom,
                     texture_width: tw,
                     texture_height: th,
-                    u_start: (source_x + pad_u) / tw,
-                    u_end: (source_right - pad_u) / tw,
-                    v_start: (source_y + pad_v) / th,
-                    v_end: (source_bottom - pad_v) / th,
+                    u_start: source_x / tw,
+                    u_end: source_right / tw,
+                    v_start: source_y / th,
+                    v_end: source_bottom / th,
                     width: spr.w,
                     height: spr.h,
                     horizontal_scale: 1.0,
@@ -3472,10 +3461,27 @@ mod tests {
     }
 
     #[test]
-    fn atlas_subrects_inset_by_half_texel() {
-        assert_eq!(atlas_uv_padding(2.0, 4.0), 0.5);
-        assert_eq!(atlas_uv_padding(2.0, 2.0), 0.0);
-        assert_eq!(atlas_uv_padding(1.0, 4.0), 0.0);
+    fn sprite_uvs_use_exact_source_rectangle() {
+        let mut mgr = AnmManager::new();
+        let mut rec = Recorder::new();
+        let mut raw = build_anm();
+        // Grow the embedded THTX and entry texture to 4x4, and place the 2x2
+        // sprite at (1,1): exact UVs are (0.25, 0.25)..(0.75, 0.75).
+        raw[0x0c..0x10].copy_from_slice(&4u32.to_le_bytes());
+        raw[0x10..0x14].copy_from_slice(&4u32.to_le_bytes());
+        let texture = 0x180usize;
+        raw[texture + 8..texture + 10].copy_from_slice(&4u16.to_le_bytes());
+        raw[texture + 10..texture + 12].copy_from_slice(&4u16.to_le_bytes());
+        let sprite_off = 0x80usize;
+        raw[sprite_off + 4..sprite_off + 8].copy_from_slice(&1.0f32.to_le_bytes());
+        raw[sprite_off + 8..sprite_off + 12].copy_from_slice(&1.0f32.to_le_bytes());
+        mgr.load_anm(&mut rec, 0, "test.anm", raw, |_| None)
+            .expect("unexpected unwrap");
+        let sprite = mgr.loadeds[0].sprites[0];
+        assert_eq!(sprite.u_start, 0.25);
+        assert_eq!(sprite.v_start, 0.25);
+        assert_eq!(sprite.u_end, 0.75);
+        assert_eq!(sprite.v_end, 0.75);
     }
 
     fn build_script_anm(script: &[u8]) -> Vec<u8> {

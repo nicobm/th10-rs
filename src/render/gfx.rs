@@ -403,7 +403,9 @@ impl Gfx {
             multiview_mask: None,
             cache: None,
         });
-        let frame_bind = make_bind(&device, &blit_layout, &frame_view, &linear_clamp_sampler);
+        // Pixel-art presentation: keep the 640x480 frame crisp when the
+        // window or fullscreen surface is larger than the native frame.
+        let frame_bind = make_bind(&device, &blit_layout, &frame_view, &point_clamp_sampler);
         let white_tex = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
