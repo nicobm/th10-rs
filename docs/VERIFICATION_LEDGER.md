@@ -116,7 +116,7 @@ cargo llvm-cov --all-targets --summary-only
 | All required scenarios | 45 | 45 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 296.
+Detected Rust `#[test]` functions: 297.
 
 ### Engineering guardrails
 
@@ -209,5 +209,5 @@ Guardrails passing: 3 / 3 (100.00%).
 | stages2_to6_and_extra_live | live-assets | `example:tools/verify_gameplay.rs::stages2_to6_and_extra_live` | covered | Replay-driven live playback loads/renders stages 2-6; unlocked-score Extra Start flow enters stage 7 with capture diffs and logs |
 | ending_playback_live | live-assets | `example:tools/verify_gameplay.rs::ending_playback_live` | covered | Direct harness launch plays live ending script/animation assets with start/later capture diffs; campaign clear trigger not scripted |
 | practice_and_music_room_live | live-assets | `example:tools/verify_gameplay.rs::practice_and_music_room_live` | covered | Scripted practice records and music room captures with non-blank and diff assertions |
-| live_audio_bgm_and_sfx | live-assets | `example:tools/verify_gameplay.rs::live_audio_bgm_and_sfx` | covered | Live oxisound-pulse output opens; title BGM sample data and menu confirm SE32 mixed on live stream (log assertions; no raw sink capture) |
+| live_audio_bgm_and_sfx | live-assets | `example:tools/verify_gameplay.rs::live_audio_bgm_and_sfx` | covered | Live oxisound-pulse output opens; title BGM sample data and menu confirm SE32 mixed on live stream, with clean PulseAudio shutdown (no reactor error); log assertions only, no raw sink capture |
 <!-- VERIFICATION-LEDGER:END -->

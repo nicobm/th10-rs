@@ -281,14 +281,17 @@ fn open_stream(mixer: Arc<Mutex<Mixer>>, lost: Arc<AtomicBool>) -> anyhow::Resul
         .name("th10-audio".to_owned())
         .spawn(move || {
             let mut buf = vec![0.0f32; CHUNK_FRAMES * CHANNELS];
-            while !thread_stop.load(Ordering::Acquire) {
+            'audio: loop {
+                if thread_stop.load(Ordering::Acquire) {
+                    break;
+                }
                 {
                     let mut m = lock(&mixer);
                     m.render(&mut buf, CHANNELS);
                 }
                 loop {
                     if thread_stop.load(Ordering::Acquire) {
-                        return;
+                        break 'audio;
                     }
                     match stream.write(&buf) {
                         Ok(()) => break,
@@ -298,11 +301,30 @@ fn open_stream(mixer: Arc<Mutex<Mixer>>, lost: Arc<AtomicBool>) -> anyhow::Resul
                         Err(e) => {
                             log::warn!("audio error: {e}");
                             lost.store(true, Ordering::Relaxed);
-                            return;
+                            break 'audio;
                         }
                     }
                 }
             }
+            // Orderly stream teardown: discard queued samples while the
+            // connection is still alive, then drop the stream (queues
+            // DELETE_PLAYBACK_STREAM) and round-trip on the idle connection so
+            // the reactor writes the delete before shutdown.
+            if !lost.load(Ordering::Relaxed) {
+                if let Err(e) = stream.discard_buffered() {
+                    log::debug!("audio shutdown discard: {e}");
+                }
+            }
+            drop(stream);
+            if !lost.load(Ordering::Relaxed) {
+                let _ = device.server_info();
+            }
+            // oxisound-pulse 0.2.1 shuts its socket down in
+            // PulseConnection::drop, which the pulseaudio reactor reports as
+            // `Reactor error: Client disconnected`. Keep the idle connection
+            // alive until process exit instead of emitting that spurious error
+            // during graceful shutdown.
+            std::mem::forget(device);
         })?;
     log::info!("audio: oxisound-pulse {OUT_RATE} Hz × {CHANNELS}");
     Ok(Box::new(PulseStream {

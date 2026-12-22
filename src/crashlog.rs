@@ -39,12 +39,25 @@ impl Tee {
     }
 }
 
+// The `pulseaudio` crate's reactor logs its orderly socket close as an error (`ClientError::Disconnected`).
+// The port drains/discards the stream before teardown and keeps the idle connection parked until process
+// exit; real server loss during play is still reported by the audio thread's write error and stream-lost
+// warnings, so only this expected shutdown record is filtered.
+fn pulseaudio_shutdown_record(r: &log::Record<'_>) -> bool {
+    r.level() == log::Level::Error
+        && r.target() == "pulseaudio::client::reactor"
+        && r.args().to_string() == "Reactor error: Client disconnected"
+}
+
 impl log::Log for Tee {
     fn enabled(&self, m: &log::Metadata<'_>) -> bool {
         m.level() <= log::Level::Warn || self.inner.enabled(m)
     }
 
     fn log(&self, r: &log::Record<'_>) {
+        if pulseaudio_shutdown_record(r) {
+            return;
+        }
         if self.inner.enabled(r.metadata()) {
             self.inner.log(r);
         }
@@ -204,6 +217,35 @@ impl GameErrorContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Only the PulseAudio reactor's orderly-close record is filtered; real errors pass.
+    #[test]
+    fn pulseaudio_shutdown_record_is_filtered() {
+        fn filtered(level: log::Level, target: &str, msg: &str) -> bool {
+            let args = format_args!("{msg}");
+            let rec = log::Record::builder()
+                .args(args)
+                .level(level)
+                .target(target)
+                .build();
+            pulseaudio_shutdown_record(&rec)
+        }
+        assert!(filtered(
+            log::Level::Error,
+            "pulseaudio::client::reactor",
+            "Reactor error: Client disconnected"
+        ));
+        assert!(!filtered(
+            log::Level::Error,
+            "pulseaudio::client::reactor",
+            "Reactor error: I/O error"
+        ));
+        assert!(!filtered(
+            log::Level::Error,
+            "th10::audio::audio",
+            "Reactor error: Client disconnected"
+        ));
+    }
 
     #[test]
     fn game_error_context_appends_up_to_original_boundary() {

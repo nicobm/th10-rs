@@ -811,6 +811,11 @@ fn run(assets_dir: &Path, binary: &Path) -> Result<()> {
         "audio fell back to disabled: {}",
         log.chars().rev().take(800).collect::<String>()
     );
+    ensure!(
+        !log.contains("pulseaudio::client::reactor") && !log.contains("Reactor error"),
+        "audio shutdown logged a PulseAudio reactor error: {}",
+        log.chars().rev().take(800).collect::<String>()
+    );
     let audio_capture = load_capture(&audio_png)?;
     ensure_rich(&audio_capture, "audio-enabled menu")?;
     ensure_diff(&title, &audio_capture, "title vs audio-enabled menu", 5.0)?;
