@@ -147,6 +147,21 @@ fn extent(w: u32, h: u32) -> wgpu::Extent3d {
     }
 }
 
+/// Letterboxed 640×480 frame rect `[x, y, w, h]` for a surface of `w`×`h`
+/// pixels, rounded/centered on whole pixels like th08-rs `Gfx::frame_rect`.
+fn frame_rect_for(w: u32, h: u32) -> [f32; 4] {
+    let (wf, hf) = (w as f32, h as f32);
+    let scale = (wf / FRAME_W as f32).min(hf / FRAME_H as f32);
+    let vw = (FRAME_W as f32 * scale).round();
+    let vh = (FRAME_H as f32 * scale).round();
+    [
+        ((wf - vw) / 2.0).floor(),
+        ((hf - vh) / 2.0).floor(),
+        vw.max(1.0),
+        vh.max(1.0),
+    ]
+}
+
 fn make_bind(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -573,14 +588,8 @@ impl Gfx {
             })],
             ..Default::default()
         });
-        let sw = self.config.width as f32;
-        let sh = self.config.height as f32;
-        let scale = (sw / FRAME_W as f32).min(sh / FRAME_H as f32);
-        let vw = FRAME_W as f32 * scale;
-        let vh = FRAME_H as f32 * scale;
-        let vx = (sw - vw) * 0.5;
-        let vy = (sh - vh) * 0.5;
-        pass.set_viewport(vx, vy, vw.max(1.0), vh.max(1.0), 0.0, 1.0);
+        let [vx, vy, vw, vh] = frame_rect_for(self.config.width, self.config.height);
+        pass.set_viewport(vx, vy, vw, vh, 0.0, 1.0);
         pass.set_pipeline(&self.pipelines.blit);
         pass.set_bind_group(0, &self.frame_bind, &[]);
         pass.draw(0..3, 0..1);
@@ -992,6 +1001,14 @@ mod tests {
             Vertex::screen(0.0, 1.0, 0.0, uv0[0], uv1[1], [0; 4]),
             Vertex::screen(1.0, 1.0, 0.0, uv1[0], uv1[1], [0; 4]),
         ]
+    }
+
+    #[test]
+    fn frame_rect_rounds_and_centers_on_whole_pixels() {
+        assert_eq!(frame_rect_for(640, 480), [0.0, 0.0, 640.0, 480.0]);
+        assert_eq!(frame_rect_for(1024, 768), [0.0, 0.0, 1024.0, 768.0]);
+        assert_eq!(frame_rect_for(1920, 1080), [240.0, 0.0, 1440.0, 1080.0]);
+        assert_eq!(frame_rect_for(1366, 768), [171.0, 0.0, 1024.0, 768.0]);
     }
 
     #[test]
