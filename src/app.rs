@@ -2508,7 +2508,17 @@ impl Running {
             session.stage.draw_early(&mut self.anm, &mut self.recorder);
             self.anm.draw_layer(0, &mut self.recorder);
             session.stage.draw_late(&mut self.anm, &mut self.recorder);
-            for layer in 1..=8 {
+            // Draw chain priority 14 (EnemyGameState AnmPairOwnerDrawCallback)
+            // sits between layers 2 (priority 13) and 3 (priority 15): the
+            // full-playfield spell-card background must stay behind enemies,
+            // the player, bullets and HUD.
+            for layer in 1..=2 {
+                self.anm.draw_layer(layer, &mut self.recorder);
+            }
+            session
+                .hud
+                .draw_spell_background(&mut self.anm, &mut self.recorder);
+            for layer in 3..=8 {
                 self.anm.draw_layer(layer, &mut self.recorder);
             }
             // PlayerDrawCallbackBody gate: g_PlayerDrawGate54 aliases the
@@ -2541,6 +2551,11 @@ impl Running {
             for layer in 13..=14 {
                 self.anm.draw_layer(layer, &mut self.recorder);
             }
+            // Draw chain priority 37 (EnemySpellPanelDrawCallback) draws the
+            // spell bonus and counter digits before layer 15 (priority 41).
+            session
+                .hud
+                .draw_spell_panel(&mut self.anm, &mut self.recorder);
             // Draw chain priorities 41/42/45 (layers 15/16/19) switch the
             // active viewport to the full-screen 640x480 UI camera; the
             // stage's playfield scissor must not clip the frame/HUD.

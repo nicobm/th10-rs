@@ -1094,21 +1094,37 @@ impl Hud {
         self.frame_timer.tick();
     }
 
-    /// `GuiView::DrawStageElements` HUD VM drawing portion (0x415800).
-    pub fn draw(&mut self, anm: &mut AnmManager, rec: &mut Recorder) {
-        if self.spell_panel_visible {
-            for vm in &mut self.spell_stage_vms {
-                if vm.anm_file.is_some() {
-                    anm.draw_external_vm(vm, rec);
-                }
-            }
-            for vm in &mut self.spell_score_vms {
-                anm.draw_external_vm(vm, rec);
-            }
-            for vm in &mut self.spell_count_vms {
+    /// `AnmPairOwnerDrawCallback` (draw priority 14): the two embedded
+    /// stage VMs paint the 384x448 spell-card background over the stage
+    /// backdrop but behind enemies, the player, bullets and the HUD. They
+    /// must not be drawn by the late [`Self::draw`] pass.
+    pub fn draw_spell_background(&mut self, anm: &mut AnmManager, rec: &mut Recorder) {
+        if !self.spell_panel_visible {
+            return;
+        }
+        for vm in &mut self.spell_stage_vms {
+            if vm.anm_file.is_some() {
                 anm.draw_external_vm(vm, rec);
             }
         }
+    }
+
+    /// `EnemySpellPanelDrawCallback` -> `DrawPanelVms` (draw priority 37):
+    /// spell bonus score digits and capture/attempt counter digits.
+    pub fn draw_spell_panel(&mut self, anm: &mut AnmManager, rec: &mut Recorder) {
+        if !self.spell_panel_visible {
+            return;
+        }
+        for vm in &mut self.spell_score_vms {
+            anm.draw_external_vm(vm, rec);
+        }
+        for vm in &mut self.spell_count_vms {
+            anm.draw_external_vm(vm, rec);
+        }
+    }
+
+    /// `GuiView::DrawStageElements` HUD VM drawing portion (0x415800).
+    pub fn draw(&mut self, anm: &mut AnmManager, rec: &mut Recorder) {
         for i in 0..10 {
             anm.draw_external_vm(&mut self.high_score_vms[i], rec);
             anm.draw_external_vm(&mut self.score_vms[i], rec);
@@ -1177,6 +1193,67 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sprite_vm_in(anm: &mut AnmManager, position: Float3) -> AnmVm {
+        use crate::core::anm::{AnmLoaded, FlatSprite};
+        use crate::out::drawlist::TexId;
+        if anm.loadeds.is_empty() {
+            let sprite = FlatSprite {
+                texture: TexId::WHITE,
+                source_x: 0.0,
+                source_y: 0.0,
+                source_right: 32.0,
+                source_bottom: 32.0,
+                texture_width: 32.0,
+                texture_height: 32.0,
+                u_start: 0.0,
+                v_start: 0.0,
+                u_end: 1.0,
+                v_end: 1.0,
+                width: 32.0,
+                height: 32.0,
+                horizontal_scale: 1.0,
+                vertical_scale: 1.0,
+            };
+            anm.loadeds.push(AnmLoaded {
+                file_index: 0,
+                path: "test.anm".into(),
+                chunks: Vec::new(),
+                sprites: vec![sprite],
+                scripts: Vec::new(),
+                textures: vec![TexId::WHITE],
+            });
+        }
+        let mut vm = AnmVm::default();
+        vm.initialize();
+        vm.anm_file = Some(0);
+        vm.position = position;
+        let _ = anm.set_sprite(&mut vm, 0);
+        vm
+    }
+
+    #[test]
+    fn spell_background_and_panel_belong_to_their_own_draw_passes() {
+        let mut anm = AnmManager::new();
+        let mut rec = Recorder::new();
+        let mut hud = Hud::new(None, None);
+        hud.spell_panel_visible = true;
+        hud.spell_stage_vms[0] = sprite_vm_in(&mut anm, Float3::new(224.0, 240.0, 0.0));
+        hud.spell_score_vms[0] = sprite_vm_in(&mut anm, Float3::new(280.0, 40.0, 0.0));
+        hud.spell_count_vms[0] = sprite_vm_in(&mut anm, Float3::new(360.0, 40.0, 0.0));
+
+        rec.begin_frame();
+        hud.draw_spell_background(&mut anm, &mut rec);
+        assert_eq!(rec.cmds.len(), 1, "only the stage background VM draws at priority 14");
+
+        rec.begin_frame();
+        hud.draw_spell_panel(&mut anm, &mut rec);
+        assert_eq!(rec.cmds.len(), 2, "bonus and counter VMs draw at priority 37");
+
+        rec.begin_frame();
+        hud.draw(&mut anm, &mut rec);
+        assert!(rec.cmds.is_empty(), "late HUD pass must not draw spell panel/background VMs");
+    }
 
     #[test]
     fn score_rolls_up_and_triggers_extends() {
