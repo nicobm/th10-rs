@@ -6,6 +6,7 @@ difficulty_character_shot_selection	headless	test:src/core/frontend.rs::selectio
 key_config_swap_and_commit	headless	test:src/core/frontend.rs::key_config_swaps_bindings_and_commits	Keyboard binding edit and commit
 game_manager_stage_lifecycle	headless	test:src/core/game_manager.rs::first_update_prepares_stage_and_plays_music_then_ticks	Stage preparation, music request and frame timing
 supervisor_mode_graph	headless	test:src/core/supervisor.rs::stage_transitions_and_ending_return_paths	Mode transition actions and ending return
+main_runtime_messages_render_and_shutdown	headless	test:src/platform/main.rs::win_main_boot_device_loss_restart_and_shutdown_model	Main window messages, D3D fallback, render/FPS schedule, config load, and WinMain restart/shutdown lifecycle
 player_movement_and_collision_death	headless	test:src/core/player.rs::death_state_transitions_respawn_and_game_over	Damage state, respawn recovery and game-over request
 player_shots_options_and_damage	headless	test:src/core/player.rs::shot_damage_marks_hit_transition_and_scores	Shot damage, transition marks and score events
 player_option_power_vms	headless	test:src/core/player.rs::option_power_creates_and_retires_secondary_vms	Option VM creation/retirement at power thresholds

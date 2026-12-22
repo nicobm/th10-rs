@@ -16,30 +16,52 @@ pub struct FpsCounter {
     pub current_fps: f32,
 }
 
+/// Clock-anomaly side effect produced by `FpsCounterView::CalculateFps`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FpsClockAction {
+    None,
+    /// Second anomaly: reset the window timestamp fields to `GetTimestamp()`.
+    ResetWindowTimestamps,
+    /// Fourth anomaly: zero the performance frequency before resetting the
+    /// window timestamps and clearing the anomaly counter.
+    DisablePerformanceFrequencyAndReset,
+}
+
+impl FpsClockAction {
+    pub fn resets_clock(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 impl FpsCounter {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// `FpsCounterView::CalculateFps` (0x4134B0). Returns true when the
-    /// original would reset the game-window timestamp origin (clock anomaly
-    /// counts 2 and 4).
-    pub fn calculate_fps(&mut self, now: f64, sample_gate_blocked: bool) -> bool {
+    /// `FpsCounterView::CalculateFps` (0x4134B0), returning the exact clock
+    /// anomaly action (counts 2 and 4 differ in the target).
+    pub fn calculate_fps_action(
+        &mut self,
+        now: f64,
+        sample_gate_blocked: bool,
+    ) -> FpsClockAction {
         if self.last_fps_timestamp > now {
             self.last_fps_timestamp = now;
         }
-        let mut reset_clock = false;
+        let mut action = FpsClockAction::None;
         if now - self.last_fps_timestamp >= 0.5 {
             let elapsed = now - self.last_fps_timestamp;
             self.last_fps_timestamp += elapsed;
             self.current_fps = (f64::from(self.fps_frame_count) / elapsed) as f32;
             if self.current_fps > 65.0 {
                 self.clock_anomaly_count += 1;
-                if self.clock_anomaly_count == 2 || self.clock_anomaly_count == 4 {
-                    reset_clock = true;
-                    if self.clock_anomaly_count == 4 {
+                match self.clock_anomaly_count {
+                    2 => action = FpsClockAction::ResetWindowTimestamps,
+                    4 => {
+                        action = FpsClockAction::DisablePerformanceFrequencyAndReset;
                         self.clock_anomaly_count = 0;
                     }
+                    _ => {}
                 }
             } else {
                 self.clock_anomaly_count = 0;
@@ -54,7 +76,15 @@ impl FpsCounter {
             }
             self.fps_frame_count = 0;
         }
-        reset_clock
+        action
+    }
+
+    /// `FpsCounterView::CalculateFps` (0x4134B0). Returns true when the
+    /// original would reset the game-window timestamp origin (clock anomaly
+    /// counts 2 and 4).
+    pub fn calculate_fps(&mut self, now: f64, sample_gate_blocked: bool) -> bool {
+        self.calculate_fps_action(now, sample_gate_blocked)
+            .resets_clock()
     }
 
     /// `FpsCounterView::DrawFpsCounter` (0x4135D0): `CalculateFps` followed by
@@ -151,6 +181,24 @@ mod tests {
         assert_eq!(high.display_color(high.current_fps), 0xffff_ffff);
         assert_eq!(high.display_color(39.9), 0xffa0_a0ff);
         assert_eq!(high.display_color(29.9), 0xff50_50ff);
+    }
+
+    #[test]
+    fn clock_anomaly_actions_distinguish_second_and_fourth_reset() {
+        let mut counter = FpsCounter::new();
+        let mut actions = Vec::new();
+        for period in 0..4 {
+            counter.fps_frame_count = 40;
+            actions.push(counter.calculate_fps_action(period as f64 * 0.5 + 0.5, true));
+        }
+        assert_eq!(actions[0], FpsClockAction::None);
+        assert_eq!(actions[1], FpsClockAction::ResetWindowTimestamps);
+        assert_eq!(actions[2], FpsClockAction::None);
+        assert_eq!(
+            actions[3],
+            FpsClockAction::DisablePerformanceFrequencyAndReset
+        );
+        assert_eq!(counter.clock_anomaly_count, 0);
     }
 
     #[test]

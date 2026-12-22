@@ -26,3 +26,4 @@ Stage script camera fog and clear	stage	test:src/core/stage.rs::stage_script_set
 Stage early/late draw transition state	stage	test:src/core/stage.rs::draw_early_late_transition_tint_clear_and_mix_state	Fog clear, tint/mix state, transition spawn and countdown
 Startup version archive lookup	startup	test:src/startup.rs::startup_version_loads_archive_and_exact_version_name	th10.dat and th10_0100a.ver startup loader path
 ZWave streaming wave buffer model	audio	test:src/audio/zwave.rs::streaming_factory_sets_notifications_and_handles_playback	DirectSound buffer notifications, streaming fill/silence/loop progress and reset
+Windows Shell Link .lnk local path	config	test:src/platform/main.rs::running_instance_shutdown_checks_and_config_dialog	ShellLink LinkInfo local base path resolution used by ResolveShortcut startup title chain

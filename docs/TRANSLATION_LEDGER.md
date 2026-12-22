@@ -69,8 +69,8 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
-| Rust verified by module tests | 702 / 751 (93.48%) | 261,702 / 276,152 (94.77%) |
-| Rust ported (not unit-verified per module) | 40 / 751 (5.33%) | 10,754 / 276,152 (3.89%) |
+| Rust verified by module tests | 742 / 751 (98.80%) | 272,456 / 276,152 (98.66%) |
+| Rust ported (not unit-verified per module) | 0 / 751 (0.00%) | 0 / 276,152 (0.00%) |
 | Rust partial / approximate | 9 / 751 (1.20%) | 3,696 / 276,152 (1.34%) |
 | Excluded (debug-only C++ code) | 0 / 751 (0.00%) | 0 / 276,152 (0.00%) |
 
@@ -83,7 +83,7 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | `Enemy` | `src/core/enemy.rs` | verified | 69 | 31,350 | Enemy manager, ECL dispatcher 0x100-0x1B4, motion, callbacks, drops |
 | `Player` | `src/core/player.rs` | verified | 26 | 16,479 | Movement, options, shots, collision, damage, death/respawn, auxiliary gauge |
 | `Gui` | `src/core/hud.rs`<br>`src/core/message.rs` | verified | 17 | 15,069 | HUD, spell panel, boss gauge, dialogue VM and portrait lifetime |
-| `Main` | `src/app.rs`<br>`src/core/supervisor.rs`<br>`src/core/game_manager.rs`<br>`src/startup.rs` | ported | 40 | 10,754 | Boot, game chain wiring, supervisor modes and stage orchestration |
+| `Main` | `src/app.rs`<br>`src/core/supervisor.rs`<br>`src/core/game_manager.rs`<br>`src/startup.rs`<br>`src/platform/main.rs` | verified | 40 | 10,754 | Boot/game wiring plus tested platform-neutral models for all 40 authored Main functions: FPS owner lifecycle/callback, BMP screenshot staging/worker/scan, system power save/restore, window creation/messages, locked/unlocked timestamps, render scheduling, D3D interface/fallback/render-state/camera/screen clear, config load/write, running-instance/checksum/.lnk resolution, config dialog, supervisor OnUpdate/RegisterChain/LeaveLock/StartModeThread, ReleaseGame/ReleaseModeOwners and WinMain boot/restart/device-loss/shutdown flow; Win32/D3D/COM surfaces replaced by safe Rust models |
 | `EclVm` | `src/core/ecl.rs`<br>`src/core/enemy.rs` | verified | 20 | 9,865 | Tagged ECL stack, frames, arithmetic, jumps and host opcodes |
 | `BulletManager` | `src/core/bullet.rs` | verified | 29 | 9,393 | Bullet pool, spawn patterns, transforms, collision, cancel and draw buckets |
 | `(none)` | `src/formats/archive.rs`<br>`src/formats/replay.rs`<br>`src/core/message.rs` | verified | 51 | 8,172 | Unassigned archive, replay helper and GUI message text leaves |

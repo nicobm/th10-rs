@@ -110,13 +110,13 @@ cargo llvm-cov --all-targets --summary-only
 
 | Metric | Covered | Required | Coverage |
 | :--- | ---: | ---: | ---: |
-| Golden format / pipeline checks | 27 | 27 | 100.00% |
-| Headless scenarios | 30 | 30 | 100.00% |
+| Golden format / pipeline checks | 28 | 28 | 100.00% |
+| Headless scenarios | 31 | 31 | 100.00% |
 | Live-asset scenarios | 0 | 14 | 0.00% |
-| All required scenarios | 30 | 44 | 68.18% |
+| All required scenarios | 31 | 45 | 68.89% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 270.
+Detected Rust `#[test]` functions: 288.
 
 ### Engineering guardrails
 
@@ -159,6 +159,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | Stage early/late draw transition state | stage | `test:src/core/stage.rs::draw_early_late_transition_tint_clear_and_mix_state` | covered | Fog clear, tint/mix state, transition spawn and countdown |
 | Startup version archive lookup | startup | `test:src/startup.rs::startup_version_loads_archive_and_exact_version_name` | covered | th10.dat and th10_0100a.ver startup loader path |
 | ZWave streaming wave buffer model | audio | `test:src/audio/zwave.rs::streaming_factory_sets_notifications_and_handles_playback` | covered | DirectSound buffer notifications, streaming fill/silence/loop progress and reset |
+| Windows Shell Link .lnk local path | config | `test:src/platform/main.rs::running_instance_shutdown_checks_and_config_dialog` | covered | ShellLink LinkInfo local base path resolution used by ResolveShortcut startup title chain |
 
 ### Required scenario coverage
 
@@ -171,6 +172,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | key_config_swap_and_commit | headless | `test:src/core/frontend.rs::key_config_swaps_bindings_and_commits` | covered | Keyboard binding edit and commit |
 | game_manager_stage_lifecycle | headless | `test:src/core/game_manager.rs::first_update_prepares_stage_and_plays_music_then_ticks` | covered | Stage preparation, music request and frame timing |
 | supervisor_mode_graph | headless | `test:src/core/supervisor.rs::stage_transitions_and_ending_return_paths` | covered | Mode transition actions and ending return |
+| main_runtime_messages_render_and_shutdown | headless | `test:src/platform/main.rs::win_main_boot_device_loss_restart_and_shutdown_model` | covered | Main window messages, D3D fallback, render/FPS schedule, config load, and WinMain restart/shutdown lifecycle |
 | player_movement_and_collision_death | headless | `test:src/core/player.rs::death_state_transitions_respawn_and_game_over` | covered | Damage state, respawn recovery and game-over request |
 | player_shots_options_and_damage | headless | `test:src/core/player.rs::shot_damage_marks_hit_transition_and_scores` | covered | Shot damage, transition marks and score events |
 | player_option_power_vms | headless | `test:src/core/player.rs::option_power_creates_and_retires_secondary_vms` | covered | Option VM creation/retirement at power thresholds |

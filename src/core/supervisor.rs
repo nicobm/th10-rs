@@ -61,6 +61,7 @@ pub struct Supervisor {
     pub clear_color: u32,
     pub flags: u32,
     pub update_gate: i32,
+    pub unknown_398: i32,
 }
 
 impl Default for Supervisor {
@@ -80,6 +81,7 @@ impl Supervisor {
             clear_color: 0,
             flags: 0,
             update_gate: 0,
+            unknown_398: 0,
         }
     }
 

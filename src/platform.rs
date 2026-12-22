@@ -3,6 +3,7 @@
 
 pub mod csd_font;
 pub mod keymap;
+pub mod main;
 pub mod padmap;
 
 use winit::keyboard::KeyCode;

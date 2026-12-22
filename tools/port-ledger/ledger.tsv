@@ -4,7 +4,7 @@ FrontEnd	src/core/frontend.rs;src/core/result.rs;src/core/ui_interrupts.rs	verif
 Enemy	src/core/enemy.rs	verified	Enemy manager, ECL dispatcher 0x100-0x1B4, motion, callbacks, drops
 Player	src/core/player.rs	verified	Movement, options, shots, collision, damage, death/respawn, auxiliary gauge
 Gui	src/core/hud.rs;src/core/message.rs	verified	HUD, spell panel, boss gauge, dialogue VM and portrait lifetime
-Main	src/app.rs;src/core/supervisor.rs;src/core/game_manager.rs;src/startup.rs	ported	Boot, game chain wiring, supervisor modes and stage orchestration
+Main	src/app.rs;src/core/supervisor.rs;src/core/game_manager.rs;src/startup.rs;src/platform/main.rs	verified	Boot/game wiring plus tested platform-neutral models for all 40 authored Main functions: FPS owner lifecycle/callback, BMP screenshot staging/worker/scan, system power save/restore, window creation/messages, locked/unlocked timestamps, render scheduling, D3D interface/fallback/render-state/camera/screen clear, config load/write, running-instance/checksum/.lnk resolution, config dialog, supervisor OnUpdate/RegisterChain/LeaveLock/StartModeThread, ReleaseGame/ReleaseModeOwners and WinMain boot/restart/device-loss/shutdown flow; Win32/D3D/COM surfaces replaced by safe Rust models
 EclVm	src/core/ecl.rs;src/core/enemy.rs	verified	Tagged ECL stack, frames, arithmetic, jumps and host opcodes
 BulletManager	src/core/bullet.rs	verified	Bullet pool, spawn patterns, transforms, collision, cancel and draw buckets
 (none)	src/formats/archive.rs;src/formats/replay.rs;src/core/message.rs	verified	Unassigned archive, replay helper and GUI message text leaves

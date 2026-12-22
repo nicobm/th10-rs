@@ -591,7 +591,7 @@ impl FrontEndHost for RuntimeHost<'_> {
 /// Encodes a 24-bit bottom-up BMP of an RGBA frame (`MainTakeScreenshot`):
 /// 54-byte header (BITMAPINFOHEADER 40 bytes, BI_RGB), rows written from the
 /// bottom up with BGR byte order.
-fn encode_bmp_24_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+pub fn encode_bmp_24_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let pixel_bytes = (width as usize) * (height as usize) * 3;
     let mut out = Vec::with_capacity(54 + pixel_bytes);
     out.extend_from_slice(b"BM");
