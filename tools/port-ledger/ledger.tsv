@@ -19,7 +19,7 @@ Replay	src/core/replay_runtime.rs;src/formats/replay.rs	verified	Replay recordin
 Ending	src/core/ending.rs	verified	Ending script VM, text rows and animation banks
 ScriptViewer	src/app.rs;src/core/popup.rs;src/core/bomb.rs	ported	Game loop wiring, popups, bomb views and stage lifecycle glue
 Stage	src/core/stage.rs;src/formats/std.rs	ported	Stage file lifecycle, objects, instances and early/late draw
-TextRenderer	src/render/text.rs	partial	CPU fill/invert-alpha/alpha-bleed/blend buffer paths translated and tested; glyph rasterization still uses ab_glyph instead of GDI MS Gothic
+TextRenderer	src/render/text.rs	partial	CPU buffer allocation/fallback, RNG prefix, fill/invert-alpha/alpha-bleed/blend paths translated and tested; glyph rasterization still uses ab_glyph instead of GDI MS Gothic
 Midi	src/audio/midi.rs	verified	Pure-Rust SMF parser, track timing, running status, channels, fades, loop markers and event dispatch with tests; platform MM MIDI output replaced by MidiSink
 Input	src/core/input.rs;src/joystick.rs;src/platform/padmap.rs	verified	Keyboard, gamepad mapping, repeat timing and scripted debug input
 AsciiManager	src/core/ascii.rs	verified	ASCII/string queues, glyph bank selection and drawing
@@ -38,12 +38,12 @@ GameUi	src/core/ui_interrupts.rs	verified	VM interrupt publication, child propag
 GameErrorContext	src/crashlog.rs	verified	0x1fff error buffer Log/Fatal/Flush semantics and truncation; platform log sink stays in crashlog
 StageCamera	src/core/stage.rs	verified	Published 384x448 playfield and secondary 640x480 camera reset defaults
 GameScore	src/core/game_state.rs	verified	Score, faith, power, lives and rank state rules
-MainStartup	src/startup.rs	ported	Startup version/runtime initialization
+MainStartup	src/startup.rs	verified	GameLoadStartupVersion archive/version-file loading and GameInitializeRuntimeSystems speed/camera/RNG/subsystem/text-prefix startup order
 RandomMath	src/core/rng.rs	verified	Deterministic TH10 RNG state, 16/32-bit and float draws
 AnmVmId	src/core/anm.rs	verified	VM id lookup, interrupt/flag helpers and deletion
 Popups	src/core/popup.rs	verified	Value popup pool, drift, fade and digit rendering
 Popup	src/core/popup.rs	verified	Popup owner helpers and draw support
 Worker	src/app.rs;src/core/supervisor.rs	ported	Asynchronous loading worker folded into the app/supervisor flow
 GameConfiguration	src/formats/cfg.rs;src/settings.rs	verified	0x34-byte config defaults, validation and serialization
-GameWorld	src/core/enemy.rs	ported	ECL world anchor published through EnemyWorld context
+GameWorld	src/core/enemy.rs	verified	EclWorldAnchor +224/+16 publication with persistent enabled flag and tested world-point copy
 ResFile	src/formats/archive.rs	verified	Resource file wrapper backed by archive slices

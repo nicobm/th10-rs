@@ -225,7 +225,7 @@ fn validate_targets(root: &Path, ledger: &[LedgerRow]) -> Result<()> {
     Ok(())
 }
 
-fn validate_reference(root: &Path, snapshot: &BTreeMap<String, Stat>) -> Result<()> {
+fn compute_reference_snapshot(root: &Path) -> Result<BTreeMap<String, Stat>> {
     let config = root.join("config");
     let read_csv = |name: &str| -> Result<Vec<BTreeMap<String, String>>> {
         let path = config.join(name);
@@ -282,6 +282,11 @@ fn validate_reference(root: &Path, snapshot: &BTreeMap<String, Stat>) -> Result<
         entry.functions += 1;
         entry.bytes += size;
     }
+    Ok(computed)
+}
+
+fn validate_reference(root: &Path, snapshot: &BTreeMap<String, Stat>) -> Result<()> {
+    let computed = compute_reference_snapshot(root)?;
     if &computed != snapshot {
         let keys: Vec<&String> = computed
             .keys()
@@ -296,6 +301,34 @@ fn validate_reference(root: &Path, snapshot: &BTreeMap<String, Stat>) -> Result<
         );
     }
     Ok(())
+}
+
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
+fn render_snapshot(snapshot: &BTreeMap<String, Stat>) -> String {
+    let mut rows: Vec<(&String, &Stat)> = snapshot.iter().collect();
+    rows.sort_by(|(a_mod, a), (b_mod, b)| {
+        b.bytes
+            .cmp(&a.bytes)
+            .then_with(|| b.functions.cmp(&a.functions))
+            .then_with(|| a_mod.cmp(b_mod))
+    });
+    let mut out = String::from("module,functions,bytes\n");
+    for (module, stat) in rows {
+        out.push_str(&format!(
+            "{},{},{}\n",
+            csv_field(module),
+            stat.functions,
+            stat.bytes
+        ));
+    }
+    out
 }
 
 fn percent(part: u64, total: u64) -> String {
@@ -478,10 +511,11 @@ fn find_root(start: &Path) -> Result<PathBuf> {
     }
 }
 
-fn parse_args() -> Result<(Mode, Option<PathBuf>, PathBuf)> {
+fn parse_args() -> Result<(Mode, Option<PathBuf>, PathBuf, bool)> {
     let mut mode = Mode::Print;
     let mut reference = None;
     let mut root = None;
+    let mut update_snapshot = false;
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -500,32 +534,51 @@ fn parse_args() -> Result<(Mode, Option<PathBuf>, PathBuf)> {
             "--reference" => {
                 reference = Some(PathBuf::from(iter.next().context("--reference needs a path")?));
             }
+            "--update-snapshot" => {
+                update_snapshot = true;
+            }
             "--root" => {
                 root = Some(PathBuf::from(iter.next().context("--root needs a path")?));
             }
             "-h" | "--help" => {
                 println!(
-                    "Usage: port-ledger [--write|--check] [--reference <th10-cxx-dir>] [--root <repo-dir>]"
+                    "Usage: port-ledger [--write|--check] [--reference <th10-cxx-dir>] [--update-snapshot] [--root <repo-dir>]"
                 );
                 std::process::exit(0);
             }
             other => bail!("unknown argument {other}"),
         }
     }
+    if update_snapshot && reference.is_none() {
+        bail!("--update-snapshot requires --reference <th10-cxx-dir>");
+    }
     let root = match root {
         Some(root) => root,
         None => find_root(&std::env::current_dir()?)?,
     };
-    Ok((mode, reference, root))
+    Ok((mode, reference, root, update_snapshot))
 }
 
 fn main() -> Result<()> {
-    let (mode, reference, root) = parse_args()?;
-    let snapshot = parse_snapshot(&root.join("tools/port-ledger/cxx-authored.csv"))?;
+    let (mode, reference, root, update_snapshot) = parse_args()?;
+    let snapshot_path = root.join("tools/port-ledger/cxx-authored.csv");
+    let snapshot = if update_snapshot {
+        let reference = reference
+            .as_ref()
+            .context("--update-snapshot requires --reference")?;
+        let computed = compute_reference_snapshot(reference)?;
+        fs::write(&snapshot_path, render_snapshot(&computed))?;
+        println!("updated {} from {}", snapshot_path.display(), reference.display());
+        computed
+    } else {
+        parse_snapshot(&snapshot_path)?
+    };
     let ledger = parse_ledger(&root.join("tools/port-ledger/ledger.tsv"))?;
     validate_snapshot(&snapshot, &ledger)?;
     validate_targets(&root, &ledger)?;
-    if let Some(reference) = reference {
+    if let Some(reference) = reference
+        && !update_snapshot
+    {
         validate_reference(&reference, &snapshot)?;
         println!("C++ reference snapshot matches {}", reference.display());
     }
@@ -585,5 +638,29 @@ mod tests {
     fn percentage_formats_two_decimals() {
         assert_eq!(percent(1, 3), "33.33%");
         assert_eq!(percent(0, 0), "0.00%");
+    }
+
+    #[test]
+    fn snapshot_renderer_sorts_by_bytes_and_quotes_modules() {
+        let mut snapshot = BTreeMap::new();
+        snapshot.insert(
+            "a,\"quoted\"".to_owned(),
+            Stat {
+                functions: 2,
+                bytes: 40,
+            },
+        );
+        snapshot.insert(
+            "smaller".to_owned(),
+            Stat {
+                functions: 3,
+                bytes: 10,
+            },
+        );
+        let text = render_snapshot(&snapshot);
+        let rows = parse_csv(&text).unwrap();
+        assert_eq!(rows[0], vec!["module", "functions", "bytes"]);
+        assert_eq!(rows[1], vec!["a,\"quoted\"", "2", "40"]);
+        assert_eq!(rows[2], vec!["smaller", "3", "10"]);
     }
 }

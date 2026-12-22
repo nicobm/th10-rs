@@ -40,6 +40,7 @@ No game data is included. Supply both files from your Japanese v1.00a copy:
 
 ## Technologies
 
+- **Rust only:** every source file, tool, test, generator, validator, and automation helper in this repository is written in Rust. No Python, shell scripts, C/C++, JavaScript/TypeScript, or other languages are permitted.
 - Rust 2024, `#![forbid(unsafe_code)]`; deterministic game core separate from I/O.
 - `winit` (Wayland-only) and `wgpu` 30 (Vulkan only) with an offscreen 640×480 renderer.
 - Pure-Rust `oxisound-pulse` audio streaming `thbgm.dat` and playing SE from `th10.dat`.
@@ -58,8 +59,8 @@ function snapshot and the Rust module ledger.
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
-| Rust verified by module tests | 638 / 751 (84.95%) | 241,630 / 276,152 (87.50%) |
-| Rust ported (not unit-verified per module) | 104 / 751 (13.85%) | 30,826 / 276,152 (11.16%) |
+| Rust verified by module tests | 641 / 751 (85.35%) | 242,054 / 276,152 (87.65%) |
+| Rust ported (not unit-verified per module) | 101 / 751 (13.45%) | 30,402 / 276,152 (11.01%) |
 | Rust partial / approximate | 9 / 751 (1.20%) | 3,696 / 276,152 (1.34%) |
 | Excluded (debug-only C++ code) | 0 / 751 (0.00%) | 0 / 276,152 (0.00%) |
 <!-- PORT-LEDGER:END -->
@@ -72,7 +73,7 @@ function snapshot and the Rust module ledger.
 
 ## Contributing
 
-Questions and pull requests are welcome in [GitHub Issues](https://github.com/nicobm/th10-rs/issues). Do not add copyrighted game data and keep the crate pure safe Rust.
+Questions and pull requests are welcome in [GitHub Issues](https://github.com/nicobm/th10-rs/issues). Do not add copyrighted game data and keep the repository 100% safe Rust: no Python, shell scripts, C/C++, or any other programming language.
 
 ## License
 

@@ -48,10 +48,15 @@ cargo run --release --bin port-ledger -- --check
 cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --check
 ```
 
-When C++ coverage changes, update `tools/port-ledger/cxx-authored.csv` from the
-reference checkout (only `matches.csv` joined with `function-origins.csv` and
-`functions.csv`), adjust `tools/port-ledger/ledger.tsv`, then run `--write` and
-`--check`.
+When C++ coverage changes, update `tools/port-ledger/cxx-authored.csv` with the
+Rust tool from the reference checkout (only `matches.csv` joined with
+`function-origins.csv` and `functions.csv`), adjust
+`tools/port-ledger/ledger.tsv`, then run `--write` and `--check`. Do not use
+Python or any other non-Rust generator for repository data:
+
+```bash
+cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --update-snapshot
+```
 
 ## Generated ledger
 
@@ -64,8 +69,8 @@ reference checkout (only `matches.csv` joined with `function-origins.csv` and
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
-| Rust verified by module tests | 638 / 751 (84.95%) | 241,630 / 276,152 (87.50%) |
-| Rust ported (not unit-verified per module) | 104 / 751 (13.85%) | 30,826 / 276,152 (11.16%) |
+| Rust verified by module tests | 641 / 751 (85.35%) | 242,054 / 276,152 (87.65%) |
+| Rust ported (not unit-verified per module) | 101 / 751 (13.45%) | 30,402 / 276,152 (11.01%) |
 | Rust partial / approximate | 9 / 751 (1.20%) | 3,696 / 276,152 (1.34%) |
 | Excluded (debug-only C++ code) | 0 / 751 (0.00%) | 0 / 276,152 (0.00%) |
 
@@ -93,7 +98,7 @@ reference checkout (only `matches.csv` joined with `function-origins.csv` and
 | `Ending` | `src/core/ending.rs` | verified | 10 | 3,889 | Ending script VM, text rows and animation banks |
 | `ScriptViewer` | `src/app.rs`<br>`src/core/popup.rs`<br>`src/core/bomb.rs` | ported | 13 | 3,847 | Game loop wiring, popups, bomb views and stage lifecycle glue |
 | `Stage` | `src/core/stage.rs`<br>`src/formats/std.rs` | ported | 8 | 3,841 | Stage file lifecycle, objects, instances and early/late draw |
-| `TextRenderer` | `src/render/text.rs` | partial | 9 | 3,696 | CPU fill/invert-alpha/alpha-bleed/blend buffer paths translated and tested; glyph rasterization still uses ab_glyph instead of GDI MS Gothic |
+| `TextRenderer` | `src/render/text.rs` | partial | 9 | 3,696 | CPU buffer allocation/fallback, RNG prefix, fill/invert-alpha/alpha-bleed/blend paths translated and tested; glyph rasterization still uses ab_glyph instead of GDI MS Gothic |
 | `Midi` | `src/audio/midi.rs` | verified | 11 | 3,408 | Pure-Rust SMF parser, track timing, running status, channels, fades, loop markers and event dispatch with tests; platform MM MIDI output replaced by MidiSink |
 | `Input` | `src/core/input.rs`<br>`src/joystick.rs`<br>`src/platform/padmap.rs` | verified | 12 | 3,032 | Keyboard, gamepad mapping, repeat timing and scripted debug input |
 | `AsciiManager` | `src/core/ascii.rs` | verified | 16 | 3,020 | ASCII/string queues, glyph bank selection and drawing |
@@ -112,14 +117,14 @@ reference checkout (only `matches.csv` joined with `function-origins.csv` and
 | `GameErrorContext` | `src/crashlog.rs` | verified | 3 | 481 | 0x1fff error buffer Log/Fatal/Flush semantics and truncation; platform log sink stays in crashlog |
 | `StageCamera` | `src/core/stage.rs` | verified | 1 | 465 | Published 384x448 playfield and secondary 640x480 camera reset defaults |
 | `GameScore` | `src/core/game_state.rs` | verified | 3 | 400 | Score, faith, power, lives and rank state rules |
-| `MainStartup` | `src/startup.rs` | ported | 2 | 360 | Startup version/runtime initialization |
+| `MainStartup` | `src/startup.rs` | verified | 2 | 360 | GameLoadStartupVersion archive/version-file loading and GameInitializeRuntimeSystems speed/camera/RNG/subsystem/text-prefix startup order |
 | `RandomMath` | `src/core/rng.rs` | verified | 4 | 341 | Deterministic TH10 RNG state, 16/32-bit and float draws |
 | `AnmVmId` | `src/core/anm.rs` | verified | 7 | 311 | VM id lookup, interrupt/flag helpers and deletion |
 | `Popups` | `src/core/popup.rs` | verified | 1 | 232 | Value popup pool, drift, fade and digit rendering |
 | `Popup` | `src/core/popup.rs` | verified | 1 | 167 | Popup owner helpers and draw support |
 | `Worker` | `src/app.rs`<br>`src/core/supervisor.rs` | ported | 2 | 157 | Asynchronous loading worker folded into the app/supervisor flow |
 | `GameConfiguration` | `src/formats/cfg.rs`<br>`src/settings.rs` | verified | 1 | 125 | 0x34-byte config defaults, validation and serialization |
-| `GameWorld` | `src/core/enemy.rs` | ported | 1 | 64 | ECL world anchor published through EnemyWorld context |
+| `GameWorld` | `src/core/enemy.rs` | verified | 1 | 64 | EclWorldAnchor +224/+16 publication with persistent enabled flag and tested world-point copy |
 | `ResFile` | `src/formats/archive.rs` | verified | 1 | 46 | Resource file wrapper backed by archive slices |
 
 <!-- TRANSLATION-LEDGER:END -->

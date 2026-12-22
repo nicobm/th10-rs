@@ -445,6 +445,35 @@ impl Default for EnemyGlobals {
     }
 }
 
+/// Persistent ECL world anchor (`EclWorldAnchor.cpp` 0x418810). The target
+/// publishes the enemy world point offset by the shared bullet/ECL screen
+/// origin (+224, +16) and records the one-bit initialized flag.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EclWorldAnchor {
+    pub position: Float3,
+    pub flags: u32,
+}
+
+impl EclWorldAnchor {
+    pub const ENABLED: u32 = 1;
+    pub const OFFSET_X: f32 = 224.0;
+    pub const OFFSET_Y: f32 = 16.0;
+
+    /// `PublishEclWorldAnchor` (0x418810): `z` is copied unchanged.
+    pub fn publish(&mut self, position: Float3) -> Float3 {
+        let prior_enabled = self.flags as u8 & Self::ENABLED as u8 != 0;
+        if !prior_enabled {
+            self.flags |= Self::ENABLED;
+        }
+        self.position = Float3::new(
+            position.x + Self::OFFSET_X,
+            position.y + Self::OFFSET_Y,
+            position.z,
+        );
+        self.position
+    }
+}
+
 pub struct EnemyThread {
     pub vm: EclVmContext,
 }
@@ -1602,11 +1631,8 @@ impl EnemyEclHost<'_, '_> {
             return;
         }
         let position = if self.enemy.flags & ENEMY_FLAG_UNSCROLLED == 0 {
-            Float3::new(
-                self.enemy.world_motion.position.x + 224.0,
-                self.enemy.world_motion.position.y + 16.0,
-                self.enemy.world_motion.position.z,
-            )
+            let mut anchor = EclWorldAnchor::default();
+            anchor.publish(self.enemy.world_motion.position)
         } else {
             self.enemy.world_motion.position
         };
@@ -3685,6 +3711,20 @@ mod tests {
             .any(|e| matches!(e, EnemyEvent::ItemSpawn { kind: 1, .. })));
         assert!(manager.events.iter().any(|e| matches!(e, EnemyEvent::Sound { .. })));
         assert!(world.score.timer.current > 0);
+    }
+
+    #[test]
+    fn ecl_world_anchor_offsets_publishes_point_and_sets_flag() {
+        let mut anchor = EclWorldAnchor::default();
+        assert_eq!(anchor.flags, 0);
+        let point = anchor.publish(Float3::new(12.5, -3.25, 77.0));
+        assert_eq!(point, Float3::new(236.5, 12.75, 77.0));
+        assert_eq!(anchor.position, point);
+        assert_eq!(anchor.flags, EclWorldAnchor::ENABLED);
+        // Subsequent publishes keep the already-set flag and replace x/y/z.
+        let point = anchor.publish(Float3::new(-224.0, -16.0, 5.0));
+        assert_eq!(point, Float3::new(0.0, 0.0, 5.0));
+        assert_eq!(anchor.flags, EclWorldAnchor::ENABLED);
     }
 
 }

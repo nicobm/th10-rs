@@ -7,6 +7,8 @@
 
 use std::sync::OnceLock;
 
+use crate::core::rng::Rng;
+
 const FONT_PATHS: &[&str] = &[
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc",
@@ -47,6 +49,9 @@ fn load_font() -> Option<&'static [u8]> {
 /// A4R4G4B4 pixels.
 #[derive(Clone, Debug)]
 pub struct TextRenderBuffer {
+    /// `TextRenderBufferView::unknown000[0x100]` random prefix initialized by
+    /// `CreateTextBuffer`; preserved across `ReleaseBuffer`.
+    pub unknown_000: [u8; 256],
     pub format: u32,
     pub width: u32,
     pub height: u32,
@@ -65,6 +70,7 @@ impl Default for TextRenderBuffer {
 impl TextRenderBuffer {
     pub fn new() -> Self {
         Self {
+            unknown_000: [0; 256],
             format: u32::MAX,
             width: 0,
             height: 0,
@@ -83,6 +89,17 @@ impl TextRenderBuffer {
             .unwrap_or_default()
     }
 
+    /// `TextHelperView::CreateTextBuffer` (0x437A00): allocate the 1024x64
+    /// 4444 buffer (with 8888 fallback) and fill the 256-byte RNG prefix
+    /// from the shared RNG's upper seven bits.
+    pub fn create_text_buffer_with_rng(rng: &mut Rng) -> Self {
+        let mut buffer = Self::create_text_buffer();
+        for byte in &mut buffer.unknown_000 {
+            *byte = (rng.next_u16() >> 9) as u8;
+        }
+        buffer
+    }
+
     /// `TextRenderBufferView::TryAllocateBuffer` (0x436AF0).
     pub fn try_allocate_buffer(
         requested_width: u32,
@@ -97,6 +114,7 @@ impl TextRenderBuffer {
         let row_pitch = (requested_width.wrapping_mul(bit_count) / 8).div_ceil(4) * 4;
         let image_size = row_pitch.wrapping_mul(requested_height);
         Some(Self {
+            unknown_000: [0; 256],
             format: requested_format,
             width: requested_width,
             height: requested_height,
@@ -606,4 +624,18 @@ mod tests {
         ));
         assert_eq!(dst16, 0x8000u16.to_le_bytes());
     }
+    #[test]
+    fn create_text_buffer_fills_rng_prefix_without_touching_pixels() {
+        let mut rng = Rng::seeded(0x1234);
+        let mut expected = Rng::seeded(0x1234);
+        let expected_prefix: Vec<u8> =
+            (0..256).map(|_| (expected.next_u16() >> 9) as u8).collect();
+        let buffer = TextRenderBuffer::create_text_buffer_with_rng(&mut rng);
+        assert_eq!(buffer.unknown_000.as_slice(), expected_prefix.as_slice());
+        assert_eq!(buffer.format, TEXT_FORMAT_A4R4G4B4);
+        assert_eq!((buffer.width, buffer.height), (1024, 64));
+        assert_eq!(rng, expected);
+        assert!(buffer.pixels.iter().all(|&b| b == 0));
+    }
+
 }
