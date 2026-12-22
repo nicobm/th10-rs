@@ -23,10 +23,10 @@ th10
 ```bash
 th10
 th10 --assets /path/to/th10_folder
-th10 --version
+th10 --version    # th10 v1.0.0 (commit <short-hash>)
 ```
 
-`th10 --version` prints the port version from the root `VERSION` file plus the short git build revision.
+`--version` (also `-V` / `version`) prints the SemVer version from `Cargo.toml` and the embedded short git commit without requiring assets or a display.
 
 Controls: `WASD`/arrows move, `Z`/`J` shot/confirm, `X`/`K` bomb/cancel, `Shift`/`L` focus, `I`/`Ctrl` skip, `Esc` pause, `F11` fullscreen. Xbox-layout gamepad: `A` shot/confirm, `B` bomb/cancel, `RB` focus, `X` skip, `Start` pause/menu. Useful flags: `TH10_NO_AUDIO=1`, `TH10_NO_GAMEPAD=1`, `TH10_FONT`, `TH10_DIR`.
 
@@ -80,7 +80,7 @@ required scenarios, and engineering guardrails.
 <!-- VERIFY-LEDGER:START -->
 | Metric | Covered | Required | Coverage |
 | :--- | ---: | ---: | ---: |
-| Golden format / pipeline checks | 28 | 28 | 100.00% |
+| Golden format / pipeline checks | 29 | 29 | 100.00% |
 | Headless scenarios | 31 | 31 | 100.00% |
 | Live-asset scenarios | 14 | 14 | 100.00% |
 | All required scenarios | 45 | 45 | 100.00% |

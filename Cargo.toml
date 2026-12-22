@@ -1,6 +1,6 @@
 [package]
 name = "th10"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 description = "Pure-Rust Wayland/Vulkan translation (TH10 v1.00a) of 東方風神録　～ Mountain of Faith."

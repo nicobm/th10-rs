@@ -13,6 +13,14 @@ use zip::{CompressionMethod, ZipWriter};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
+fn stdout(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
 struct Sandbox {
     root: PathBuf,
     data: PathBuf,
@@ -84,24 +92,53 @@ fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
 }
 
 #[test]
+fn version_reports_package_and_commit_without_assets() {
+    let cwd = std::env::temp_dir().join(format!("th10_cli_version_{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).expect("create temp dir");
+    for args in [&["--version"][..], &["-V"][..], &["version"][..]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_th10"))
+            .env_clear()
+            .current_dir(&cwd)
+            .args(args)
+            .output()
+            .expect("run version");
+        assert!(
+            output.status.success(),
+            "version {args:?} failed: {}",
+            stderr(&output)
+        );
+        let text = stdout(&output);
+        assert_eq!(text.trim_end(), th10::version::label());
+        assert!(text.contains(th10::version::VERSION));
+        assert!(text.contains(th10::version::GIT_COMMIT));
+    }
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+#[test]
 fn help_and_version_without_home_or_display() {
     let sb = Sandbox::new();
-    for args in [&["--help"][..], &["-h"][..], &["help"][..], &["--version"][..]] {
+    for args in [
+        &["--help"][..],
+        &["-h"][..],
+        &["help"][..],
+        &["--version"][..],
+        &["-V"][..],
+        &["version"][..],
+    ] {
         let out = sb.command().args(args).output().expect("unexpected unwrap");
         assert!(out.status.success(), "args {args:?}: {:?}", out);
     }
     let help = sb.command().arg("--help").output().expect("unexpected unwrap");
     let help = String::from_utf8_lossy(&help.stdout);
     assert!(help.contains("th10 --version"));
-    for flag in ["--version", "-V"] {
+    assert!(help.contains("Show version and build commit"));
+    for flag in ["--version", "-V", "version"] {
         let out = sb.command().arg(flag).output().expect("unexpected unwrap");
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(
-            stdout.trim(),
-            format!("th10-rs {}", th10::startup::version_line()),
-            "flag {flag}"
-        );
-        assert!(stdout.contains("th10-rs 0.1.0"));
+        assert_eq!(stdout.trim(), th10::version::label(), "flag {flag}");
+        assert!(stdout.contains(th10::version::VERSION));
+        assert!(stdout.contains(th10::version::GIT_COMMIT));
     }
     assert!(!sb.installed_data().exists());
     assert!(!sb.installed_bin().exists());

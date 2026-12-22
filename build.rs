@@ -1,39 +1,34 @@
-#![forbid(unsafe_code)]
+//! Embeds the git build identity used by `th10 --version`.
 
-use std::path::PathBuf;
-use std::process::Command;
+fn git(args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("git").args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    for path in ["src", "tools", "Cargo.toml", "VERSION"] {
-        println!("cargo:rerun-if-changed={path}");
-    }
-
-    let version = std::fs::read_to_string("VERSION")
-        .ok()
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
-    println!("cargo:rustc-env=TH10_VERSION={version}");
-
-    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let git = manifest.join(".git");
-    println!("cargo:rerun-if-changed={}", git.join("HEAD").display());
-    if let Ok(head) = std::fs::read_to_string(git.join("HEAD")) {
-        if let Some(reference) = head.trim().strip_prefix("ref: ") {
-            println!("cargo:rerun-if-changed={}", git.join(reference).display());
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=src");
+    if let Some(git_dir) = git(&["rev-parse", "--absolute-git-dir"]) {
+        println!("cargo:rerun-if-changed={git_dir}/HEAD");
+        println!("cargo:rerun-if-changed={git_dir}/index");
+        println!("cargo:rerun-if-changed={git_dir}/packed-refs");
+        if let Some(head) = git(&["symbolic-ref", "-q", "HEAD"]) {
+            println!("cargo:rerun-if-changed={git_dir}/{head}");
         }
     }
-    println!("cargo:rerun-if-changed={}", git.join("index").display());
-
-    let revision = Command::new("git")
-        .args(["describe", "--always", "--dirty", "--abbrev=7"])
-        .current_dir(&manifest)
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        .filter(|revision| !revision.is_empty());
-    let revision = revision.as_deref().unwrap_or("unknown");
-    println!("cargo:rustc-env=TH10_BUILD_REVISION={revision}");
+    let mut commit =
+        git(&["rev-parse", "--short=7", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
+    if commit != "unknown"
+        && git(&["status", "--porcelain", "--untracked-files=no"])
+            .is_some_and(|status| !status.is_empty())
+    {
+        commit.push_str("-dirty");
+    }
+    println!("cargo:rustc-env=TH10_GIT_COMMIT={commit}");
 }

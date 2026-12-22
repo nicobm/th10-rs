@@ -721,6 +721,17 @@ pub fn install_from_source_at(
     })
 }
 
+/// Returns the one-line version banner printed by `th10 --version`.
+#[must_use]
+pub fn version_line() -> String {
+    crate::version::label()
+}
+
+/// Prints the version banner for `th10 --version` / `-V` / `version`.
+pub fn print_cli_version() {
+    println!("{}", version_line());
+}
+
 pub fn print_cli_help() {
     println!(
         "th10-rs (TH10 v1.00a) — Pure-Rust Wayland/Vulkan port of 東方風神録　～ Mountain of Faith.\n\
@@ -729,7 +740,7 @@ pub fn print_cli_help() {
            th10 [--assets <DIR>]              Launch the game\n\
            th10 install <DIR_OR_ZIP>          Verify & install assets + .desktop to ~/.local\n\
            th10 verify <DIR_OR_ZIP>           Verify assets without writing anything\n\
-           th10 --version                     Show version and commit revision\n\
+           th10 --version                     Show version and build commit\n\
            th10 --help                        Show this help message"
     );
 }

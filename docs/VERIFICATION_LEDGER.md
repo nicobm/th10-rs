@@ -110,13 +110,13 @@ cargo llvm-cov --all-targets --summary-only
 
 | Metric | Covered | Required | Coverage |
 | :--- | ---: | ---: | ---: |
-| Golden format / pipeline checks | 28 | 28 | 100.00% |
+| Golden format / pipeline checks | 29 | 29 | 100.00% |
 | Headless scenarios | 31 | 31 | 100.00% |
 | Live-asset scenarios | 14 | 14 | 100.00% |
 | All required scenarios | 45 | 45 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 297.
+Detected Rust `#[test]` functions: 299.
 
 ### Engineering guardrails
 
@@ -160,6 +160,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | Startup version archive lookup | startup | `test:src/startup.rs::startup_version_loads_archive_and_exact_version_name` | covered | th10.dat and th10_0100a.ver startup loader path |
 | ZWave streaming wave buffer model | audio | `test:src/audio/zwave.rs::streaming_factory_sets_notifications_and_handles_playback` | covered | DirectSound buffer notifications, streaming fill/silence/loop progress and reset |
 | Windows Shell Link .lnk local path | config | `test:src/platform/main.rs::running_instance_shutdown_checks_and_config_dialog` | covered | ShellLink LinkInfo local base path resolution used by ResolveShortcut startup title chain |
+| CLI version identity | cli | `test:tools/cli.rs::version_reports_package_and_commit_without_assets` | covered | --version/-V report package version and embedded git commit without assets |
 
 ### Required scenario coverage
 

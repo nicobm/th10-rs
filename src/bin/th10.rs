@@ -39,8 +39,8 @@ fn main() -> ExitCode {
                 th10::installer::print_cli_help();
                 return ExitCode::SUCCESS;
             }
-            "-V" | "--version" => {
-                println!("th10-rs {}", th10::startup::version_line());
+            "-V" | "--version" | "version" => {
+                th10::installer::print_cli_version();
                 return ExitCode::SUCCESS;
             }
             "verify" => {
