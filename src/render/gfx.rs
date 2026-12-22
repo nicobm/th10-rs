@@ -45,23 +45,7 @@ struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 }
 @group(0) @binding(0) var t: texture_2d<f32>;
 @group(0) @binding(1) var s: sampler;
-@fragment fn fs(i: VsOut) -> @location(0) vec4f {
-    // Sharp-bilinear pixel-art scaling: keep each source texel flat across its
-    // interior and blend only in a one-output-pixel band around texel edges.
-    // This avoids both full-frame bilinear blur and nearest-neighbor stair steps
-    // at non-integer window scales such as 640x480 -> 1024x768.
-    let source = vec2f(640.0, 480.0);
-    let texel = i.uv * source;
-    let pixels_per_texel = vec2f(1.0) / max(fwidth(texel), vec2f(1.0e-5));
-    let scale = max(pixels_per_texel, vec2f(1.0));
-    let centered = texel - vec2f(0.5);
-    let cell = floor(centered);
-    let frac = centered - cell;
-    let edge = vec2f(0.5) / scale;
-    let blend = clamp((frac - (vec2f(0.5) - edge)) * scale, vec2f(0.0), vec2f(1.0));
-    let sharp_texel = cell + vec2f(0.5) + blend;
-    return textureSample(t, s, sharp_texel / source);
-}
+@fragment fn fs(i: VsOut) -> @location(0) vec4f { return textureSample(t, s, i.uv); }
 "#;
 
 struct GpuTex {
@@ -419,8 +403,9 @@ impl Gfx {
             multiview_mask: None,
             cache: None,
         });
-        // Sharp-bilinear presentation: interior texels stay flat/crisp for the
-        // 640x480 pixel art while non-integer upscales blend only at texel edges.
+        // Linear presentation scaling matches the original D3D9 fullscreen
+        // presentation without hard nearest/sharp-bilinear stair steps at
+        // non-integer window scales such as 640x480 -> 1920x1080.
         let frame_bind = make_bind(&device, &blit_layout, &frame_view, &linear_clamp_sampler);
         let white_tex = device.create_texture_with_data(
             &queue,
@@ -1007,26 +992,6 @@ mod tests {
             Vertex::screen(0.0, 1.0, 0.0, uv0[0], uv1[1], [0; 4]),
             Vertex::screen(1.0, 1.0, 0.0, uv1[0], uv1[1], [0; 4]),
         ]
-    }
-
-    fn sharp_bilinear_texel(texel: f32, scale: f32) -> f32 {
-        let scale = scale.max(1.0);
-        let centered = texel - 0.5;
-        let cell = centered.floor();
-        let frac = centered - cell;
-        let edge = 0.5 / scale;
-        let blend = ((frac - (0.5 - edge)) * scale).clamp(0.0, 1.0);
-        cell + 0.5 + blend
-    }
-
-    #[test]
-    fn sharp_bilinear_keeps_texel_interiors_flat_and_smooths_edges() {
-        assert!((sharp_bilinear_texel(1.25, 1.0) - 1.25).abs() < 1e-6);
-        assert!((sharp_bilinear_texel(0.5, 1.6) - 0.5).abs() < 1e-6);
-        assert!((sharp_bilinear_texel(0.65, 1.6) - 0.5).abs() < 1e-6);
-        assert!((sharp_bilinear_texel(1.0, 1.6) - 1.0).abs() < 1e-6);
-        assert!((sharp_bilinear_texel(1.35, 1.6) - 1.5).abs() < 1e-6);
-        assert!((sharp_bilinear_texel(1.0, 2.0) - 1.0).abs() < 1e-6);
     }
 
     #[test]
