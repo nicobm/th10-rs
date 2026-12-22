@@ -66,7 +66,7 @@ pub fn resolve_game_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
 use crate::core::rng::Rng;
 use crate::core::stage::StageCamera;
 use crate::core::timer::set_anm_game_speed;
-use crate::render::text::TextRenderBuffer;
+use crate::render::text::{TextFontResources, TextHelper, TextRenderBuffer};
 
 pub const STARTUP_ARCHIVE_FILENAME: &str = "th10.dat";
 pub const STARTUP_VERSION_NUMBER: u32 = 0x100;
@@ -110,6 +110,7 @@ pub struct StartupRuntime {
     pub published_camera: StageCamera,
     pub secondary_camera: StageCamera,
     pub text_buffer: TextRenderBuffer,
+    pub text_fonts: TextFontResources,
 }
 
 /// `g_GameStartupVersionFilenameFormat` formatting (`th10_%.4x%c.ver`).
@@ -153,7 +154,7 @@ pub fn game_initialize_runtime_systems(
     host.create_fps_counter();
     host.start_input_device_thread();
     host.setup_vertex_buffer();
-    let text_buffer = TextRenderBuffer::create_text_buffer_with_rng(&mut rng);
+    let text_helper = TextHelper::create_text_buffer(&mut rng);
     Ok(StartupRuntime {
         version,
         time_tick,
@@ -162,7 +163,8 @@ pub fn game_initialize_runtime_systems(
         alternate_rng_seed: seed,
         published_camera,
         secondary_camera,
-        text_buffer,
+        text_buffer: text_helper.buffer,
+        text_fonts: text_helper.fonts,
     })
 }
 
@@ -573,6 +575,7 @@ mod tests {
         assert_eq!(runtime.rng, expected_rng);
         assert_eq!(runtime.text_buffer.unknown_000.as_slice(), expected_prefix.as_slice());
         assert_eq!(runtime.text_buffer.format, crate::render::text::TEXT_FORMAT_A4R4G4B4);
+        assert_eq!(runtime.text_fonts.active_count(), 15);
         assert_eq!(runtime.published_camera.viewport, crate::out::drawlist::Rect::PLAYFIELD);
         assert_eq!(
             runtime.secondary_camera.viewport,

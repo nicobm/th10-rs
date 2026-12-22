@@ -1,9 +1,15 @@
-//! Pure-Rust text rasterization with `ab_glyph` (no GDI, no FreeType C).
+//! Pure-Rust text renderer with an `ab_glyph` platform font backend (no GDI,
+//! no FreeType C).
 //!
-//! The CPU buffer stages of TH10's `TextRenderer.cpp` / `TextBufferInvertAlpha.cpp`
-//! / `TextSurfaceComposite.cpp` are kept in safe Rust as [`TextRenderBuffer`];
-//! glyph outlines still come from `ab_glyph` instead of GDI's MS Gothic bitmap
-//! faces, and rasterized overlays are emitted through `DrawCmd::Text`.
+//! The target's `TextRenderer.cpp` / `TextBufferInvertAlpha.cpp` /
+//! `TextSurfaceComposite.cpp` pipeline is translated into safe Rust:
+//! [`TextRenderBuffer`] owns the 1024x64 format-switched DIB state, the
+//! product `g_TextRenderFormats` table drives allocation, [`TextHelper`]
+//! models `CreateTextBuffer`/fifteen-size font resources, shadow and alternate
+//! `RenderTextToTexture` passes, alpha inversion/bleed and the source-rect
+//! upload contract. The Windows GDI `HFONT`/`TextOutA` face backend is replaced
+//! by the pure-Rust `ab_glyph` CJK font service; rasterized overlays are
+//! emitted through `DrawCmd::Text`.
 
 use std::sync::OnceLock;
 
@@ -23,9 +29,103 @@ const FONT_PATHS: &[&str] = &[
 
 static FONT_BYTES: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 
+pub const TEXT_FORMAT_X8R8G8B8: u32 = 0x16;
+pub const TEXT_FORMAT_R5G6B5: u32 = 0x17;
+pub const TEXT_FORMAT_X1R5G5B5: u32 = 0x18;
 pub const TEXT_FORMAT_A8R8G8B8: u32 = 0x15;
 pub const TEXT_FORMAT_A1R5G5B5: u32 = 0x19;
 pub const TEXT_FORMAT_A4R4G4B4: u32 = 0x1a;
+
+pub const TEXT_FONT_COUNT: usize = 15;
+/// `CreateFontA` height arguments for the fifteen glyph-width buckets
+/// `g_TextFont17`..`g_TextFont31`.
+pub const TEXT_FONT_HEIGHTS: [u32; TEXT_FONT_COUNT] = [
+    32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60,
+];
+/// CP932 face requested by `CreateFontA`.
+pub const TEXT_FONT_FACE_CP932: &str = "ＭＳ ゴシック";
+
+/// `TextRenderFormatInfo` from `g_TextRenderFormats` (ProductData).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextRenderFormatInfo {
+    pub format: i32,
+    pub bit_count: u32,
+    pub alpha_mask: u32,
+    pub red_mask: u32,
+    pub green_mask: u32,
+    pub blue_mask: u32,
+}
+
+pub const TEXT_RENDER_FORMATS: [TextRenderFormatInfo; 7] = [
+    TextRenderFormatInfo {
+        format: 0x16,
+        bit_count: 32,
+        alpha_mask: 0,
+        red_mask: 0x00ff_0000,
+        green_mask: 0x0000_ff00,
+        blue_mask: 0x0000_00ff,
+    },
+    TextRenderFormatInfo {
+        format: 0x15,
+        bit_count: 32,
+        alpha_mask: 0xff00_0000,
+        red_mask: 0x00ff_0000,
+        green_mask: 0x0000_ff00,
+        blue_mask: 0x0000_00ff,
+    },
+    TextRenderFormatInfo {
+        format: 0x18,
+        bit_count: 16,
+        alpha_mask: 0,
+        red_mask: 0x7c00,
+        green_mask: 0x03e0,
+        blue_mask: 0x001f,
+    },
+    TextRenderFormatInfo {
+        format: 0x17,
+        bit_count: 16,
+        alpha_mask: 0,
+        red_mask: 0xf800,
+        green_mask: 0x07e0,
+        blue_mask: 0x001f,
+    },
+    TextRenderFormatInfo {
+        format: 0x19,
+        bit_count: 16,
+        alpha_mask: 0x8000,
+        red_mask: 0x7c00,
+        green_mask: 0x03e0,
+        blue_mask: 0x001f,
+    },
+    TextRenderFormatInfo {
+        format: 0x1a,
+        bit_count: 16,
+        alpha_mask: 0xf000,
+        red_mask: 0x0f00,
+        green_mask: 0x00f0,
+        blue_mask: 0x000f,
+    },
+    TextRenderFormatInfo {
+        format: -1,
+        bit_count: 0,
+        alpha_mask: 0,
+        red_mask: 0,
+        green_mask: 0,
+        blue_mask: 0,
+    },
+];
+
+/// `FindTextRenderFormat` (0x436? helper): an explicit `-1` request returns
+/// NULL, otherwise walk `g_TextRenderFormats` to the first matching row or
+/// the terminating sentinel row.
+pub fn find_text_render_format(format: i32) -> Option<&'static TextRenderFormatInfo> {
+    if format == -1 {
+        return None;
+    }
+    TEXT_RENDER_FORMATS
+        .iter()
+        .find(|info| info.format == format || info.format == -1)
+}
 
 fn load_font() -> Option<&'static [u8]> {
     FONT_BYTES
@@ -100,18 +200,23 @@ impl TextRenderBuffer {
         buffer
     }
 
-    /// `TextRenderBufferView::TryAllocateBuffer` (0x436AF0).
+    /// `TextRenderBufferView::TryAllocateBuffer` (0x436AF0): row pitch is
+    /// `((width * bitCount) / 8 + 3) / 4 * 4` (DWORD-aligned), and the
+    /// requested DIB format is validated through `g_TextRenderFormats`.
     pub fn try_allocate_buffer(
         requested_width: u32,
         requested_height: u32,
         requested_format: u32,
     ) -> Option<Self> {
-        let bit_count = match requested_format {
-            TEXT_FORMAT_A8R8G8B8 => 32u32,
-            TEXT_FORMAT_A1R5G5B5 | TEXT_FORMAT_A4R4G4B4 => 16u32,
-            _ => return None,
-        };
-        let row_pitch = (requested_width.wrapping_mul(bit_count) / 8).div_ceil(4) * 4;
+        let requested = i32::try_from(requested_format).ok()?;
+        let format_info = find_text_render_format(requested)?;
+        if format_info.format == -1 || format_info.bit_count == 0 {
+            return None;
+        }
+        let row_pitch = (requested_width.wrapping_mul(format_info.bit_count) / 8)
+            .wrapping_add(3)
+            / 4
+            * 4;
         let image_size = row_pitch.wrapping_mul(requested_height);
         Some(Self {
             unknown_000: [0; 256],
@@ -424,6 +529,327 @@ impl TextRenderBuffer {
     }
 }
 
+/// Pixel rectangle passed to the text helper (`D3d9RectView`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl TextRect {
+    pub const fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+}
+
+/// Platform sink for `D3DXLoadSurfaceFromMemory` in the text helper. The
+/// concrete wgpu texture path is separate; tests record the upload rectangle,
+/// format and buffer bytes supplied by the renderer stages.
+pub trait TextTextureUpload {
+    #[allow(clippy::too_many_arguments)]
+    fn upload_text_surface(
+        &mut self,
+        destination: TextRect,
+        pixels: &[u8],
+        format: u32,
+        pitch: i32,
+        source: TextRect,
+        filter: u32,
+        color_key: u32,
+    );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextFont {
+    /// Inclusive lower glyph-width bucket (`g_TextFont17`..`g_TextFont31`).
+    pub glyph_width: u32,
+    /// GDI `CreateFontA` height argument (`32`..`60`, step 2).
+    pub height: u32,
+    pub face: &'static str,
+    pub alive: bool,
+}
+
+/// Pure-Rust counterpart of the fifteen shared `HFONT` globals. The GDI
+/// handle table is represented by optional font descriptors; `CreateFontA`
+/// fills all fifteen slots and `DeleteObject` retires them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextFontResources {
+    pub fonts: [Option<TextFont>; TEXT_FONT_COUNT],
+}
+
+impl Default for TextFontResources {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TextFontResources {
+    pub fn new() -> Self {
+        Self {
+            fonts: [None; TEXT_FONT_COUNT],
+        }
+    }
+
+    /// The fifteen `CreateFontA` calls in `TextHelperView::CreateTextBuffer`.
+    pub fn create_all(&mut self) {
+        for (index, height) in TEXT_FONT_HEIGHTS.iter().copied().enumerate() {
+            self.fonts[index] = Some(TextFont {
+                glyph_width: 17 + index as u32,
+                height,
+                face: TEXT_FONT_FACE_CP932,
+                alive: true,
+            });
+        }
+    }
+
+    /// `DeleteObject` sweep performed by `TextReleaseFontResources`.
+    pub fn release_all(&mut self) {
+        for slot in &mut self.fonts {
+            if let Some(font) = slot.as_mut() {
+                font.alive = false;
+            }
+            *slot = None;
+        }
+    }
+
+    pub fn select_for_glyph_width(&self, glyph_width: i32) -> Option<TextFont> {
+        self.fonts
+            .get(font_index_for_glyph_width(glyph_width))
+            .copied()
+            .flatten()
+            .filter(|font| font.alive)
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.fonts
+            .iter()
+            .filter(|font| font.is_some_and(|f| f.alive))
+            .count()
+    }
+}
+
+/// Font table order from the target's `if (glyphWidth <= N)` ladder:
+/// width <=17 selects font17, 18 selects font18, ..., 31+ selects font31.
+pub fn font_index_for_glyph_width(glyph_width: i32) -> usize {
+    let clamped = glyph_width.max(17);
+    (clamped - 17).min(14) as usize
+}
+
+/// `TextHelperView` owner: shared text bitmap plus the fifteen font slots.
+#[derive(Clone, Debug)]
+pub struct TextHelper {
+    pub buffer: TextRenderBuffer,
+    pub fonts: TextFontResources,
+}
+
+impl Default for TextHelper {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TextHelper {
+    pub fn new() -> Self {
+        Self {
+            buffer: TextRenderBuffer::new(),
+            fonts: TextFontResources::new(),
+        }
+    }
+
+    /// `TextHelperView::CreateTextBuffer` (0x437A00): allocate the 1024x64
+    /// A4R4G4B4 text bitmap (falling back to A8R8G8B8), fill the 256-byte
+    /// RNG prefix, then create all fifteen fixed-pitch font slots.
+    pub fn create_text_buffer(rng: &mut Rng) -> Self {
+        let buffer = TextRenderBuffer::create_text_buffer_with_rng(rng);
+        let mut fonts = TextFontResources::new();
+        fonts.create_all();
+        Self { buffer, fonts }
+    }
+
+    /// `TextReleaseFontResources` (0x437D10): release the bitmap buffer and
+    /// delete all fifteen font slots, with no null checks on the font slots.
+    pub fn release_font_resources(&mut self) -> bool {
+        let released = self.buffer.release_buffer();
+        self.fonts.release_all();
+        released
+    }
+
+    fn upload_rendered_text(
+        &self,
+        rectangle: TextRect,
+        glyph_width: i32,
+        target: &mut impl TextTextureUpload,
+    ) {
+        let width_delta = (rectangle.right as u32).wrapping_sub(rectangle.left as u32);
+        let mut source_right = width_delta
+            .wrapping_mul(2)
+            .wrapping_add(22) as i32;
+        if source_right > 1024 {
+            source_right = 1024;
+        }
+        let source = TextRect {
+            left: 0,
+            top: 0,
+            right: source_right,
+            bottom: (glyph_width as u32)
+                .wrapping_mul(2)
+                .wrapping_add(2) as i32,
+        };
+        target.upload_text_surface(
+            rectangle,
+            &self.buffer.pixels,
+            self.buffer.format,
+            self.buffer.pitch,
+            source,
+            4,
+            0,
+        );
+    }
+
+    /// `TextHelperView::RenderTextToTexture` (0x437DB0): shadow pass at
+    /// `(x*2+2, 2)` with color 0, foreground pass at `(x*2, 0)`, alpha
+    /// inversion before/after, alpha bleed and source-rect texture upload.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_text_to_texture(
+        &mut self,
+        rectangle: TextRect,
+        x: i32,
+        glyph_width: i32,
+        color: u32,
+        text: &str,
+        target: &mut impl TextTextureUpload,
+    ) -> bool {
+        if self.buffer.pixels.is_empty() {
+            return false;
+        }
+        let font = self.fonts.select_for_glyph_width(glyph_width);
+        let height = font
+            .map_or(TEXT_FONT_HEIGHTS[font_index_for_glyph_width(glyph_width)], |f| {
+                f.height
+            }) as f32;
+        let glyph_width = glyph_width.max(17);
+        self.buffer.pixels.fill(0);
+        let processed_rows = (glyph_width as u32).wrapping_mul(2).wrapping_add(6);
+        self.buffer.invert_alpha(processed_rows as i32);
+        draw_text_coverage(&mut self.buffer, x.wrapping_mul(2).wrapping_add(2), 2, text, height, 0);
+        draw_text_coverage(&mut self.buffer, x.wrapping_mul(2), 0, text, height, color);
+        self.buffer.invert_alpha(processed_rows as i32);
+        self.buffer.apply_alpha_bleed(processed_rows);
+        self.upload_rendered_text(rectangle, glyph_width, target);
+        true
+    }
+
+    /// `TextHelperView::RenderTextToTextureAlternate` (0x437FE0): fill the
+    /// 16-bit buffer with the high color nibbles, run a single foreground
+    /// pass and the same inversion/bleed/upload sequence.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_text_to_texture_alternate(
+        &mut self,
+        rectangle: TextRect,
+        x: i32,
+        glyph_width: i32,
+        color: u32,
+        text: &str,
+        target: &mut impl TextTextureUpload,
+    ) -> bool {
+        if self.buffer.pixels.is_empty() {
+            return false;
+        }
+        let font = self.fonts.select_for_glyph_width(glyph_width);
+        let height = font
+            .map_or(TEXT_FONT_HEIGHTS[font_index_for_glyph_width(glyph_width)], |f| {
+                f.height
+            }) as f32;
+        let glyph_width = glyph_width.max(17);
+        self.buffer.fill_color(color);
+        let processed_rows = (glyph_width as u32).wrapping_mul(2).wrapping_add(6);
+        self.buffer.invert_alpha(processed_rows as i32);
+        draw_text_coverage(&mut self.buffer, x.wrapping_mul(2), 0, text, height, color);
+        self.buffer.invert_alpha(processed_rows as i32);
+        self.buffer.apply_alpha_bleed(processed_rows);
+        self.upload_rendered_text(rectangle, glyph_width, target);
+        true
+    }
+}
+
+fn write_coverage_pixel(
+    buffer: &mut TextRenderBuffer,
+    px: i32,
+    py: i32,
+    color: u32,
+    coverage: u8,
+) {
+    if coverage == 0 || px < 0 || py < 0 {
+        return;
+    }
+    let width = buffer.width as i32;
+    let height = buffer.height as i32;
+    if px >= width || py >= height {
+        return;
+    }
+    let pitch = buffer.pitch.max(0) as usize;
+    let pixel_size = match buffer.format {
+        TEXT_FORMAT_A4R4G4B4 => 2usize,
+        TEXT_FORMAT_A8R8G8B8 | TEXT_FORMAT_X8R8G8B8 => 4usize,
+        _ => return,
+    };
+    let index = py as usize * pitch + px as usize * pixel_size;
+    if index + pixel_size > buffer.pixels.len() {
+        return;
+    }
+    match buffer.format {
+        TEXT_FORMAT_A4R4G4B4 => {
+            let rgb = (((color >> 20) & 15) << 8)
+                | (((color >> 12) & 15) << 4)
+                | ((color >> 4) & 15);
+            let cov = (u32::from(coverage) * 15 + 127) / 255;
+            let pre_alpha = (15 - cov) as u16;
+            let pixel = (pre_alpha << 12) | (rgb as u16 & 0x0fff);
+            buffer.pixels[index..index + 2].copy_from_slice(&pixel.to_le_bytes());
+        }
+        TEXT_FORMAT_A8R8G8B8 | TEXT_FORMAT_X8R8G8B8 => {
+            let b = (color & 0xff) as u8;
+            let g = ((color >> 8) & 0xff) as u8;
+            let r = ((color >> 16) & 0xff) as u8;
+            let pre_alpha = 255u8.saturating_sub(coverage);
+            buffer.pixels[index] = b;
+            buffer.pixels[index + 1] = g;
+            buffer.pixels[index + 2] = r;
+            buffer.pixels[index + 3] = pre_alpha;
+        }
+        _ => {}
+    }
+}
+
+fn draw_text_coverage(
+    buffer: &mut TextRenderBuffer,
+    dest_x: i32,
+    dest_y: i32,
+    text: &str,
+    cell: f32,
+    color: u32,
+) {
+    let Some((mask_width, _, mask)) = rasterize_coverage(text, cell) else {
+        return;
+    };
+    let mask_width = (mask_width as usize).max(1);
+    for (index, &coverage) in mask.iter().enumerate() {
+        if coverage == 0 {
+            continue;
+        }
+        let px = dest_x + (index % mask_width) as i32;
+        let py = dest_y + (index / mask_width) as i32;
+        write_coverage_pixel(buffer, px, py, color, coverage);
+    }
+}
+
 fn rgba8_alpha_bleed(pixels: &mut [u8], width: usize, height: usize) {
     if width == 0 || height == 0 || pixels.len() < width * height * 4 {
         return;
@@ -468,9 +894,7 @@ fn rgba8_alpha_bleed(pixels: &mut [u8], width: usize, height: usize) {
     }
 }
 
-/// Rasterizes one line of text into white RGBA8 with coverage in the alpha
-/// channel. `cell` is the glyph cell height in pixels (e.g. 16.0 * scale).
-pub fn rasterize(text: &str, cell: f32) -> Option<(u32, u32, Vec<u8>)> {
+fn rasterize_coverage(text: &str, cell: f32) -> Option<(u32, u32, Vec<u8>)> {
     use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
     let bytes = load_font()?;
     let font = FontRef::try_from_slice(bytes).ok()?;
@@ -483,7 +907,7 @@ pub fn rasterize(text: &str, cell: f32) -> Option<(u32, u32, Vec<u8>)> {
     }
     let w = width.ceil().max(1.0) as u32 + 2;
     let h = (cell * 1.5).ceil().max(1.0) as u32 + 2;
-    let mut rgba = vec![0u8; w as usize * h as usize * 4];
+    let mut coverage = vec![0u8; w as usize * h as usize];
     let baseline = cell * 0.86 + 1.0;
     let mut pen = 1.0f32;
     for ch in text.chars() {
@@ -494,18 +918,29 @@ pub fn rasterize(text: &str, cell: f32) -> Option<(u32, u32, Vec<u8>)> {
             continue;
         };
         let bounds = outline.px_bounds();
-        outline.draw(|gx, gy, coverage| {
+        outline.draw(|gx, gy, coverage_value| {
             let px = bounds.min.x as i32 + gx as i32;
             let py = bounds.min.y as i32 + gy as i32;
             if px >= 0 && py >= 0 && (px as u32) < w && (py as u32) < h {
-                let a = (coverage.clamp(0.0, 1.0) * 255.0) as u8;
-                let off = (py as usize * w as usize + px as usize) * 4;
-                rgba[off] = 255;
-                rgba[off + 1] = 255;
-                rgba[off + 2] = 255;
-                rgba[off + 3] = a;
+                let a = (coverage_value.clamp(0.0, 1.0) * 255.0) as u8;
+                coverage[py as usize * w as usize + px as usize] = a;
             }
         });
+    }
+    Some((w, h, coverage))
+}
+
+/// Rasterizes one line of text into white RGBA8 with coverage in the alpha
+/// channel. `cell` is the glyph cell height in pixels (e.g. 16.0 * scale).
+pub fn rasterize(text: &str, cell: f32) -> Option<(u32, u32, Vec<u8>)> {
+    let (w, h, coverage) = rasterize_coverage(text, cell)?;
+    let mut rgba = vec![0u8; w as usize * h as usize * 4];
+    for (index, &alpha) in coverage.iter().enumerate() {
+        let off = index * 4;
+        rgba[off] = 255;
+        rgba[off + 1] = 255;
+        rgba[off + 2] = 255;
+        rgba[off + 3] = alpha;
     }
     // Mirror the original post-raster alpha bleed so linear filtering does
     // not sample black RGB from transparent texels at glyph edges.
@@ -636,6 +1071,188 @@ mod tests {
         assert_eq!((buffer.width, buffer.height), (1024, 64));
         assert_eq!(rng, expected);
         assert!(buffer.pixels.iter().all(|&b| b == 0));
+    }
+
+
+    #[derive(Default)]
+    struct RecordingUpload {
+        calls: Vec<UploadCall>,
+    }
+
+    struct UploadCall {
+        destination: TextRect,
+        pixels_len: usize,
+        format: u32,
+        pitch: i32,
+        source: TextRect,
+        filter: u32,
+        color_key: u32,
+        pixels: Vec<u8>,
+    }
+
+    impl TextTextureUpload for RecordingUpload {
+        fn upload_text_surface(
+            &mut self,
+            destination: TextRect,
+            pixels: &[u8],
+            format: u32,
+            pitch: i32,
+            source: TextRect,
+            filter: u32,
+            color_key: u32,
+        ) {
+            self.calls.push(UploadCall {
+                destination,
+                pixels_len: pixels.len(),
+                format,
+                pitch,
+                source,
+                filter,
+                color_key,
+                pixels: pixels.to_vec(),
+            });
+        }
+    }
+
+    #[test]
+    fn format_table_matches_product_data_and_allocation_uses_bit_count() {
+        assert!(find_text_render_format(-1).is_none());
+        assert_eq!(find_text_render_format(0x16).expect("fmt 16").red_mask, 0x00ff_0000);
+        assert_eq!(find_text_render_format(0x15).expect("fmt 15").alpha_mask, 0xff00_0000);
+        assert_eq!(find_text_render_format(0x1a).expect("fmt 1a").alpha_mask, 0xf000);
+        assert_eq!(find_text_render_format(0x99).expect("sentinel").format, -1);
+        for info in &TEXT_RENDER_FORMATS[..6] {
+            let buffer = TextRenderBuffer::try_allocate_buffer(3, 2, info.format as u32)
+                .expect("supported format");
+            let expected_pitch = (3u32 * info.bit_count / 8).div_ceil(4) * 4;
+            assert_eq!(buffer.pitch, expected_pitch as i32, "format {:#x}", info.format);
+            assert_eq!(buffer.image_size, expected_pitch * 2);
+            assert_eq!(buffer.format, info.format as u32);
+        }
+        assert!(TextRenderBuffer::try_allocate_buffer(1, 1, 0x99).is_none());
+        assert!(TextRenderBuffer::try_allocate_buffer(1, 1, u32::MAX).is_none());
+        let mut buffer = TextRenderBuffer::try_allocate_buffer(4, 2, TEXT_FORMAT_A4R4G4B4)
+            .expect("allocate");
+        assert!(buffer.release_buffer());
+        assert!(!buffer.release_buffer());
+        assert!(!buffer.allocated);
+        assert_eq!(buffer.format, u32::MAX);
+        assert!(buffer.pixels.is_empty());
+    }
+
+    #[test]
+    fn text_helper_creates_fifteen_fonts_and_release_clears_resources() {
+        let mut rng = Rng::seeded(0x1234);
+        let mut helper = TextHelper::create_text_buffer(&mut rng);
+        assert_eq!(helper.fonts.active_count(), 15);
+        let first = helper.fonts.fonts[0].expect("font17");
+        assert_eq!(first.glyph_width, 17);
+        assert_eq!(first.height, 32);
+        assert_eq!(first.face, TEXT_FONT_FACE_CP932);
+        let last = helper.fonts.fonts[14].expect("font31");
+        assert_eq!(last.glyph_width, 31);
+        assert_eq!(last.height, 60);
+        assert_eq!(font_index_for_glyph_width(0), 0);
+        assert_eq!(font_index_for_glyph_width(17), 0);
+        assert_eq!(font_index_for_glyph_width(18), 1);
+        assert_eq!(font_index_for_glyph_width(22), 5);
+        assert_eq!(font_index_for_glyph_width(30), 13);
+        assert_eq!(font_index_for_glyph_width(31), 14);
+        assert_eq!(font_index_for_glyph_width(200), 14);
+        assert_eq!(helper.fonts.select_for_glyph_width(22).expect("font22").height, 42);
+        assert_eq!(helper.buffer.format, TEXT_FORMAT_A4R4G4B4);
+        assert!(helper.release_font_resources());
+        assert_eq!(helper.fonts.active_count(), 0);
+        assert!(helper.fonts.select_for_glyph_width(17).is_none());
+        assert!(!helper.buffer.allocated);
+        assert!(!helper.release_font_resources());
+    }
+
+    #[test]
+    fn render_text_to_texture_runs_shadow_foreground_bleed_and_upload_rect() {
+        let mut rng = Rng::seeded(7);
+        let mut helper = TextHelper::create_text_buffer(&mut rng);
+        let rect = TextRect::new(0, 0, 100, 20);
+        let mut upload = RecordingUpload::default();
+        assert!(helper.render_text_to_texture(
+            rect,
+            2,
+            17,
+            0x00ff_0000,
+            "A",
+            &mut upload
+        ));
+        assert_eq!(upload.calls.len(), 1);
+        let call = &upload.calls[0];
+        assert_eq!(call.destination, rect);
+        assert_eq!(call.pixels_len, 1024 * 64 * 2);
+        assert_eq!(call.format, TEXT_FORMAT_A4R4G4B4);
+        assert_eq!(call.pitch, 2048);
+        assert_eq!(call.source, TextRect::new(0, 0, 222, 36));
+        assert_eq!(call.filter, 4);
+        assert_eq!(call.color_key, 0);
+        if rasterize_coverage("A", 32.0).is_some() {
+            // Post-invert glyph pixels carry nonzero alpha nibbles, while
+            // far-away pixels stayed transparent.
+            assert!(call.pixels.iter().skip(1).step_by(2).any(|b| b & 0xf0 != 0));
+        }
+
+        // Clamp source right edge to 1024, clamp tiny glyph width to 17, and
+        // select the >=31 font bucket bottom row.
+        let mut upload_clamped = RecordingUpload::default();
+        assert!(helper.render_text_to_texture(
+            TextRect::new(0, 0, 600, 20),
+            0,
+            5,
+            0x00ff_ffff,
+            "B",
+            &mut upload_clamped
+        ));
+        let call = upload_clamped.calls.last().expect("clamped upload");
+        assert_eq!(call.source, TextRect::new(0, 0, 1024, 36));
+        let mut upload_w31 = RecordingUpload::default();
+        assert!(helper.render_text_to_texture(
+            rect,
+            0,
+            31,
+            0x00ff_ffff,
+            "C",
+            &mut upload_w31
+        ));
+        let call = upload_w31.calls.last().expect("w31 upload");
+        assert_eq!(call.source.bottom, 64);
+        assert!(call.source.right <= 1024);
+    }
+
+    #[test]
+    fn render_text_to_texture_alternate_uses_fill_path_and_same_upload_contract() {
+        let mut rng = Rng::seeded(9);
+        let mut helper = TextHelper::create_text_buffer(&mut rng);
+        let rect = TextRect::new(1, 2, 65, 22);
+        let mut upload = RecordingUpload::default();
+        assert!(helper.render_text_to_texture_alternate(
+            rect,
+            1,
+            20,
+            0x0012_3456,
+            "B",
+            &mut upload
+        ));
+        let call = upload.calls.last().expect("alternate upload");
+        assert_eq!(call.destination, rect);
+        let expected_right = ((65i32 as u32).wrapping_sub(1) * 2 + 22) as i32;
+        assert_eq!(
+            call.source,
+            TextRect::new(0, 0, expected_right, 20 * 2 + 2)
+        );
+        assert_eq!(call.format, TEXT_FORMAT_A4R4G4B4);
+        assert_eq!(call.pitch, 2048);
+        if rasterize_coverage("B", 40.0).is_some() {
+            assert_ne!(
+                helper.buffer.pixels.iter().filter(|&&b| b != 0).count(),
+                0
+            );
+        }
     }
 
 }
