@@ -7,6 +7,7 @@
 //! distance to the player and expire after 60 ticks.
 
 use crate::core::anm::{AnmManager, AnmVm, LoadedId};
+use crate::core::chain::{Chain, ChainId, FLAG_ENABLED};
 use crate::core::timer::{Timer, anm_game_speed};
 use crate::core::types::{Color, Float3};
 use crate::out::drawlist::Recorder;
@@ -42,6 +43,10 @@ pub struct PopupManager {
     pub records: Vec<PopupRecord>,
     pub next_popup_index: i32,
     pub digit_anm: Option<LoadedId>,
+    pub update_task: Option<ChainId>,
+    pub draw_task: Option<ChainId>,
+    pub popup_vm: AnmVm,
+    pub initialized: bool,
 }
 
 impl PopupManager {
@@ -50,7 +55,42 @@ impl PopupManager {
             records: vec![PopupRecord::default(); POPUP_RECORD_COUNT],
             next_popup_index: 0,
             digit_anm,
+            update_task: None,
+            draw_task: None,
+            popup_vm: AnmVm::default(),
+            initialized: false,
         }
+    }
+
+    /// `ScriptViewerPopupOwnerView::Initialize` (0x42B4D0): register calc
+    /// priority 15 and draw priority 35 tasks (both disabled/pending bit 1
+    /// cleared), then initialize the persistent popup VM with digit sprite
+    /// 196 from `ascii.anm`.
+    pub fn initialize(
+        &mut self,
+        chain: &mut Chain,
+        digit_anm: Option<LoadedId>,
+        anm: &mut AnmManager,
+    ) -> i32 {
+        self.digit_anm = digit_anm;
+        let mut update = chain.alloc(0);
+        update.flags &= !FLAG_ENABLED;
+        chain.add_to_calc(update.clone(), 15);
+        self.update_task = Some(update.id);
+
+        let mut draw = chain.alloc(0);
+        draw.flags &= !FLAG_ENABLED;
+        chain.add_to_draw(draw.clone(), 35);
+        self.draw_task = Some(draw.id);
+
+        self.popup_vm = AnmVm::default();
+        self.popup_vm.initialize();
+        self.popup_vm.anm_file = digit_anm;
+        if digit_anm.is_some() {
+            let _ = anm.set_sprite(&mut self.popup_vm, POPUP_SPRITE_NORMAL);
+        }
+        self.initialized = true;
+        0
     }
 
     pub fn reset(&mut self) {
@@ -161,6 +201,20 @@ impl PopupManager {
     }
 }
 
+/// `GameCreateOwner42B660`: construct the popup owner, initialize tasks and
+/// digit VM, and clean it up on initialization failure.
+pub fn create_popup_owner(
+    chain: &mut Chain,
+    digit_anm: Option<LoadedId>,
+    anm: &mut AnmManager,
+) -> Option<Box<PopupManager>> {
+    let mut owner = Box::new(PopupManager::new(digit_anm));
+    if owner.initialize(chain, digit_anm, anm) != 0 {
+        return None;
+    }
+    Some(owner)
+}
+
 pub fn popup_alpha(distance: i32) -> i32 {
     if distance > 4096 {
         208
@@ -241,5 +295,22 @@ mod tests {
         assert_eq!(popup_digit_sprite(52, 3), 210);
         assert_eq!(popup_digit_sprite(55, 10), 206);
         assert_eq!(popup_digit_sprite(56, 3), 220);
+    }
+
+    #[test]
+    fn popup_owner_initialize_registers_disabled_tasks_and_vm() {
+        let mut chain = Chain::new();
+        let mut anm = AnmManager::new();
+        let owner = create_popup_owner(&mut chain, None, &mut anm).expect("unexpected unwrap");
+        assert!(owner.initialized);
+        assert_eq!(owner.update_task, Some(chain.calc_list()[0].id));
+        assert_eq!(owner.draw_task, Some(chain.draw_list()[0].id));
+        assert_eq!(chain.calc_list()[0].prio, 15);
+        assert_eq!(chain.draw_list()[0].prio, 35);
+        assert_eq!(chain.calc_list()[0].flags & FLAG_ENABLED, 0);
+        assert_eq!(chain.draw_list()[0].flags & FLAG_ENABLED, 0);
+        assert_eq!(owner.popup_vm.flags & 7, 7);
+        assert_eq!(owner.popup_vm.anm_file, None);
+        assert_eq!(owner.popup_vm.active_sprite_index, -1);
     }
 }

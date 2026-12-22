@@ -1,0 +1,42 @@
+scenario	kind	evidence	notes
+archive_install_and_verify	headless	test:tools/cli.rs::verify_and_install_directory_without_touching_real_home	Asset folder verification and rootless install transaction
+config_defaults_and_validation	headless	test:src/formats/cfg.rs::defaults_roundtrip	th10.cfg defaults, validation and round-trip
+title_menu_and_options	headless	test:src/core/frontend.rs::main_menu_opens_and_enters_options	Title to main menu and options flow
+difficulty_character_shot_selection	headless	test:src/core/frontend.rs::selection_flow_reaches_start_game	Selection cursors through start-game launch request
+key_config_swap_and_commit	headless	test:src/core/frontend.rs::key_config_swaps_bindings_and_commits	Keyboard binding edit and commit
+game_manager_stage_lifecycle	headless	test:src/core/game_manager.rs::first_update_prepares_stage_and_plays_music_then_ticks	Stage preparation, music request and frame timing
+supervisor_mode_graph	headless	test:src/core/supervisor.rs::stage_transitions_and_ending_return_paths	Mode transition actions and ending return
+player_movement_and_collision_death	headless	test:src/core/player.rs::death_state_transitions_respawn_and_game_over	Damage state, respawn recovery and game-over request
+player_shots_options_and_damage	headless	test:src/core/player.rs::shot_damage_marks_hit_transition_and_scores	Shot damage, transition marks and score events
+player_option_power_vms	headless	test:src/core/player.rs::option_power_creates_and_retires_secondary_vms	Option VM creation/retirement at power thresholds
+enemy_ecl_spawn_callbacks_and_damage	headless	test:src/core/enemy.rs::enemy_update_applies_player_shot_damage_and_death_rewards	Enemy ECL update, damage, death and drops
+bullet_patterns_and_cancel	headless	test:src/core/bullet.rs::spawn_pattern_fills_pool_and_aims	Bullet spawn/aim modes and pool behavior
+laser_types_and_cancel	headless	test:src/core/laser.rs::timed_laser_runs_phase_machine_and_expires	Timed laser phase state and expiry
+items_gravity_attraction_and_pickup	headless	test:src/core/item.rs::gravity_and_attract_move_toward_player_and_pickup_scores	Item physics, attraction and pickup scoring
+bomb_transition_and_cancel	headless	test:src/core/bomb.rs::start_transition_sets_state_events_and_rank_penalty	Bomb state, events, rank penalty and cancel hooks
+hud_boss_gauge_and_spell_panel	headless	test:src/core/hud.rs::boss_gauge_smooths_up_snaps_down_and_clears_without_boss	HUD boss gauge smoothing, snapping and clear behavior
+dialogue_and_message_flow	headless	test:src/core/message.rs::dialogue_runs_text_wait_and_end_sequence	Message VM text lines, waits and completion
+hint_loading_and_export	headless	test:src/core/hint.rs::parses_stage_entries_fields_and_comments	Hint script parse, fields and comments
+ending_script_sequence	headless	test:src/core/ending.rs::script_text_color_wait_transition_and_end	Ending script opcodes, waits and end state
+replay_record_and_playback	headless	test:src/core/replay_runtime.rs::playback_restores_state_and_streams_records	Replay state restoration and frame record streaming
+pause_and_result_menus	headless	test:src/core/result.rs::pause_menu_resume_flow_and_confirmation_shortcuts	Pause menu resume and confirmation shortcuts
+score_entry_and_replay_save	headless	test:src/core/frontend.rs::score_entry_screen_inserts_score_edits_name_and_opens_replay_save	Score insertion, name entry and replay-save handoff
+practice_screen_pages	headless	test:src/core/frontend.rs::practice_screen_navigates_pages_and_refreshes_spell_rows	Practice cursor pages and spell-history rows
+music_room_parser_and_playback	headless	test:src/core/frontend.rs::music_room_parses_comments_warns_locked_track_and_plays	Music room comments, locked-track warning and playback request
+sound_queue_and_fade_service	headless	test:src/core/sound.rs::play_music_queues_conditional_release_and_load_slot	Sound command queue and conditional release/load
+transition_state_and_draw	headless	test:src/core/transition.rs::shake_envelope_respects_flags_and_runs_three_phases	Transition update phases and shake publication
+debug_script_test_viewer	headless	test:src/core/spt_test.rs::active_vm_runs_until_instruction_clears_then_retires	Debug SptTest cursor/VM lifecycle
+title_boot_render	live-assets	-	Title frame rendering on Wayland/Vulkan with real assets not scripted
+main_menu_navigation	live-assets	-	Real-asset main menu navigation not scripted
+options_and_key_config_live	live-assets	-	Live options/key-config screens not scripted
+difficulty_and_start_game_live	live-assets	-	Live difficulty/character/shot selection into gameplay not scripted
+stage1_playfield_and_enemies	live-assets	-	Stage 1 playfield, enemies and bullets not scripted with real assets
+stage1_boss_dialogue_and_spellcard	live-assets	-	Stage 1 boss dialogue and spell-card flow not scripted
+pause_and_retry_live	live-assets	-	Live pause/confirmation/retry flow not scripted
+death_gameover_and_result_live	live-assets	-	Live death, game-over and result flow not scripted
+score_entry_and_replay_save_live	live-assets	-	Live score entry, name editing and replay save not scripted
+replay_playback_live	live-assets	-	Live replay playback from saved/attract files not scripted
+stages2_to6_and_extra_live	live-assets	-	Remaining stages and Extra flow not scripted
+ending_playback_live	live-assets	-	Ending scripts/animation playback from real assets not scripted
+practice_and_music_room_live	live-assets	-	Live practice and music-room screens not scripted
+live_audio_bgm_and_sfx	live-assets	-	Live PulseAudio BGM and SE output not asserted

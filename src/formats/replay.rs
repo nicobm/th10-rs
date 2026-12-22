@@ -451,8 +451,13 @@ impl Replay {
         {
             let mut u = header.user_data_offset as usize;
             while u + 0x0c <= raw.len() {
-                let magic = u32::from_le_bytes(raw[u..u + 4].try_into().unwrap());
-                let size = i32::from_le_bytes(raw[u + 4..u + 8].try_into().unwrap());
+                let magic = u32::from_le_bytes([raw[u], raw[u + 1], raw[u + 2], raw[u + 3]]);
+                let size = i32::from_le_bytes([
+                    raw[u + 4],
+                    raw[u + 5],
+                    raw[u + 6],
+                    raw[u + 7],
+                ]);
                 if magic != USER_MAGIC || size < 0x0c {
                     break;
                 }
@@ -580,8 +585,8 @@ mod tests {
             records,
             fps,
         });
-        let bytes = replay.save().unwrap();
-        let parsed = Replay::parse(&bytes).unwrap();
+        let bytes = replay.save().expect("unexpected unwrap");
+        let parsed = Replay::parse(&bytes).expect("unexpected unwrap");
         assert_eq!(parsed.data.name_string(), "TEST    ");
         assert_eq!(parsed.stages.len(), 1);
         assert_eq!(parsed.stages[0].records.len(), 2);

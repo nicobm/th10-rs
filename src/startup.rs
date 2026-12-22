@@ -505,7 +505,7 @@ mod tests {
             tick: 0,
             calls: Vec::new(),
         };
-        let version = game_load_startup_version(&mut host).unwrap();
+        let version = game_load_startup_version(&mut host).expect("unexpected unwrap");
         assert_eq!(version.data, b"version-a");
         assert_eq!(version.size, 9);
         assert_eq!(
@@ -565,7 +565,7 @@ mod tests {
         let mut expected_rng = Rng::seeded(0x5678);
         let expected_prefix: Vec<u8> =
             (0..256).map(|_| (expected_rng.next_u16() >> 9) as u8).collect();
-        let runtime = game_initialize_runtime_systems(&mut host).unwrap();
+        let runtime = game_initialize_runtime_systems(&mut host).expect("unexpected unwrap");
         assert_eq!(runtime.version.data, b"version-a");
         assert_eq!(runtime.time_tick, 0x1234_5678);
         assert_eq!(runtime.text_color, 0xff00_0000);
@@ -721,7 +721,7 @@ mod tests {
     fn startup_worker_registers_disabled_tasks_and_cleans_up_in_order() {
         let mut chain = Chain::new();
         let mut host = TestWorkerHost::new();
-        let mut worker = create_startup_worker(&mut chain, &mut host).unwrap();
+        let mut worker = create_startup_worker(&mut chain, &mut host).expect("unexpected unwrap");
         assert_eq!(worker.flags & 2, 2);
         assert_eq!(chain.calc_list().len(), 1);
         assert_eq!(chain.draw_list().len(), 1);
@@ -755,7 +755,7 @@ mod tests {
     fn startup_thread_loads_resources_enables_tasks_and_draws_vms() {
         let mut chain = Chain::new();
         let mut host = TestWorkerHost::new();
-        let mut worker = create_startup_worker(&mut chain, &mut host).unwrap();
+        let mut worker = create_startup_worker(&mut chain, &mut host).expect("unexpected unwrap");
         host.events.clear();
         assert_eq!(worker.startup_thread(&mut chain, &mut host), 0);
         assert_eq!(
@@ -816,7 +816,7 @@ mod tests {
         let mut chain = Chain::new();
         let mut host = TestWorkerHost::new();
         host.fail_preload = Some(1);
-        let mut worker = create_startup_worker(&mut chain, &mut host).unwrap();
+        let mut worker = create_startup_worker(&mut chain, &mut host).expect("unexpected unwrap");
         host.events.clear();
         assert_eq!(worker.startup_thread(&mut chain, &mut host), 0);
         assert_eq!(host.events, vec!["preload:1:sig.anm", "mode:3"]);
@@ -829,7 +829,7 @@ mod tests {
         let mut chain = Chain::new();
         let mut host = TestWorkerHost::new();
         host.ascii_ok = false;
-        let mut worker = create_startup_worker(&mut chain, &mut host).unwrap();
+        let mut worker = create_startup_worker(&mut chain, &mut host).expect("unexpected unwrap");
         host.events.clear();
         worker.startup_thread(&mut chain, &mut host);
         assert_eq!(
@@ -850,7 +850,7 @@ mod tests {
         let mut chain = Chain::new();
         let mut host = TestWorkerHost::new();
         host.fail_preload = Some(0);
-        let mut worker = create_startup_worker(&mut chain, &mut host).unwrap();
+        let mut worker = create_startup_worker(&mut chain, &mut host).expect("unexpected unwrap");
         host.events.clear();
         worker.startup_thread(&mut chain, &mut host);
         assert_eq!(
@@ -873,7 +873,7 @@ mod tests {
         let mut host = TestWorkerHost::new();
         host.bgm_formats_ok = false;
         host.options = 0x10;
-        let mut worker = create_startup_worker(&mut chain, &mut host).unwrap();
+        let mut worker = create_startup_worker(&mut chain, &mut host).expect("unexpected unwrap");
         host.events.clear();
         worker.startup_thread(&mut chain, &mut host);
         assert!(host.events.contains(&"log_error".to_owned()));

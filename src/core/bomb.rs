@@ -227,7 +227,7 @@ mod tests {
     use crate::formats::sht::PlayerOptionData;
 
     fn test_player() -> Player {
-        let data = PlayerOptionData::parse(vec![0u8; 0x120]).unwrap();
+        let data = PlayerOptionData::parse(vec![0u8; 0x120]).expect("unexpected unwrap");
         Player::new(data, 0, 0, 0)
     }
 
@@ -473,7 +473,7 @@ mod tests {
         bomb.position = Float3::new(0.0, 20.0, 0.0);
         bomb.damage_mode = 0;
         bomb.emit_auxiliary(&mut anm, &mut bullets, Some(&mut lasers), &mut player, &globals);
-        let laser = lasers.find(1).unwrap();
+        let laser = lasers.find(1).expect("unexpected unwrap");
         assert_eq!(laser.removal_phase, 1);
         assert!(lasers
             .events

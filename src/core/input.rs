@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn script_parser() {
-        let v = parse_script("2:0x11, 1:0x1001 # comment\n3:0").unwrap();
+        let v = parse_script("2:0x11, 1:0x1001 # comment\n3:0").expect("unexpected unwrap");
         assert_eq!(v, vec![0x11, 0x11, 0x1001, 0, 0, 0]);
     }
 }

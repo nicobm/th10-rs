@@ -1668,7 +1668,7 @@ mod tests {
     use crate::formats::sht::PlayerOptionData;
 
     fn test_player() -> Player {
-        let data = PlayerOptionData::parse(vec![0u8; 0x120]).unwrap();
+        let data = PlayerOptionData::parse(vec![0u8; 0x120]).expect("unexpected unwrap");
         let mut player = Player::new(data, 0, 0, 0);
         player.highlight_timer.set_current(0);
         player
@@ -1719,7 +1719,7 @@ mod tests {
         assert_eq!(manager.spawn_line(1, straight_request(), &mut anm), 1);
         assert_eq!(manager.active_count(), 1);
         {
-            let laser = manager.find(1).unwrap();
+            let laser = manager.find(1).expect("unexpected unwrap");
             assert_eq!(laser.state, 2);
             assert_eq!(laser.length, 10.0);
             assert_eq!(laser.width, 8.0);
@@ -1728,15 +1728,15 @@ mod tests {
         }
         // Extension before movement.
         manager.update(&mut anm, &mut player, None, None, false);
-        let laser = manager.find(1).unwrap();
+        let laser = manager.find(1).expect("unexpected unwrap");
         assert_eq!(laser.length, 14.0);
         assert_eq!(laser.position, Float3::new(0.0, 100.0, 0.0));
         manager.update(&mut anm, &mut player, None, None, false);
-        assert_eq!(manager.find(1).unwrap().length, 18.0);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").length, 18.0);
         manager.update(&mut anm, &mut player, None, None, false);
-        assert_eq!(manager.find(1).unwrap().length, 20.0);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").length, 20.0);
         manager.update(&mut anm, &mut player, None, None, false);
-        let laser = manager.find(1).unwrap();
+        let laser = manager.find(1).expect("unexpected unwrap");
         assert_eq!(laser.position.x, 4.0);
         assert!(laser.traveled > 4.0);
         assert_eq!(laser.timer.current, 4);
@@ -1762,13 +1762,13 @@ mod tests {
         manager.spawn_line(1, request, &mut anm);
         // First update: turn timer starts at 0, duration 2; advances and tick.
         manager.update(&mut anm, &mut player, None, None, false);
-        assert!(manager.find(1).unwrap().flags & LASER_FLAG_TURN != 0);
+        assert!(manager.find(1).expect("unexpected unwrap").flags & LASER_FLAG_TURN != 0);
         // Second update current 1 < duration 2, decelerating magnitude.
         manager.update(&mut anm, &mut player, None, None, false);
-        assert!(manager.find(1).unwrap().flags & LASER_FLAG_TURN != 0);
+        assert!(manager.find(1).expect("unexpected unwrap").flags & LASER_FLAG_TURN != 0);
         // Third update completes the turn: angle += PI/2, sound sample emitted.
         manager.update(&mut anm, &mut player, None, None, false);
-        let laser = manager.find(1).unwrap();
+        let laser = manager.find(1).expect("unexpected unwrap");
         assert!((laser.angle - fmath::PI * 0.5).abs() < 1e-4);
         assert_eq!(laser.flags & LASER_FLAG_TURN, 0);
         assert!(manager
@@ -1783,21 +1783,21 @@ mod tests {
         let mut player = test_player();
         let mut manager = LaserManager::new(None);
         manager.spawn_timed(1, timed_request(), &mut anm);
-        assert_eq!(manager.find(1).unwrap().state, 3);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").state, 3);
         // wait 0->tick1, tick2; then state 4 (related timer reset).
         manager.update(&mut anm, &mut player, None, None, false);
-        assert_eq!(manager.find(1).unwrap().state, 3);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").state, 3);
         manager.update(&mut anm, &mut player, None, None, false);
         manager.update(&mut anm, &mut player, None, None, false);
-        assert_eq!(manager.find(1).unwrap().state, 4);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").state, 4);
         // Grow phase: width interpolates then locks to request width.
         manager.update(&mut anm, &mut player, None, None, false);
-        assert_eq!(manager.find(1).unwrap().state, 4);
-        assert!((manager.find(1).unwrap().width - 10.0).abs() < 1e-4);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").state, 4);
+        assert!((manager.find(1).expect("unexpected unwrap").width - 10.0).abs() < 1e-4);
         manager.update(&mut anm, &mut player, None, None, false);
         manager.update(&mut anm, &mut player, None, None, false);
-        assert_eq!(manager.find(1).unwrap().state, 2);
-        assert_eq!(manager.find(1).unwrap().width, 20.0);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").state, 2);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").width, 20.0);
         // Advance through hold and shrink to expiry.
         let mut expired = false;
         for _ in 0..12 {
@@ -1826,7 +1826,7 @@ mod tests {
             1,
         );
         assert_eq!(hits, 1);
-        let laser = manager.find(1).unwrap();
+        let laser = manager.find(1).expect("unexpected unwrap");
         assert_eq!(laser.position.x, 12.0);
         assert_eq!(laser.length, 88.0);
         assert_eq!(laser.traveled, 12.0);
@@ -1865,26 +1865,26 @@ mod tests {
         manager.spawn_timed(2, timed_request(), &mut anm);
         assert!(manager.set_position(1, 12.0, 34.0));
         assert_eq!(
-            manager.find(1).unwrap().position,
+            manager.find(1).expect("unexpected unwrap").position,
             Float3::new(12.0, 34.0, 0.0)
         );
         assert!(manager.set_scalar(1, 3, 15.0));
-        assert_eq!(manager.find(1).unwrap().width, 15.0);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").width, 15.0);
         assert!(manager.set_scalar(1, 4, 0.5));
-        assert_eq!(manager.find(1).unwrap().angle, 0.5);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").angle, 0.5);
         assert!(manager.set_scalar(2, 5, 1.25));
-        let LaserKind::Timed(data) = &manager.find(2).unwrap().kind else {
-            panic!("timed laser");
+        let LaserKind::Timed(data) = &manager.find(2).expect("unexpected unwrap").kind else {
+            unreachable!("timed laser");
         };
         assert_eq!(data.request.angular_velocity, 1.25);
         assert!(manager.set_vector(2, 3.0, -4.0));
-        let LaserKind::Timed(data) = &manager.find(2).unwrap().kind else {
-            panic!("timed laser");
+        let LaserKind::Timed(data) = &manager.find(2).expect("unexpected unwrap").kind else {
+            unreachable!("timed laser");
         };
         assert_eq!(data.request.velocity, Float3::new(3.0, -4.0, 0.0));
         assert!(manager.set_vector(1, 0.25, 40.0));
-        let LaserKind::Straight(data) = &manager.find(1).unwrap().kind else {
-            panic!("straight laser");
+        let LaserKind::Straight(data) = &manager.find(1).expect("unexpected unwrap").kind else {
+            unreachable!("straight laser");
         };
         assert_eq!(data.request.angle, 0.25);
         assert_eq!(data.request.maximum_length, 40.0);
@@ -1900,7 +1900,7 @@ mod tests {
         request.maximum_length = 20.0;
         manager.spawn_line(1, request, &mut anm);
         manager.cancel_all(&mut anm, 1);
-        assert_eq!(manager.find(1).unwrap().state, 1);
+        assert_eq!(manager.find(1).expect("unexpected unwrap").state, 1);
         assert_eq!(manager.active_count(), 0);
         assert!(!manager.events.is_empty());
         manager.update(&mut anm, &mut player, None, None, false);

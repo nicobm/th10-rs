@@ -3457,9 +3457,9 @@ mod tests {
             let body_start = off as usize + 0x10;
             raw[body_start..body_start + body.len()].copy_from_slice(body);
         }
-        let file = EclFile::parse(raw).unwrap();
+        let file = EclFile::parse(raw).expect("unexpected unwrap");
         let mut db = EclDatabase::new();
-        db.add_file(file).unwrap();
+        db.add_file(file).expect("unexpected unwrap");
         db
     }
 
@@ -3478,7 +3478,7 @@ mod tests {
     }
 
     fn test_player() -> Player {
-        let data = PlayerOptionData::parse(vec![0u8; 0x120]).unwrap();
+        let data = PlayerOptionData::parse(vec![0u8; 0x120]).expect("unexpected unwrap");
         Player::new(data, 0, 0, 0)
     }
 
@@ -3536,13 +3536,13 @@ mod tests {
         let mut world = test_world(&mut anm, &mut player, &mut score);
         let mut request = EnemySpawnRequest::default();
         request.ecl_variables.integers[0] = 42;
-        let parent_id = manager.spawn(&mut world, b"main", request).unwrap();
+        let parent_id = manager.spawn(&mut world, b"main", request).expect("unexpected unwrap");
         assert_eq!(manager.enemies.len(), 2);
-        let parent = manager.enemies.iter().find(|e| e.id == parent_id).unwrap();
+        let parent = manager.enemies.iter().find(|e| e.id == parent_id).expect("unexpected unwrap");
         assert_eq!(parent.life, 50);
         assert!(parent.flags & ENEMY_FLAG_BOSS != 0);
         assert_eq!(manager.special_enemy_slots[0], Some(parent_id));
-        let child = manager.enemies.iter().find(|e| e.id != parent_id).unwrap();
+        let child = manager.enemies.iter().find(|e| e.id != parent_id).expect("unexpected unwrap");
         assert_eq!(child.life, 7);
         assert_eq!(child.score_reward, 1000);
         // CREATE copies the parent's current variables after main wrote INT0.
@@ -3568,7 +3568,7 @@ mod tests {
         let mut world = test_world(&mut anm, &mut player, &mut score);
         let _ = manager
             .spawn(&mut world, b"main", EnemySpawnRequest::default())
-            .unwrap();
+            .expect("unexpected unwrap");
         assert!(manager.globals.dialogue_waiting);
         let dialogs: Vec<i32> = manager
             .events
@@ -3616,7 +3616,7 @@ mod tests {
             .iter()
             .map(|e| match e {
                 EnemyEvent::ItemSpawn { kind, .. } => *kind,
-                _ => panic!("unexpected event"),
+                _ => unreachable!("unexpected event"),
             })
             .collect();
         assert_eq!(kinds, vec![1, 3, 3]);
@@ -3673,7 +3673,7 @@ mod tests {
             ..EnemySpawnRequest::default()
         };
         request.set_flag_0800 = 0;
-        let id = manager.spawn(&mut world, b"main", request).unwrap();
+        let id = manager.spawn(&mut world, b"main", request).expect("unexpected unwrap");
         assert_eq!(manager.enemies.len(), 1);
         // Prepare one active player shot overlapping the enemy's hitbox.
         world.player.shots[0].state = crate::core::player::PLAYER_SHOT_ACTIVE;

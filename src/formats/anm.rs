@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn parse_anm_chunks_sprites_scripts_texture() {
         let raw = build_anm();
-        let anm = AnmFile::parse(raw).unwrap();
+        let anm = AnmFile::parse(raw).expect("unexpected unwrap");
         assert_eq!(anm.chunks.len(), 1);
         let c = &anm.chunks[0];
         assert_eq!(c.name, "text");
@@ -522,13 +522,13 @@ mod tests {
         assert_eq!(c.sprites.len(), 1);
         assert_eq!(c.sprites[0].x, 1.0);
         assert_eq!(c.scripts.len(), 1);
-        let ins = crate::formats::anm::instruction_at(&c.scripts[0].data, 0).unwrap();
+        let ins = crate::formats::anm::instruction_at(&c.scripts[0].data, 0).expect("unexpected unwrap");
         assert_eq!(ins.opcode, OP_WAIT);
         assert_eq!(ins.size, 12);
         assert_eq!(Instruction::arg_i32(&c.scripts[0].data, ins.off, 0), Some(5));
-        let textures = anm.textures().unwrap();
+        let textures = anm.textures().expect("unexpected unwrap");
         assert_eq!(textures.len(), 1);
-        let tex = textures[0].as_ref().unwrap();
+        let tex = textures[0].as_ref().expect("unexpected unwrap");
         assert_eq!((tex.width, tex.height), (2, 2));
         assert_eq!(&tex.rgba[0..4], &[0, 0, 0, 255]);
         assert_eq!(&tex.rgba[12..16], &[3, 3, 3, 255]);

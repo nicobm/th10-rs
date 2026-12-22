@@ -1,0 +1,27 @@
+format	family	evidence	notes
+THA1 archive parse and entry read	archive	test:src/formats/archive.rs::parse_and_read_entries	Header table, entry compression and decompressed payload read
+FileSystem cipher profiles	archive	test:src/formats/crypt.rs::matches_reference_profile	THA1 block permutation/key schedule profile
+LZSS compressor and decompressor	archive	test:src/formats/lzss.rs::roundtrip_patterns	Tree encoder and decoder round-trip patterns
+th10.cfg game configuration	config	test:src/formats/cfg.rs::defaults_roundtrip	0x34-byte defaults, validation and serialization
+scoreth10.dat record layout	score	test:src/formats/score.rs::defaults_match_target_layout	Header, CR record defaults, tail and checksum fields
+scoreth10.dat save and load	score	test:src/formats/score.rs::save_and_load_roundtrip	Encryption, LZSS payload and profile persistence round-trip
+scoreth10.dat spell history	score	test:src/formats/score.rs::spell_history_attempt_and_capture_updates_selected_and_combined	Attempt/capture counters and combined record updates
+.rpy replay wire format	replay	test:src/formats/replay.rs::replay_save_parse_roundtrip	Header, compressed payload, stage records and save/parse round-trip
+.rpy stage header layout	replay	test:src/formats/replay.rs::stage_header_size_and_roundtrip	0x1c4-byte stage header fields and round-trip
+ANM v4 chunks sprites scripts textures	anm	test:src/formats/anm.rs::parse_anm_chunks_sprites_scripts_texture	Entry headers, sprite/script tables and THTX pixel decode
+SCPT/ECL database lookup	ecl	test:src/formats/ecl.rs::parse_and_lookup_sorted	Include package, sorted subroutine table and lookup
+.std stage file primitives	stage	test:src/formats/std.rs::parse_minimal_stage_with_quad	Header, object, quad primitive, instance and script layout
+.sht option data	sht	test:src/formats/sht.rs::parse_single_entry	Option position records, entry table and shot descriptors
+thbgm.fmt track records	audio	test:src/formats/thbgm.rs::parse_fmt_records	0x34-byte track records and start/length fields
+image header dimensions	image	test:src/formats/img.rs::header_dims	TH10 external image format dimensions
+MIDI SMF parser and playback tick	audio	test:src/audio/midi.rs::load_parse_tick_emits_note_and_terminates_track	SMF header/track parse, variable-length delta and event dispatch
+WAV parse and mix	audio	test:src/audio/audio.rs::wav_parse_and_mix	PCM fmt/data chunks and mixer sample conversion
+Text buffer 4444/8888 fill and invert alpha	ui	test:src/render/text.rs::fill_color_and_invert_alpha_match_4444_and_8888_layouts	Text DIB format fill and alpha inversion layouts
+Text alpha bleed	ui	test:src/render/text.rs::alpha_bleed_averages_nonzero_neighbours_and_keeps_alpha_zero	Transparent texel RGB neighbor averaging
+Text bitmap surface blending	ui	test:src/render/text.rs::blend_to_surface_matches_per_format_pixel_rules	Per-format 8888/1555/4444 surface blend arithmetic
+Text buffer RNG prefix allocation	ui	test:src/render/text.rs::create_text_buffer_fills_rng_prefix_without_touching_pixels	1024x64 buffer fallback and 256-byte RNG prefix
+ANM VM script execution and draw	anm	test:src/core/anm.rs::vm_executes_script_variables_sprite_and_draws	VM opcodes, variables, sprite binding and draw command
+ECL VM arithmetic and termination	ecl	test:src/core/ecl.rs::arithmetic_and_terminate	Tagged stack arithmetic and terminate opcode
+Stage script camera fog and clear	stage	test:src/core/stage.rs::stage_script_sets_camera_direction_fov_fog_and_clear_color	Stage opcodes updating camera/fog/clear color
+Stage early/late draw transition state	stage	test:src/core/stage.rs::draw_early_late_transition_tint_clear_and_mix_state	Fog clear, tint/mix state, transition spawn and countdown
+Startup version archive lookup	startup	test:src/startup.rs::startup_version_loads_archive_and_exact_version_name	th10.dat and th10_0100a.ver startup loader path

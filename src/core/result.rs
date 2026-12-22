@@ -1572,7 +1572,7 @@ mod tests {
         menu.cursor.select(0);
         let rows = menu.draw_rows(&ResultContext::default(), &stats, &game);
         assert!(rows.iter().any(|r| r.text == "            Score Ranking!!"));
-        let score_row = rows.iter().find(|r| r.text.contains("1777777")).unwrap();
+        let score_row = rows.iter().find(|r| r.text.contains("1777777")).expect("unexpected unwrap");
         assert!(score_row.text.contains("Stage 6"));
         menu.state = 10;
         menu.replay_files[0] = Some(ReplayPreview::from_header(DataHeader {

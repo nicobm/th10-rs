@@ -226,12 +226,12 @@ mod tests {
         assert!(context.is_fatal());
         assert_eq!(context.buffer_bytes().len(), GameErrorContext::FATAL_TMP_LIMIT - 1);
 
-        let mut flushed = context.flush().unwrap();
+        let mut flushed = context.flush().expect("unexpected unwrap");
         let separator = GameErrorContext::FLUSH_SEPARATOR.as_bytes();
         assert!(flushed.ends_with(separator));
         assert!(flushed.starts_with(&vec![b'x'; GameErrorContext::FATAL_TMP_LIMIT - 1]));
         // Flush does not clear the buffer, matching the original.
-        flushed = context.flush().unwrap();
+        flushed = context.flush().expect("unexpected unwrap");
         assert!(flushed.len() > GameErrorContext::FATAL_TMP_LIMIT - 1);
 
         let mut empty = GameErrorContext::new();
@@ -240,10 +240,10 @@ mod tests {
             "th10-game-error-context-{}.txt",
             std::process::id()
         ));
-        assert!(!empty.flush_to(&path).unwrap());
+        assert!(!empty.flush_to(&path).expect("unexpected unwrap"));
         assert!(!path.exists());
-        assert!(context.flush_to(&path).unwrap());
-        let written = std::fs::read(&path).unwrap();
+        assert!(context.flush_to(&path).expect("unexpected unwrap"));
+        let written = std::fs::read(&path).expect("unexpected unwrap");
         assert_eq!(written, context.buffer_bytes());
         let _ = std::fs::remove_file(path);
     }

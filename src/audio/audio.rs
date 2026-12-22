@@ -631,14 +631,14 @@ mod tests {
                 bits_per_sample: 16,
                 sample_format: hound::SampleFormat::Int,
             };
-            let mut w = hound::WavWriter::new(std::io::Cursor::new(&mut bytes), spec).unwrap();
+            let mut w = hound::WavWriter::new(std::io::Cursor::new(&mut bytes), spec).expect("unexpected unwrap");
             for _ in 0..100 {
-                w.write_sample(16384i16).unwrap();
-                w.write_sample(-16384i16).unwrap();
+                w.write_sample(16384i16).expect("unexpected unwrap");
+                w.write_sample(-16384i16).expect("unexpected unwrap");
             }
-            w.finalize().unwrap();
+            w.finalize().expect("unexpected unwrap");
         }
-        let wave = parse_wav(&bytes).unwrap();
+        let wave = parse_wav(&bytes).expect("unexpected unwrap");
         assert_eq!(wave.samples.len(), 100);
         assert!((wave.samples[0][0] - 0.5).abs() < 1e-4);
         assert!((wave.samples[0][1] + 0.5).abs() < 1e-4);
@@ -665,7 +665,7 @@ mod tests {
         });
         // Type-1 fade at progress 2/total 2 is 0 dB, then -25 dB at 1/2.
         mixer.service_bgm_fades();
-        let fade = mixer.bgm_fade.as_ref().unwrap();
+        let fade = mixer.bgm_fade.as_ref().expect("unexpected unwrap");
         assert_eq!(fade.progress, 1);
         assert!((fade.gain - db_gain(-2500)).abs() < 1e-6);
         mixer.service_bgm_fades();
@@ -710,10 +710,10 @@ mod tests {
         // service call, and stops the BGM when it reaches zero.
         audio.queue_sound_command("", SOUND_COMMAND_FADE_BGM, 2);
         audio.process_sound_commands();
-        assert_eq!(lock(&audio.mixer).bgm_fade.as_ref().unwrap().progress, 120);
+        assert_eq!(lock(&audio.mixer).bgm_fade.as_ref().expect("unexpected unwrap").progress, 120);
         audio.service_bgm_fades();
-        assert_eq!(lock(&audio.mixer).bgm_fade.as_ref().unwrap().progress, 119);
-        lock(&audio.mixer).bgm_fade.as_mut().unwrap().progress = 1;
+        assert_eq!(lock(&audio.mixer).bgm_fade.as_ref().expect("unexpected unwrap").progress, 119);
+        lock(&audio.mixer).bgm_fade.as_mut().expect("unexpected unwrap").progress = 1;
         audio.service_bgm_fades();
         assert!(lock(&audio.mixer).bgm_fade.is_none());
         assert!(lock(&audio.mixer).stopped);

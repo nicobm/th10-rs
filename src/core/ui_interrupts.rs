@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(owner.transition_state, 1);
         for id in globals.vm_ids {
             assert_ne!(id, 0);
-            let slot = anm.find_vm_slot(id).unwrap();
+            let slot = anm.find_vm_slot(id).expect("unexpected unwrap");
             assert_eq!(anm.vms[slot].vm.render_layer, 15);
             assert_eq!(anm.vms[slot].vm.position_offset, position);
         }
@@ -207,7 +207,7 @@ mod tests {
         assert_eq!(globals.vm_ids, [0; 3]);
         assert_eq!(globals.reset_indicator, 0);
         for id in ids {
-            let slot = anm.find_vm_slot(id).unwrap();
+            let slot = anm.find_vm_slot(id).expect("unexpected unwrap");
             assert_eq!(anm.vms[slot].vm.pending_interrupt, 1);
         }
 

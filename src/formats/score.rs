@@ -543,12 +543,18 @@ impl Statistics {
             }
             let magic = u16::from_le_bytes([expanded[cursor], expanded[cursor + 1]]);
             let unknown_02 = u16::from_le_bytes([expanded[cursor + 2], expanded[cursor + 3]]);
-            let checksum = u32::from_le_bytes(
-                expanded[cursor + 4..cursor + 8].try_into().unwrap(),
-            );
-            let size = u32::from_le_bytes(
-                expanded[cursor + 8..cursor + 12].try_into().unwrap(),
-            );
+            let checksum = u32::from_le_bytes([
+                expanded[cursor + 4],
+                expanded[cursor + 5],
+                expanded[cursor + 6],
+                expanded[cursor + 7],
+            ]);
+            let size = u32::from_le_bytes([
+                expanded[cursor + 8],
+                expanded[cursor + 9],
+                expanded[cursor + 10],
+                expanded[cursor + 11],
+            ]);
             if magic == MAGIC_RECORD {
                 if unknown_02 == 0 {
                     let payload_start = cursor + 8;
@@ -788,7 +794,7 @@ mod tests {
         stats.records[3].active_frames = 9001;
         stats.records[3].spell_history[5].captures = 7;
         stats.records[3].spell_history[5].attempts = 9;
-        let bytes = stats.save().unwrap();
+        let bytes = stats.save().expect("unexpected unwrap");
         let mut rng2 = Rng::default();
         let loaded = Statistics::load_from(&mut rng2, Some(&bytes));
         assert_eq!(loaded.header.magic, MAGIC_TH10);
@@ -818,7 +824,7 @@ mod tests {
                 }
             }
         }
-        let bytes = stats.save().unwrap();
+        let bytes = stats.save().expect("unexpected unwrap");
         let mut rng2 = Rng::default();
         let loaded = Statistics::load_from(&mut rng2, Some(&bytes));
         assert!(loaded.frontend_has_any_clear());

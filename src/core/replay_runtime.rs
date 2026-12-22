@@ -409,8 +409,8 @@ mod tests {
         runtime.append_record(0x0001, 2, 3);
         runtime.append_fps_sample(60);
         runtime.append_fps_sample(59);
-        let bytes = runtime.save().unwrap();
-        let parsed = WireReplay::parse(&bytes).unwrap();
+        let bytes = runtime.save().expect("unexpected unwrap");
+        let parsed = WireReplay::parse(&bytes).expect("unexpected unwrap");
         assert_eq!(parsed.data.name_string(), "RUN     ");
         assert_eq!(parsed.data.character, 1);
         assert_eq!(parsed.data.shot_type, 2);
@@ -465,8 +465,8 @@ mod tests {
         runtime.begin_record_stage(&score, 0x4242, 2, true);
         runtime.append_record(0x0011, 0, 0);
         runtime.append_record(0x0042, 1, 2);
-        let bytes = runtime.save().unwrap();
-        let mut playback = ReplayRuntime::new_playback(&bytes).unwrap();
+        let bytes = runtime.save().expect("unexpected unwrap");
+        let mut playback = ReplayRuntime::new_playback(&bytes).expect("unexpected unwrap");
         let mut target = GameScoreState::default();
         let mut rng = Rng::seeded(0);
         assert!(playback.begin_playback_stage(2, &mut target, &mut rng));
@@ -498,8 +498,8 @@ mod tests {
         runtime.append_record(2, 0, 0);
         runtime.append_fps_sample(60);
         runtime.append_fps_sample(59);
-        let bytes = runtime.save().unwrap();
-        let mut playback = ReplayRuntime::new_playback(&bytes).unwrap();
+        let bytes = runtime.save().expect("unexpected unwrap");
+        let mut playback = ReplayRuntime::new_playback(&bytes).expect("unexpected unwrap");
         let mut target = GameScoreState::default();
         let mut rng = Rng::seeded(0);
         assert!(playback.begin_playback_stage(1, &mut target, &mut rng));
@@ -524,8 +524,8 @@ mod tests {
         let mut runtime = ReplayRuntime::new_record("SKIP", 0, 0, 1);
         runtime.begin_record_stage(&score, 1, 1, true);
         runtime.append_record(1, 0, 0);
-        let bytes = runtime.save().unwrap();
-        let mut playback = ReplayRuntime::new_playback(&bytes).unwrap();
+        let bytes = runtime.save().expect("unexpected unwrap");
+        let mut playback = ReplayRuntime::new_playback(&bytes).expect("unexpected unwrap");
         let mut target = GameScoreState::default();
         let mut rng = Rng::seeded(0);
         assert!(playback.begin_playback_stage(1, &mut target, &mut rng));

@@ -59,11 +59,28 @@ function snapshot and the Rust module ledger.
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
-| Rust verified by module tests | 661 / 751 (88.02%) | 249,828 / 276,152 (90.47%) |
-| Rust ported (not unit-verified per module) | 81 / 751 (10.79%) | 22,628 / 276,152 (8.19%) |
+| Rust verified by module tests | 682 / 751 (90.81%) | 257,516 / 276,152 (93.25%) |
+| Rust ported (not unit-verified per module) | 60 / 751 (7.99%) | 14,940 / 276,152 (5.41%) |
 | Rust partial / approximate | 9 / 751 (1.20%) | 3,696 / 276,152 (1.34%) |
 | Excluded (debug-only C++ code) | 0 / 751 (0.00%) | 0 / 276,152 (0.00%) |
 <!-- PORT-LEDGER:END -->
+
+## Verification Ledger
+
+The complementary verification coverage ledger is documented in
+[docs/VERIFICATION_LEDGER.md](docs/VERIFICATION_LEDGER.md). It is computed by
+`cargo run --release --bin verify-ledger` from the repository's test evidence,
+required scenarios, and engineering guardrails.
+
+<!-- VERIFY-LEDGER:START -->
+| Metric | Covered | Required | Coverage |
+| :--- | ---: | ---: | ---: |
+| Golden format / pipeline checks | 26 | 26 | 100.00% |
+| Headless scenarios | 27 | 27 | 100.00% |
+| Live-asset scenarios | 0 | 14 | 0.00% |
+| All required scenarios | 27 | 41 | 65.85% |
+| Engineering guardrails | 3 | 3 | 100.00% |
+<!-- VERIFY-LEDGER:END -->
 
 ## Thanks
 

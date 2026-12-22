@@ -163,12 +163,12 @@ mod tests {
             for len in [0usize, 1, 2, 3, 15, 16, 17, 31, 32, 33, 100, 255, 1024, 4095, 5000] {
                 let src: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
                 let mut enc = src.clone();
-                encrypt(&mut enc, c).unwrap();
+                encrypt(&mut enc, c).expect("unexpected unwrap");
                 if len >= c.block {
                     assert_ne!(enc, src, "profile {c:?} len {len} should change bytes");
                 }
                 let mut back = enc;
-                decrypt(&mut back, c).unwrap();
+                decrypt(&mut back, c).expect("unexpected unwrap");
                 assert_eq!(back, src, "roundtrip failed for {c:?} len {len}");
             }
         }
@@ -179,9 +179,9 @@ mod tests {
         // Small reference computed directly from the C++ loop for a 16-byte header block.
         let mut data: Vec<u8> = (0..16).collect();
         let c = cipher(0x1b, 0x37, 16, 16);
-        decrypt(&mut data, c).unwrap();
+        decrypt(&mut data, c).expect("unexpected unwrap");
         // Inverse again must restore the sequence.
-        encrypt(&mut data, c).unwrap();
+        encrypt(&mut data, c).expect("unexpected unwrap");
         assert_eq!(data, (0..16).collect::<Vec<u8>>());
     }
 }

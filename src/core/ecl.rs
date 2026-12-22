@@ -1066,9 +1066,9 @@ mod tests {
         raw[0x24..0x28].copy_from_slice(&sub_off.to_le_bytes());
         raw[0x28..0x2d].copy_from_slice(b"main\0");
         raw[sub_off as usize + 0x10..].copy_from_slice(code);
-        let file = EclFile::parse(raw).unwrap();
+        let file = EclFile::parse(raw).expect("unexpected unwrap");
         let mut db = EclDatabase::new();
-        db.add_file(file).unwrap();
+        db.add_file(file).expect("unexpected unwrap");
         db
     }
 
@@ -1133,7 +1133,7 @@ mod tests {
         let db = scpt_with_main(&code);
         let mut vm = EclVmContext::new();
         vm.difficulty_mask = 0xff;
-        let (file, off) = db.find_subroutine(b"main").unwrap();
+        let (file, off) = db.find_subroutine(b"main").expect("unexpected unwrap");
         vm.instruction = Some(CodePtr { file, off });
         let mut host = DummyHost::default();
         assert_eq!(vm.run(&mut host, &db, 1.0), -1);
@@ -1153,7 +1153,7 @@ mod tests {
         let db = scpt_with_main(&code);
         let mut vm = EclVmContext::new();
         vm.difficulty_mask = 0xff;
-        let (file, off) = db.find_subroutine(b"main").unwrap();
+        let (file, off) = db.find_subroutine(b"main").expect("unexpected unwrap");
         vm.instruction = Some(CodePtr { file, off });
         let mut host = DummyHost::default();
         assert_eq!(vm.run(&mut host, &db, 1.0), -1);
@@ -1195,12 +1195,12 @@ mod tests {
         emit(&mut sub_code, 0, 0x0a, &[], 0); // RETURN
         let sub_instr = sub_prefix_off + 0x10;
         raw[sub_instr..sub_instr + sub_code.len()].copy_from_slice(&sub_code);
-        let file = EclFile::parse(raw).unwrap();
+        let file = EclFile::parse(raw).expect("unexpected unwrap");
         let mut db = EclDatabase::new();
-        db.add_file(file).unwrap();
+        db.add_file(file).expect("unexpected unwrap");
         let mut vm = EclVmContext::new();
         vm.difficulty_mask = 0xff;
-        let (fi, fo) = db.find_subroutine(b"main").unwrap();
+        let (fi, fo) = db.find_subroutine(b"main").expect("unexpected unwrap");
         vm.instruction = Some(CodePtr { file: fi, off: fo });
         let mut host = DummyHost::default();
         assert_eq!(vm.run(&mut host, &db, 1.0), -1);

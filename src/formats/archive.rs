@@ -75,15 +75,15 @@ impl Archive {
         let mut header = [0u8; HEADER_SIZE];
         header.copy_from_slice(&raw[..HEADER_SIZE]);
         decrypt(&mut header, HEADER_CIPHER)?;
-        let magic = u32::from_le_bytes(header[0..4].try_into().unwrap());
+        let magic = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
         if magic != MAGIC {
             return Err(ArchiveError::BadMagic);
         }
-        let table_decompressed = u32::from_le_bytes(header[4..8].try_into().unwrap())
+        let table_decompressed = u32::from_le_bytes([header[4], header[5], header[6], header[7]])
             .wrapping_sub(TABLE_DECOMPRESSED_BIAS);
-        let table_compressed = u32::from_le_bytes(header[8..12].try_into().unwrap())
+        let table_compressed = u32::from_le_bytes([header[8], header[9], header[10], header[11]])
             .wrapping_sub(TABLE_COMPRESSED_BIAS);
-        let entry_count = u32::from_le_bytes(header[12..16].try_into().unwrap())
+        let entry_count = u32::from_le_bytes([header[12], header[13], header[14], header[15]])
             .wrapping_sub(ENTRY_COUNT_BIAS);
 
         let archive_size = raw.len() as u32;
@@ -221,7 +221,7 @@ mod tests {
                 checksum = checksum.wrapping_add(b);
             }
             let p = DECRYPT_PROFILES[(checksum % 8) as usize];
-            encrypt(&mut stored, p).unwrap();
+            encrypt(&mut stored, p).expect("unexpected unwrap");
             meta_sizes.push((data.len() as u32, 1, 0));
             compressed_entries.push(stored);
         }
@@ -250,21 +250,21 @@ mod tests {
         // Fix offsets in the table body.
         let mut cursor = 0usize;
         for &offset in &data_offsets {
-            let nul = body[cursor..].iter().position(|&b| b == 0).unwrap();
+            let nul = body[cursor..].iter().position(|&b| b == 0).expect("unexpected unwrap");
             cursor += (nul + 1 + 3) & !3;
             body[cursor..cursor + 4].copy_from_slice(&offset.to_le_bytes());
             cursor += 12;
         }
         let mut table = crate::formats::lzss::compress(&body);
         let table_len = table.len();
-        encrypt(&mut table, cipher(0x3e, 0x9b, 0x80, table_len)).unwrap();
+        encrypt(&mut table, cipher(0x3e, 0x9b, 0x80, table_len)).expect("unexpected unwrap");
         raw.extend_from_slice(&table);
         let mut header = [0u8; HEADER_SIZE];
         header[0..4].copy_from_slice(&MAGIC.to_le_bytes());
         header[4..8].copy_from_slice(&((body.len() as u32).wrapping_add(TABLE_DECOMPRESSED_BIAS)).to_le_bytes());
         header[8..12].copy_from_slice(&((table.len() as u32).wrapping_add(TABLE_COMPRESSED_BIAS)).to_le_bytes());
         header[12..16].copy_from_slice(&((files.len() as u32).wrapping_add(ENTRY_COUNT_BIAS)).to_le_bytes());
-        encrypt(&mut header, HEADER_CIPHER).unwrap();
+        encrypt(&mut header, HEADER_CIPHER).expect("unexpected unwrap");
         raw[..HEADER_SIZE].copy_from_slice(&header);
         let _ = offsets;
         let _ = table_offset;
@@ -276,11 +276,11 @@ mod tests {
         let data_a = b"hello th10 archive!".repeat(20);
         let data_b = b"short".to_vec();
         let raw = build_archive(&[("dir/test.txt", &data_a), ("foo.bin", &data_b)]);
-        let archive = Archive::parse(raw).unwrap();
+        let archive = Archive::parse(raw).expect("unexpected unwrap");
         assert_eq!(archive.entries().len(), 2);
         assert!(archive.contains("DIR/TEST.TXT"));
-        assert_eq!(archive.read("dir/test.txt").unwrap(), data_a);
-        assert_eq!(archive.read("foo.bin").unwrap(), data_b);
+        assert_eq!(archive.read("dir/test.txt").expect("unexpected unwrap"), data_a);
+        assert_eq!(archive.read("foo.bin").expect("unexpected unwrap"), data_b);
         assert!(matches!(archive.read("missing"), Err(ArchiveError::NotFound(_))));
     }
 

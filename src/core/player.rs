@@ -360,6 +360,10 @@ pub struct Player {
     /// BulletManager `bullet_anm` used for the focus-mode VM (script 0x160).
     pub bullet_anm: Option<LoadedId>,
     pub auxiliary_gauge_span: i32,
+    /// Script-viewer chain controls (`ScriptViewerSuspendPlayer` sets bit 1
+    /// on both; `ResumeScriptViewerOwner` clears it).
+    pub update_chain_flags: u32,
+    pub draw_chain_flags: u32,
     pub events: Vec<PlayerEvent>,
 }
 
@@ -438,6 +442,8 @@ impl Player {
             dialogue_active: false,
             bullet_anm: None,
             auxiliary_gauge_span: 0,
+            update_chain_flags: 0,
+            draw_chain_flags: 0,
             events: Vec::new(),
         };
         player.update_timer0.set_current(-1);
@@ -1990,6 +1996,24 @@ impl Player {
         }
     }
 
+    /// `ScriptViewerSuspendPlayer` (0x40A010): set bit 1 on the update/draw
+    /// chain flags (disabled) and rebuild options.
+    pub fn suspend_for_script_viewer(&mut self, mgr: &mut AnmManager, power: i16) {
+        self.update_chain_flags |= 2;
+        self.draw_chain_flags |= 2;
+        self.rebuild_options(mgr, power);
+    }
+
+    pub fn suspend_chains(&mut self) {
+        self.update_chain_flags |= 2;
+        self.draw_chain_flags |= 2;
+    }
+
+    pub fn resume_chains(&mut self) {
+        self.update_chain_flags &= !2;
+        self.draw_chain_flags &= !2;
+    }
+
     /// `PlayerResetRuntimeState` plus `RebuildPlayerOptions`.
     pub fn reset_for_stage(
         &mut self,
@@ -2091,7 +2115,7 @@ mod tests {
         raw[term] = 0xff;
         // Option table.
         raw[0x110..0x114].copy_from_slice(&(desc0 as u32).to_le_bytes());
-        PlayerOptionData::parse(raw).unwrap()
+        PlayerOptionData::parse(raw).expect("unexpected unwrap")
     }
 
     fn make_manager() -> AnmManager {
@@ -2217,7 +2241,7 @@ mod tests {
         raw[0xb8..0xba].copy_from_slice(&2u16.to_le_bytes());
         raw[0xba..0xbc].copy_from_slice(&2u16.to_le_bytes());
         let mut rec = crate::out::drawlist::Recorder::new();
-        let loaded = mgr.load_anm(&mut rec, 0, "t.anm", raw, |_| None).unwrap();
+        let loaded = mgr.load_anm(&mut rec, 0, "t.anm", raw, |_| None).expect("unexpected unwrap");
         let mut player = Player::new(fixture_sht(0), 0, 0, 100);
         player.attach_resource(&mut mgr, loaded, 100);
         assert!(player.options[0].secondary_vm_id != 0);
@@ -2298,21 +2322,21 @@ mod tests {
             .shots
             .iter()
             .find(|shot| shot.state == PLAYER_SHOT_ACTIVE)
-            .unwrap();
+            .expect("unexpected unwrap");
         assert_eq!(active.tracked_enemy, Some(7));
         player.tracked_enemy_x = 300.0;
         let index = player
             .shots
             .iter()
             .position(|shot| shot.state == PLAYER_SHOT_ACTIVE)
-            .unwrap();
+            .expect("unexpected unwrap");
         player.shots[index].state = PLAYER_SHOT_INACTIVE;
         assert!(player.spawn_shot(&mut mgr, &desc));
         let active = player
             .shots
             .iter()
             .find(|shot| shot.state == PLAYER_SHOT_ACTIVE)
-            .unwrap();
+            .expect("unexpected unwrap");
         assert_eq!(active.tracked_enemy, None);
 
         // TrackEnemy with no target accelerates at +0.1/frame up to 16.
@@ -2681,7 +2705,7 @@ mod tests {
         player.bullet_anm = Some(0);
         player.update_movement_and_options(&mut mgr, RIGHT | FOCUS, 0, 0);
         assert_ne!(player.mode_vm_id, 0);
-        let vm = &mgr.vms[mgr.find_vm_slot(player.mode_vm_id).unwrap()].vm;
+        let vm = &mgr.vms[mgr.find_vm_slot(player.mode_vm_id).expect("unexpected unwrap")].vm;
         assert_eq!(vm.render_layer, 9);
         assert_eq!(vm.script_index, 0x160);
         assert_eq!(vm.position_offset.x, player.draw_position.x + 224.0);
@@ -2690,7 +2714,21 @@ mod tests {
         player.active_enemy_count = 0;
         player.update_movement_and_options(&mut mgr, RIGHT, 0, 0);
         assert_eq!(player.mode_vm_id, 0);
-        let slot = mgr.find_vm_slot(id).unwrap();
+        let slot = mgr.find_vm_slot(id).expect("unexpected unwrap");
         assert_eq!(mgr.vms[slot].vm.pending_interrupt, 1);
+    }
+
+    #[test]
+    fn script_viewer_suspend_sets_chain_flags_and_resume_clears_them() {
+        let mut player = Player::new(fixture_sht(0), 0, 0, 0);
+        let mut mgr = AnmManager::new();
+        assert_eq!(player.update_chain_flags & 2, 0);
+        assert_eq!(player.draw_chain_flags & 2, 0);
+        player.suspend_for_script_viewer(&mut mgr, 0);
+        assert_eq!(player.update_chain_flags & 2, 2);
+        assert_eq!(player.draw_chain_flags & 2, 2);
+        player.resume_chains();
+        assert_eq!(player.update_chain_flags & 2, 0);
+        assert_eq!(player.draw_chain_flags & 2, 0);
     }
 }

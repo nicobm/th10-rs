@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn start_spawns_entry_and_stop_joins_and_clears_handle() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = TEST_LOCK.lock().expect("unexpected unwrap");
         RUNS.store(0, Ordering::SeqCst);
         let mut worker = ScriptViewerWorker::new();
         assert!(worker.thread.is_none());
@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn start_replaces_previous_worker_and_keeps_unique_ids() {
-        let _guard = TEST_LOCK.lock().unwrap();
+        let _guard = TEST_LOCK.lock().expect("unexpected unwrap");
         RUNS.store(0, Ordering::SeqCst);
         let mut worker = ScriptViewerWorker::new();
         worker.start(0, sample_entry);

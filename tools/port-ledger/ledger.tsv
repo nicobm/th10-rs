@@ -17,8 +17,8 @@ GameManager	src/core/game_manager.rs;src/core/game_state.rs	verified	Stage timer
 ZWave	src/audio/audio.rs	ported	ZWAV decoding/streaming replaced by the pure-Rust mixer
 Replay	src/core/replay_runtime.rs;src/formats/replay.rs	verified	Replay recording, playback, stage snapshots and .rpy serialization
 Ending	src/core/ending.rs	verified	Ending script VM, text rows and animation banks
-ScriptViewer	src/app.rs;src/core/popup.rs;src/core/bomb.rs	ported	Game loop wiring, popups, bomb views and stage lifecycle glue
-Stage	src/core/stage.rs;src/formats/std.rs	ported	Stage file lifecycle, objects, instances and early/late draw
+ScriptViewer	src/core/script_viewer.rs;src/core/popup.rs;src/app.rs;src/core/bomb.rs	verified	Debug script viewer state machine, cursors, manager lifecycle, debug enemy spawn/resume, ASCII rows/overlay VM; popup owner Initialize/GameCreateOwner42B660 with priority 15/35 tasks and digit VM; game loop wiring, popups and bomb views
+Stage	src/core/stage.rs;src/formats/std.rs;src/app.rs	verified	Stage data/camera lifecycle, cleanup/ANM slot release, prepare-animation slot/script assignment, menu transition request, early/late fog clear/tint/mix/transition state and app transition drain with tests
 TextRenderer	src/render/text.rs	partial	CPU buffer allocation/fallback, RNG prefix, fill/invert-alpha/alpha-bleed/blend paths translated and tested; glyph rasterization still uses ab_glyph instead of GDI MS Gothic
 Midi	src/audio/midi.rs	verified	Pure-Rust SMF parser, track timing, running status, channels, fades, loop markers and event dispatch with tests; platform MM MIDI output replaced by MidiSink
 Input	src/core/input.rs;src/joystick.rs;src/platform/padmap.rs	verified	Keyboard, gamepad mapping, repeat timing and scripted debug input

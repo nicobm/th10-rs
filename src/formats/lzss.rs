@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn empty_roundtrip() {
         let c = compress(&[]);
-        assert_eq!(decompress(&c, 0).unwrap(), Vec::<u8>::new());
+        assert_eq!(decompress(&c, 0).expect("unexpected unwrap"), Vec::<u8>::new());
     }
 
     #[test]
@@ -350,7 +350,7 @@ mod tests {
         samples.push(repetitive);
         for s in samples {
             let c = compress(&s);
-            let d = decompress(&c, s.len()).unwrap();
+            let d = decompress(&c, s.len()).expect("unexpected unwrap");
             assert_eq!(d, s, "input len {}", s.len());
         }
         let zeros = vec![0u8; 4096];
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn decompress_stops_on_zero_offset() {
         // 0 flag + 13 zero bits + 3 padding bits = two zero bytes.
-        let out = decompress(&[0, 0], 0).unwrap();
+        let out = decompress(&[0, 0], 0).expect("unexpected unwrap");
         assert!(out.is_empty());
     }
 }

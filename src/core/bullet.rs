@@ -1421,7 +1421,7 @@ mod tests {
     use crate::formats::sht::PlayerOptionData;
 
     fn test_player() -> Player {
-        let data = PlayerOptionData::parse(vec![0u8; 0x120]).unwrap();
+        let data = PlayerOptionData::parse(vec![0u8; 0x120]).expect("unexpected unwrap");
         Player::new(data, 0, 0, 0)
     }
 

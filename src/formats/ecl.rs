@@ -348,14 +348,14 @@ mod tests {
         // Offsets place subroutine prefixes after the names table: 0x24 + 4*3,
         // names "alpha\0beta\0gamma\0" (17 bytes) = 0x41, align 0x44.
         let raw = build_scpt(&[("gamma", 0x50), ("alpha", 0x44), ("beta", 0x64)]);
-        let file = EclFile::parse(raw).unwrap();
+        let file = EclFile::parse(raw).expect("unexpected unwrap");
         assert_eq!(file.subroutine_count, 3);
         assert_eq!(file.entries.len(), 3);
         let mut db = EclDatabase::new();
-        db.add_file(file).unwrap();
-        let (fi, off) = db.find_subroutine(b"alpha").unwrap();
+        db.add_file(file).expect("unexpected unwrap");
+        let (fi, off) = db.find_subroutine(b"alpha").expect("unexpected unwrap");
         assert_eq!(fi, 0);
-        let ins = Instruction::read(&db.files[fi].raw, off).unwrap();
+        let ins = Instruction::read(&db.files[fi].raw, off).expect("unexpected unwrap");
         assert_eq!(ins.opcode, 1);
         assert_eq!(ins.time, 10);
         assert_eq!(ins.difficulty_mask, 0xff);
@@ -382,7 +382,7 @@ mod tests {
         raw[6..8].copy_from_slice(&(include.len() as u16).to_le_bytes());
         raw[0x10..0x12].copy_from_slice(&0u16.to_le_bytes());
         raw.extend_from_slice(&include);
-        let file = EclFile::parse(raw).unwrap();
+        let file = EclFile::parse(raw).expect("unexpected unwrap");
         assert_eq!(file.package.animations, vec![b"a.anm".to_vec(), b"b.anm".to_vec()]);
         assert_eq!(file.package.ecl_files, vec![b"e.ecl".to_vec()]);
     }

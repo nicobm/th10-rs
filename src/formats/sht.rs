@@ -231,7 +231,7 @@ mod tests {
         // terminator descriptor with fireInterval -1
         let t = d + DESCRIPTOR_SIZE;
         raw[t] = 0xff;
-        let sht = PlayerOptionData::parse(raw).unwrap();
+        let sht = PlayerOptionData::parse(raw).expect("unexpected unwrap");
         assert_eq!(sht.entry_count, 1);
         assert_eq!(sht.value_04, 1.5);
         assert_eq!(sht.axis_speed_mode0, 4.0);

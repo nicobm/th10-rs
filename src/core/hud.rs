@@ -1603,18 +1603,18 @@ mod tests {
         hud.show_special_notice(&mut anm, 0x49);
         let first = hud.special_vm_id_9e18;
         assert_ne!(first, 0);
-        let slot = anm.find_vm_slot(first).unwrap();
+        let slot = anm.find_vm_slot(first).expect("unexpected unwrap");
         assert_eq!(anm.vms[slot].vm.script_index, 0x49);
         assert_eq!(anm.vms[slot].vm.render_layer, 15);
         hud.show_special_notice(&mut anm, 0x4b);
         let second = hud.special_vm_id_9e18;
         assert_ne!(second, first);
-        let old_slot = anm.find_vm_slot(first).unwrap();
+        let old_slot = anm.find_vm_slot(first).expect("unexpected unwrap");
         assert_ne!(
             anm.vms[old_slot].vm.flags & crate::core::anm::F_DELETION_PENDING,
             0
         );
-        let slot = anm.find_vm_slot(second).unwrap();
+        let slot = anm.find_vm_slot(second).expect("unexpected unwrap");
         assert_eq!(anm.vms[slot].vm.script_index, 0x4b);
     }
 
@@ -1638,12 +1638,12 @@ mod tests {
         hud.show_stage_clear_caption(&mut anm);
         let new_id = hud.spell_notice_vm_id;
         assert_ne!(new_id, old);
-        let old_slot = anm.find_vm_slot(old).unwrap();
+        let old_slot = anm.find_vm_slot(old).expect("unexpected unwrap");
         assert_ne!(
             anm.vms[old_slot].vm.flags & crate::core::anm::F_DELETION_PENDING,
             0
         );
-        let slot = anm.find_vm_slot(new_id).unwrap();
+        let slot = anm.find_vm_slot(new_id).expect("unexpected unwrap");
         assert_eq!(anm.vms[slot].vm.script_index, 0x4c);
         assert_eq!(anm.vms[slot].vm.render_layer, 15);
     }

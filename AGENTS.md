@@ -58,8 +58,42 @@ update the ledger in the same change:
    cargo clippy --all-targets -- -D warnings
    cargo build --release
    cargo run --release --bin port-ledger -- --check
+   cargo run --release --bin verify-ledger -- --check
    ```
 5. Commit in English with a summary and technical description. Do not push.
 
 Do not inflate statuses. Coverage percentages measure translated C++ source;
 they are not proof of behavioral correctness.
+
+## Verification ledger maintenance
+
+The complementary verification ledger tracks format/pipeline evidence,
+required runtime scenarios and engineering guardrails:
+
+- `tools/verify-ledger/formats.tsv`: golden format/pipeline requirement
+  registry with `test:<path>::<test-name>` or `-` gaps.
+- `tools/verify-ledger/scenarios.tsv`: required headless/live-assets scenario
+  registry with `test:`/`example:` evidence or `-` gaps.
+- `tools/bin/verify-ledger.rs`: Rust validator/generator for both registries
+  and generated Markdown.
+- `docs/VERIFICATION_LEDGER.md`: methodology and generated tables.
+- `README.md`: generated **Verification Ledger** summary section.
+
+Rules:
+
+- Every tool, test, script and generator for this ledger must be Rust; never
+  add Python, shell scripts or other languages.
+- When a test or live gameplay case is added, renamed or removed, update the
+  matching TSV row in the same change. Recompute generated blocks with the Rust
+  tool; never hand-edit the blocks between `VERIFICATION-LEDGER` / `VERIFY-LEDGER`
+  markers:
+  ```bash
+  cargo run --release --bin verify-ledger -- --write
+  cargo run --release --bin verify-ledger -- --check
+  ```
+- Never inflate coverage. A row counts only when the referenced Rust
+  `#[test]`/case literal really exists in the repository. Leave unautomated
+  requirements in the TSV with `-` and document the gap.
+- A covered row is evidence, not proof of full semantic equivalence or visual
+  parity; run `cargo test`, clippy, release build and the live gameplay harness
+  when assets are available.

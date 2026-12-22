@@ -347,9 +347,9 @@ mod tests {
         raw[ins + 4..ins + 6].copy_from_slice(&1i16.to_le_bytes());
         raw[ins + 6..ins + 8].copy_from_slice(&0x10u16.to_le_bytes());
         raw[ins + 10] = 0xff;
-        let file = EclFile::parse(raw).unwrap();
+        let file = EclFile::parse(raw).expect("unexpected unwrap");
         let mut db = EclDatabase::new();
-        db.add_file(file).unwrap();
+        db.add_file(file).expect("unexpected unwrap");
         db
     }
 
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn register_tasks_uses_calc_5_and_draw_39_with_enabled_flag() {
         let mut chain = Chain::new();
-        let view = spt_test_create(&mut chain).unwrap();
+        let view = spt_test_create(&mut chain).expect("unexpected unwrap");
         assert_eq!(view.flags & 2, 2);
         assert_eq!(chain.calc_list().len(), 1);
         assert_eq!(chain.draw_list().len(), 1);
@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(chain.draw_list()[0].prio, 0x27);
         assert!(chain.calc_list()[0].flags & FLAG_ENABLED != 0);
         assert!(chain.draw_list()[0].flags & FLAG_ENABLED != 0);
-        let update_id = view.update_task_id.unwrap();
+        let update_id = view.update_task_id.expect("unexpected unwrap");
         let mut called = 0;
         chain.run_calc(|elem| {
             if elem.id == update_id {
@@ -467,7 +467,7 @@ mod tests {
         view.update(&confirm, &mut host);
         assert_eq!(view.state, 4);
         assert!(view.active_vm.is_some());
-        assert!(view.active_vm.as_ref().unwrap().context.instruction.is_some());
+        assert!(view.active_vm.as_ref().expect("unexpected unwrap").context.instruction.is_some());
         // First ECL run advances currentTime to 1 and retains the time-1 stop.
         let idle = InputBinding::default();
         view.update(&idle, &mut host);

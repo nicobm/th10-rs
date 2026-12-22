@@ -24,6 +24,7 @@ pub mod popup;
 pub mod replay_runtime;
 pub mod result;
 pub mod rng;
+pub mod script_viewer;
 pub mod sound;
 pub mod spt_test;
 pub mod stage;

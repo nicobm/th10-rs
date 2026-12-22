@@ -30,6 +30,10 @@ name = "port-ledger"
 path = "tools/bin/port-ledger.rs"
 
 [[bin]]
+name = "verify-ledger"
+path = "tools/bin/verify-ledger.rs"
+
+[[bin]]
 name = "th10-replay"
 path = "tools/bin/th10-replay.rs"
 
@@ -42,6 +46,8 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+panic = "deny"
 field_reassign_with_default = "allow"
 manual_is_multiple_of = "allow"
 module_inception = "allow"

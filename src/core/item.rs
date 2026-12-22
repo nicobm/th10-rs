@@ -719,7 +719,7 @@ mod tests {
         raw[20..24].copy_from_slice(&2.0f32.to_le_bytes());
         raw[24..28].copy_from_slice(&3.181_98f32.to_le_bytes());
         raw[28..32].copy_from_slice(&1.414_21f32.to_le_bytes());
-        let data = PlayerOptionData::parse(raw).unwrap();
+        let data = PlayerOptionData::parse(raw).expect("unexpected unwrap");
         Player::new(data, 0, 0, 0)
     }
 

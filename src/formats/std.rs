@@ -349,7 +349,7 @@ mod tests {
         data[script_off + 6..script_off + 8].copy_from_slice(&0x34i16.to_le_bytes());
         data[script_off + 8..script_off + 12].copy_from_slice(&5.0f32.to_le_bytes());
 
-        let stage = StageData::parse(data).unwrap();
+        let stage = StageData::parse(data).expect("unexpected unwrap");
         assert_eq!(stage.header.object_count, 1);
         assert_eq!(stage.header.anm_path, "stg01.an");
         assert_eq!(stage.objects.len(), 1);
@@ -367,12 +367,12 @@ mod tests {
                 assert_eq!(*width, 64.0);
                 assert_eq!(*height, 32.0);
             }
-            _ => panic!("expected quad"),
+            _ => unreachable!("expected quad"),
         }
         assert_eq!(stage.instances.len(), 1);
         assert_eq!(stage.instances[0].position.x, 10.0);
         let script = stage.script_slice();
-        let ins = ScriptInstruction::parse(script, 0).unwrap();
+        let ins = ScriptInstruction::parse(script, 0).expect("unexpected unwrap");
         assert_eq!(ins.opcode, 2);
         assert_eq!(ins.byte_size, 0x34);
         assert_eq!(ScriptInstruction::args_f32(script, 0, 0), Some(5.0));

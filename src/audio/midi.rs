@@ -728,14 +728,14 @@ mod tests {
         assert_eq!(midi.ticks_per_quarter_note, 480);
         assert_eq!(midi.tempo_microseconds, 1_000_000);
         assert_eq!(midi.track_count, 1);
-        assert_eq!(midi.tracks.as_ref().unwrap()[0].data_size, track.len() as u32);
+        assert_eq!(midi.tracks.as_ref().expect("unexpected unwrap")[0].data_size, track.len() as u32);
         midi.reset_tracks();
-        assert_eq!(midi.tracks.as_ref().unwrap()[0].cursor, 1);
-        assert_eq!(midi.tracks.as_ref().unwrap()[0].next_event_tick, 0);
+        assert_eq!(midi.tracks.as_ref().expect("unexpected unwrap")[0].cursor, 1);
+        assert_eq!(midi.tracks.as_ref().expect("unexpected unwrap")[0].next_event_tick, 0);
         midi.tick();
         let log = log.borrow();
         assert_eq!(log.short, vec![(0x90, 0x3c, 0x64)]);
-        let track = &midi.tracks.as_ref().unwrap()[0];
+        let track = &midi.tracks.as_ref().expect("unexpected unwrap")[0];
         assert_eq!(track.active, 0);
         assert_eq!(midi.elapsed_timer_ticks, 1);
     }
@@ -747,11 +747,11 @@ mod tests {
         let track = [0x00, 0xff, 0x2f, 0x00];
         midi.set_file_data(3, Some(midi_file(&track)));
         assert_eq!(midi.load_track_file(3), 0);
-        midi.tracks.as_mut().unwrap()[0].cursor = 3;
-        midi.tracks.as_mut().unwrap()[0].active = 0;
+        midi.tracks.as_mut().expect("unexpected unwrap")[0].cursor = 3;
+        midi.tracks.as_mut().expect("unexpected unwrap")[0].active = 0;
         midi.reset_tracks();
-        assert_eq!(midi.tracks.as_ref().unwrap()[0].cursor, 1);
-        assert_eq!(midi.tracks.as_ref().unwrap()[0].active, 1);
+        assert_eq!(midi.tracks.as_ref().expect("unexpected unwrap")[0].cursor, 1);
+        assert_eq!(midi.tracks.as_ref().expect("unexpected unwrap")[0].active, 1);
         assert_eq!(midi.fade_volume, 1.0);
         assert_eq!(midi.fade_active, 0);
         midi.release_tracks();
@@ -820,7 +820,7 @@ mod tests {
         midi.event_tick_base = 99;
         // Process only the remember event first.
         midi.process_event(0);
-        let saved = &midi.tracks.as_ref().unwrap()[0];
+        let saved = &midi.tracks.as_ref().expect("unexpected unwrap")[0];
         assert_eq!(saved.loop_cursor, 4);
         assert_eq!(saved.cursor, 5);
         assert_eq!(midi.loop_tempo_microseconds, 500_000);
@@ -916,7 +916,7 @@ mod tests {
         assert_eq!(midi.unprepare_header(&[0xf0, 0x01, 0x02]), -1);
 
         log.borrow_mut().refuse_long = true;
-        midi.tracks.as_mut().unwrap()[0].cursor = 0;
+        midi.tracks.as_mut().expect("unexpected unwrap")[0].cursor = 0;
         midi.process_event(0);
         assert!(midi.pending_long_headers[0].is_none());
     }

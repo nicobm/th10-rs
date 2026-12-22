@@ -520,7 +520,7 @@ mod tests {
     #[test]
     fn fill_color_and_invert_alpha_match_4444_and_8888_layouts() {
         let mut buffer =
-            TextRenderBuffer::try_allocate_buffer(4, 2, TEXT_FORMAT_A4R4G4B4).unwrap();
+            TextRenderBuffer::try_allocate_buffer(4, 2, TEXT_FORMAT_A4R4G4B4).expect("unexpected unwrap");
         assert_eq!(buffer.pitch, 8);
         assert_eq!(buffer.image_size, 16);
         buffer.fill_color(0xaa_12_de_34);
@@ -536,7 +536,7 @@ mod tests {
         );
 
         let mut a1555 =
-            TextRenderBuffer::try_allocate_buffer(2, 1, TEXT_FORMAT_A1R5G5B5).unwrap();
+            TextRenderBuffer::try_allocate_buffer(2, 1, TEXT_FORMAT_A1R5G5B5).expect("unexpected unwrap");
         a1555.pixels[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
         assert!(a1555.invert_alpha(1));
         assert_eq!(
@@ -550,7 +550,7 @@ mod tests {
         );
 
         let mut a8888 =
-            TextRenderBuffer::try_allocate_buffer(1, 1, TEXT_FORMAT_A8R8G8B8).unwrap();
+            TextRenderBuffer::try_allocate_buffer(1, 1, TEXT_FORMAT_A8R8G8B8).expect("unexpected unwrap");
         a8888.pixels.copy_from_slice(&[1, 2, 3, 0]);
         assert!(a8888.invert_alpha(1));
         assert_eq!(a8888.pixels, vec![1, 2, 3, 255]);
@@ -559,7 +559,7 @@ mod tests {
     #[test]
     fn alpha_bleed_averages_nonzero_neighbours_and_keeps_alpha_zero() {
         let mut buffer =
-            TextRenderBuffer::try_allocate_buffer(3, 3, TEXT_FORMAT_A8R8G8B8).unwrap();
+            TextRenderBuffer::try_allocate_buffer(3, 3, TEXT_FORMAT_A8R8G8B8).expect("unexpected unwrap");
         let set = |buf: &mut TextRenderBuffer, x: usize, y: usize, rgba: [u8; 4]| {
             let off = (y * 3 + x) * 4;
             buf.pixels[off..off + 4].copy_from_slice(&rgba);
@@ -576,7 +576,7 @@ mod tests {
 
         // 4444 path halves the averaged nibble channels after averaging.
         let mut b4444 =
-            TextRenderBuffer::try_allocate_buffer(4, 3, TEXT_FORMAT_A4R4G4B4).unwrap();
+            TextRenderBuffer::try_allocate_buffer(4, 3, TEXT_FORMAT_A4R4G4B4).expect("unexpected unwrap");
         let pitch = b4444.pitch as usize;
         let set4444 = |buf: &mut TextRenderBuffer, x: usize, y: usize, pixel: u16| {
             let off = y * pitch + x * 2;
@@ -595,7 +595,7 @@ mod tests {
 
     #[test]
     fn blend_to_surface_matches_per_format_pixel_rules() {
-        let mut src = TextRenderBuffer::try_allocate_buffer(2, 1, TEXT_FORMAT_A8R8G8B8).unwrap();
+        let mut src = TextRenderBuffer::try_allocate_buffer(2, 1, TEXT_FORMAT_A8R8G8B8).expect("unexpected unwrap");
         src.pixels.copy_from_slice(&[0, 100, 200, 128, 50, 50, 50, 0]);
         let mut dst = [10u8, 20, 30, 255, 40, 50, 60, 255];
         assert!(src.blend_to_surface(
@@ -610,7 +610,7 @@ mod tests {
         assert_eq!(&dst[0..4], &[5, 60, 115, 255]);
         assert_eq!(&dst[4..8], &[40, 50, 60, 255]);
 
-        let mut src16 = TextRenderBuffer::try_allocate_buffer(1, 1, TEXT_FORMAT_A1R5G5B5).unwrap();
+        let mut src16 = TextRenderBuffer::try_allocate_buffer(1, 1, TEXT_FORMAT_A1R5G5B5).expect("unexpected unwrap");
         src16.pixels[0..2].copy_from_slice(&0x8000u16.to_le_bytes());
         let mut dst16 = 0x7fffu16.to_le_bytes();
         assert!(src16.blend_to_surface(

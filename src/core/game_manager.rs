@@ -369,12 +369,12 @@ mod tests {
 
     #[test]
     fn descriptor_table_matches_route_records() {
-        assert_eq!(stage_descriptor(1).unwrap().std_path, "stage01.std");
-        assert_eq!(stage_descriptor(1).unwrap().music_paths[0], "bgm/th10_00.wav");
-        assert_eq!(stage_descriptor(6).unwrap().ecl_path, "stage06.ecl");
-        assert_eq!(stage_descriptor(7).unwrap().std_path, "stage07.std");
+        assert_eq!(stage_descriptor(1).expect("unexpected unwrap").std_path, "stage01.std");
+        assert_eq!(stage_descriptor(1).expect("unexpected unwrap").music_paths[0], "bgm/th10_00.wav");
+        assert_eq!(stage_descriptor(6).expect("unexpected unwrap").ecl_path, "stage06.ecl");
+        assert_eq!(stage_descriptor(7).expect("unexpected unwrap").std_path, "stage07.std");
         assert_eq!(
-            stage_descriptor(7).unwrap().music_paths,
+            stage_descriptor(7).expect("unexpected unwrap").music_paths,
             ["bgm/th10_15.wav", "bgm/th10_16.wav"]
         );
         assert!(stage_descriptor(8).is_none());

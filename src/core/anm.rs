@@ -3391,9 +3391,9 @@ mod tests {
         let mut rec = Recorder::new();
         let loaded = mgr
             .load_anm(&mut rec, 0, "test.anm", build_anm(), |_| None)
-            .unwrap();
+            .expect("unexpected unwrap");
         let id = mgr.create_vm_variant0(loaded, 0, 0);
-        let slot = mgr.find_vm_slot(id).unwrap();
+        let slot = mgr.find_vm_slot(id).expect("unexpected unwrap");
         assert_eq!(mgr.vms[slot].vm.float_var[0], 4.0);
         assert!(mgr.vms[slot].vm.loaded_sprite.is_some());
         assert_eq!(mgr.vms[slot].vm.sprite_width, 2.0);
@@ -3407,7 +3407,7 @@ mod tests {
                 assert!(texture.is_some());
                 assert_eq!(vertices[0].color, Color::WHITE.to_bgra_bytes());
             }
-            _ => panic!("expected quad"),
+            _ => unreachable!("expected quad"),
         }
         assert_eq!(rec.textures.len(), 2);
         assert_eq!((rec.textures[1].width, rec.textures[1].height), (2, 2));
@@ -3464,7 +3464,7 @@ mod tests {
             mgr.draw_vm(&mut vm, &mut rec);
             assert_eq!(rec.cmds.len(), 1, "render mode {mode} should emit a quad");
             let crate::out::drawlist::DrawCmd::Quad { vertices, .. } = &rec.cmds[0] else {
-                panic!("expected quad for mode {mode}");
+                unreachable!("expected quad for mode {mode}");
             };
             assert!(vertices[0].pos[0].is_finite());
             assert!(vertices[0].pos[1].is_finite());
@@ -3508,9 +3508,9 @@ mod tests {
                 build_script_anm(&script),
                 |_| None,
             )
-            .unwrap();
+            .expect("unexpected unwrap");
         let id = mgr.create_vm_variant0(loaded, 0, 15);
-        let slot = mgr.find_vm_slot(id).unwrap();
+        let slot = mgr.find_vm_slot(id).expect("unexpected unwrap");
         assert_eq!(mgr.vms[slot].vm.render_state_a(), 2);
         assert_eq!(mgr.vms[slot].vm.render_state_b(), 1);
     }
@@ -3523,9 +3523,9 @@ mod tests {
         let mut rec = Recorder::new();
         let loaded = mgr
             .load_anm(&mut rec, 0, "ui.anm", build_anm(), |_| None)
-            .unwrap();
+            .expect("unexpected unwrap");
         let id = mgr.create_vm_variant0(loaded, 0, 15);
-        let slot = mgr.find_vm_slot(id).unwrap();
+        let slot = mgr.find_vm_slot(id).expect("unexpected unwrap");
         mgr.vms[slot].vm.position = Float3::new(500.0, 300.0, 0.0);
         mgr.active_camera = Some(StageCamera::default());
         mgr.screen_shake_x = 7.0;
@@ -3577,9 +3577,9 @@ mod tests {
         let mut rec = Recorder::new();
         let loaded = mgr
             .load_anm(&mut rec, 0, "children.anm", raw, |_| None)
-            .unwrap();
+            .expect("unexpected unwrap");
         let parent = mgr.create_vm_variant0(loaded, 0, 0);
-        let parent_slot = mgr.find_vm_slot(parent).unwrap();
+        let parent_slot = mgr.find_vm_slot(parent).expect("unexpected unwrap");
         let child_slot = mgr.vms[parent_slot]
             .layer_next
             .expect("child must remain attached after add_vm");
@@ -3690,7 +3690,7 @@ mod tests {
                 assert_eq!(vertices[0].pos[1], 1.0 - 20.0 / 240.0);
                 assert_eq!(vertices[3].pos[1], 1.0 - 70.25 / 240.0);
             }
-            other => panic!("unexpected command: {other:?}"),
+            other => unreachable!("unexpected command: {other:?}"),
         }
 
         rec.begin_frame();
@@ -3711,7 +3711,7 @@ mod tests {
                 assert_eq!(vertices[2].color, [0x00, 0x00, 0x01, 0xff]);
                 assert_eq!(vertices[3].color, [0x33, 0x22, 0x11, 0xff]);
             }
-            other => panic!("unexpected command: {other:?}"),
+            other => unreachable!("unexpected command: {other:?}"),
         }
     }
 

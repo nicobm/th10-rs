@@ -69,8 +69,8 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
-| Rust verified by module tests | 661 / 751 (88.02%) | 249,828 / 276,152 (90.47%) |
-| Rust ported (not unit-verified per module) | 81 / 751 (10.79%) | 22,628 / 276,152 (8.19%) |
+| Rust verified by module tests | 682 / 751 (90.81%) | 257,516 / 276,152 (93.25%) |
+| Rust ported (not unit-verified per module) | 60 / 751 (7.99%) | 14,940 / 276,152 (5.41%) |
 | Rust partial / approximate | 9 / 751 (1.20%) | 3,696 / 276,152 (1.34%) |
 | Excluded (debug-only C++ code) | 0 / 751 (0.00%) | 0 / 276,152 (0.00%) |
 
@@ -96,8 +96,8 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | `ZWave` | `src/audio/audio.rs` | ported | 20 | 4,186 | ZWAV decoding/streaming replaced by the pure-Rust mixer |
 | `Replay` | `src/core/replay_runtime.rs`<br>`src/formats/replay.rs` | verified | 10 | 4,012 | Replay recording, playback, stage snapshots and .rpy serialization |
 | `Ending` | `src/core/ending.rs` | verified | 10 | 3,889 | Ending script VM, text rows and animation banks |
-| `ScriptViewer` | `src/app.rs`<br>`src/core/popup.rs`<br>`src/core/bomb.rs` | ported | 13 | 3,847 | Game loop wiring, popups, bomb views and stage lifecycle glue |
-| `Stage` | `src/core/stage.rs`<br>`src/formats/std.rs` | ported | 8 | 3,841 | Stage file lifecycle, objects, instances and early/late draw |
+| `ScriptViewer` | `src/core/script_viewer.rs`<br>`src/core/popup.rs`<br>`src/app.rs`<br>`src/core/bomb.rs` | verified | 13 | 3,847 | Debug script viewer state machine, cursors, manager lifecycle, debug enemy spawn/resume, ASCII rows/overlay VM; popup owner Initialize/GameCreateOwner42B660 with priority 15/35 tasks and digit VM; game loop wiring, popups and bomb views |
+| `Stage` | `src/core/stage.rs`<br>`src/formats/std.rs`<br>`src/app.rs` | verified | 8 | 3,841 | Stage data/camera lifecycle, cleanup/ANM slot release, prepare-animation slot/script assignment, menu transition request, early/late fog clear/tint/mix/transition state and app transition drain with tests |
 | `TextRenderer` | `src/render/text.rs` | partial | 9 | 3,696 | CPU buffer allocation/fallback, RNG prefix, fill/invert-alpha/alpha-bleed/blend paths translated and tested; glyph rasterization still uses ab_glyph instead of GDI MS Gothic |
 | `Midi` | `src/audio/midi.rs` | verified | 11 | 3,408 | Pure-Rust SMF parser, track timing, running status, channels, fades, loop markers and event dispatch with tests; platform MM MIDI output replaced by MidiSink |
 | `Input` | `src/core/input.rs`<br>`src/joystick.rs`<br>`src/platform/padmap.rs` | verified | 12 | 3,032 | Keyboard, gamepad mapping, repeat timing and scripted debug input |

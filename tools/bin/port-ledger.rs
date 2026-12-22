@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn csv_parser_handles_quotes() {
-        let rows = parse_csv("a,b\n1,\"x, y\"\n2,\"he said \"\"hi\"\"\"\n").unwrap();
+        let rows = parse_csv("a,b\n1,\"x, y\"\n2,\"he said \"\"hi\"\"\"\n").expect("unexpected unwrap");
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[1][1], "x, y");
         assert_eq!(rows[2][1], "he said \"hi\"");
@@ -658,7 +658,7 @@ mod tests {
             },
         );
         let text = render_snapshot(&snapshot);
-        let rows = parse_csv(&text).unwrap();
+        let rows = parse_csv(&text).expect("unexpected unwrap");
         assert_eq!(rows[0], vec!["module", "functions", "bytes"]);
         assert_eq!(rows[1], vec!["a,\"quoted\"", "2", "40"]);
         assert_eq!(rows[2], vec!["smaller", "3", "10"]);

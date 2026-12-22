@@ -1950,26 +1950,32 @@ impl FrontEndController {
                 if self.state_timer.current >= 10 {
                     position.x = 220.0;
                     position.y = 128.0;
-                    for stage in 1..8usize {
+                    for (stage, stage_name) in FRONT_END_STAGE_NAMES
+                        .iter()
+                        .enumerate()
+                        .take(8)
+                        .skip(1)
+                    {
                         let color = if self.cursor.current == stage as i32 - 1 {
                             0xffff_ff00
                         } else {
                             0xff80_8080
                         };
                         let text = if !preview.has_stage(stage) {
-                            format!("{}  ---------", FRONT_END_STAGE_NAMES[stage])
+                            format!("{stage_name}  ---------")
                         } else if stage < 6 && preview.has_stage(stage + 1) {
-                            let next = preview.stage_headers[stage + 1].unwrap();
-                            format!(
-                                "{}  {:08}{}",
-                                FRONT_END_STAGE_NAMES[stage],
-                                next.score,
-                                next.unknown_1b4 as i32
-                            )
+                            if let Some(next) = preview.stage_headers.get(stage + 1).copied().flatten() {
+                                format!(
+                                    "{stage_name}  {:08}{}",
+                                    next.score,
+                                    next.unknown_1b4 as i32
+                                )
+                            } else {
+                                format!("{stage_name}  ---------")
+                            }
                         } else {
                             format!(
-                                "{}  {:08}{}",
-                                FRONT_END_STAGE_NAMES[stage],
+                                "{stage_name}  {:08}{}",
                                 data.score,
                                 data.unknown_060 as i32
                             )
@@ -4135,8 +4141,8 @@ mod tests {
         assert_eq!(fe.screen_state, 3);
         assert_eq!(fe.selected_replay, 0);
         assert_eq!(fe.score_entry_keyboard_cursor.count, 91);
-        assert_eq!(fe.replay_save_header.as_ref().unwrap().timestamp, 1_700_000_000);
-        assert_eq!(fe.replay_save_header.as_ref().unwrap().completion_state, 8);
+        assert_eq!(fe.replay_save_header.as_ref().expect("unexpected unwrap").timestamp, 1_700_000_000);
+        assert_eq!(fe.replay_save_header.as_ref().expect("unexpected unwrap").completion_state, 8);
         // The name entry gate is 10 frames.
         for _ in 0..10 {
             fe.update(&idle(), &mut stats, &mut cfg, &mut host);

@@ -2500,12 +2500,19 @@ impl Running {
         }
         if let Some(session) = self.game.as_mut() {
             self.recorder.clear(crate::out::drawlist::Rect::FULL, [0, 0, 0, 255]);
-            if session.stage.flags & 4 != 0 && session.stage.transition_timer.current < 30 {
-                session.transitions.spawn(15, 3, 30, 0, 0, 0);
-                session.stage.flags |= 1;
-                session.stage.transition_timer.set_current(1);
-            }
             session.stage.draw_early(&mut self.anm, &mut self.recorder);
+            let pending =
+                std::mem::take(&mut session.stage.pending_transitions);
+            for request in pending {
+                session.transitions.spawn(
+                    request.priority,
+                    request.kind,
+                    request.frames,
+                    request.value0,
+                    request.value1,
+                    request.value2,
+                );
+            }
             self.anm.draw_layer(0, &mut self.recorder);
             session.stage.draw_late(&mut self.anm, &mut self.recorder);
             // Draw chain priority 14 (EnemyGameState AnmPairOwnerDrawCallback)
@@ -3089,11 +3096,11 @@ mod tests {
         let bmp = encode_bmp_24_rgba(2, 2, &rgba);
         assert_eq!(bmp.len(), 54 + 2 * 2 * 3);
         assert_eq!(&bmp[0..2], b"BM");
-        assert_eq!(u32::from_le_bytes(bmp[2..6].try_into().unwrap()), bmp.len() as u32);
-        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 54);
-        assert_eq!(i32::from_le_bytes(bmp[18..22].try_into().unwrap()), 2);
-        assert_eq!(i32::from_le_bytes(bmp[22..26].try_into().unwrap()), 2);
-        assert_eq!(u16::from_le_bytes(bmp[28..30].try_into().unwrap()), 24);
+        assert_eq!(u32::from_le_bytes(bmp[2..6].try_into().expect("unexpected unwrap")), bmp.len() as u32);
+        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().expect("unexpected unwrap")), 54);
+        assert_eq!(i32::from_le_bytes(bmp[18..22].try_into().expect("unexpected unwrap")), 2);
+        assert_eq!(i32::from_le_bytes(bmp[22..26].try_into().expect("unexpected unwrap")), 2);
+        assert_eq!(u16::from_le_bytes(bmp[28..30].try_into().expect("unexpected unwrap")), 24);
         // Bottom row first, in BGR order: blue (0,0,255), white (255,255,255).
         assert_eq!(&bmp[54..60], &[255, 0, 0, 255, 255, 255]);
         // Top row second: red (255,0,0), green (0,255,0).

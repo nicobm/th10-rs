@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn paths_follow_home_and_xdg() {
         let home = Path::new("/home/tester");
-        let p = install_paths_from(Some(home), None, None).unwrap();
+        let p = install_paths_from(Some(home), None, None).expect("unexpected unwrap");
         assert_eq!(p.bin_path, Path::new("/home/tester/.local/bin/th10"));
         assert_eq!(p.data_dir, Path::new("/home/tester/.local/share/th10-rs"));
         assert_eq!(
@@ -798,21 +798,21 @@ mod tests {
         let root = std::env::temp_dir().join(format!("th10-inst-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let src = root.join("src");
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("th10.dat"), b"main").unwrap();
-        fs::write(src.join("readme.txt"), b"ignored").unwrap();
-        let report = verify_source(&src).unwrap();
+        fs::create_dir_all(&src).expect("unexpected unwrap");
+        fs::write(src.join("th10.dat"), b"main").expect("unexpected unwrap");
+        fs::write(src.join("readme.txt"), b"ignored").expect("unexpected unwrap");
+        let report = verify_source(&src).expect("unexpected unwrap");
         assert_eq!(report.files.len(), 1);
         assert_eq!(report.warnings.len(), 1);
         let bin = root.join("binary");
-        fs::write(&bin, b"bin").unwrap();
-        let paths = install_paths_from(Some(&root.join("home")), None, None).unwrap();
-        let installed = install_from_source_at(&src, &paths, &bin).unwrap();
+        fs::write(&bin, b"bin").expect("unexpected unwrap");
+        let paths = install_paths_from(Some(&root.join("home")), None, None).expect("unexpected unwrap");
+        let installed = install_from_source_at(&src, &paths, &bin).expect("unexpected unwrap");
         assert_eq!(installed.files[0].name, "th10.dat");
-        assert_eq!(fs::read(paths.data_dir.join("th10.dat")).unwrap(), b"main");
+        assert_eq!(fs::read(paths.data_dir.join("th10.dat")).expect("unexpected unwrap"), b"main");
         assert!(paths.bin_path.is_file());
         assert!(paths.desktop_path.is_file());
-        assert!(fs::read_to_string(&paths.desktop_path).unwrap().contains("Name=東方風神録　～ Mountain of Faith.\n"));
+        assert!(fs::read_to_string(&paths.desktop_path).expect("unexpected unwrap").contains("Name=東方風神録　～ Mountain of Faith.\n"));
         let _ = fs::remove_dir_all(&root);
     }
 }

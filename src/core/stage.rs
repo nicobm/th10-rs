@@ -7,7 +7,7 @@
 use crate::core::anm::{AnmManager, AnmVm, F_UPDATE_SCALE};
 use crate::core::fmath;
 use crate::core::timer::Timer;
-use crate::core::types::{Float3, Matrix};
+use crate::core::types::{Color, Float3, Matrix};
 use crate::formats::std::{
     Primitive, ScriptInstruction, StageData, StageHeader, StageObject, Vec3,
 };
@@ -367,6 +367,18 @@ impl StageInstruction {
     }
 }
 
+/// Deferred `StageCreateTransitionEffect` request emitted by stage draw
+/// callbacks (`GameEnterMenuState`, `StageDrawEarly`) for the app to apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StageTransitionRequest {
+    pub priority: i32,
+    pub kind: i32,
+    pub frames: i32,
+    pub value0: u32,
+    pub value1: u32,
+    pub value2: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Stage {
     pub header: StageHeader,
@@ -396,6 +408,9 @@ pub struct Stage {
     pub transition_timer: Timer,
     pub frame: i32,
     pub clear_color: u32,
+    pub unknown_1ee4: i32,
+    pub unknown_2a30: i32,
+    pub pending_transitions: Vec<StageTransitionRequest>,
     pub camera: StageCamera,
     pub published_camera: StageCamera,
 }
@@ -437,6 +452,9 @@ impl Default for Stage {
             transition_timer: Timer::new(),
             frame: 0,
             clear_color: 0,
+            unknown_1ee4: 0,
+            unknown_2a30: 0,
+            pending_transitions: Vec::new(),
             camera: StageCamera::default(),
             published_camera: StageCamera::default(),
         }
@@ -859,58 +877,140 @@ impl Stage {
         self.draw_count += draws;
     }
 
-    /// Renders stage objects and the eight script VMs for the early draw pass
-    /// (camera matrix/instance layers 0..7).
-    pub fn draw_early(&mut self, mgr: &mut AnmManager, rec: &mut Recorder) {
-        if self.flags & 8 != 0 {
-            return;
+    /// `StageScriptView::~StageScriptView` (0x402440): release dynamic stage
+    /// storage and, when requested, release ANM slot `(unknown2A30 & 1) + 4`.
+    pub fn cleanup(&mut self, anm: Option<&mut AnmManager>) {
+        self.object_vms.clear();
+        self.objects.clear();
+        self.instances.clear();
+        self.script_base.clear();
+        self.pending_transitions.clear();
+        self.anm = None;
+        if let Some(anm) = anm {
+            anm.release_anm((4 + (self.unknown_2a30 & 1)) as usize);
         }
-        self.published_camera = self.camera;
-        self.published_camera.configure();
-        mgr.active_camera = Some(self.published_camera);
-        rec.set_scissor(Some(Rect::PLAYFIELD));
-        // Clear playfield to the camera fog color (RGB low 24 bits).
-        let fog = self.camera.fog.packed_color;
-        rec.clear(
-            Rect::PLAYFIELD,
-            [fog as u8, (fog >> 8) as u8, (fog >> 16) as u8, 255],
-        );
+    }
+
+    /// `GameEnterMenuState` (0x404530): spawn stage transition priority 15,
+    /// kind 2, 30 frames; set transition timer to 30 and flag bit 1.
+    pub fn enter_menu_state(&mut self) -> StageTransitionRequest {
+        let request = StageTransitionRequest {
+            priority: 15,
+            kind: 2,
+            frames: 30,
+            value0: 0,
+            value1: 0,
+            value2: 0,
+        };
+        self.pending_transitions.push(request);
+        self.transition_timer.set_current(30);
+        self.flags |= 2;
+        request
+    }
+
+    fn restore_mix_color(&self, mgr: &mut AnmManager) {
+        mgr.mix_color = if self.auxiliary_active != 0 {
+            Some(Color::from_argb(0xff40_4040))
+        } else {
+            None
+        };
+    }
+
+    /// `StageDrawEarly` (0x402850): fog clear/setup, transition/tint state,
+    /// viewport/fog render state and instance layers 0..7.
+    pub fn draw_early(&mut self, mgr: &mut AnmManager, rec: &mut Recorder) -> i32 {
+        if self.flags & 8 != 0 {
+            return 1;
+        }
+        if self.flags & 4 == 0 || self.transition_timer.current < 60 {
+            self.camera.value_0e8 = self.published_camera.value_0e8;
+            self.camera.value_0ec = self.published_camera.value_0ec;
+            self.published_camera = self.camera;
+            self.published_camera.configure();
+            mgr.active_camera = Some(self.published_camera);
+            rec.set_scissor(Some(Rect::PLAYFIELD));
+            // The target clears the playfield to the fog RGB (or black while
+            // the early transition frame is below 34).
+            let fog = self.camera.fog.packed_color;
+            let clear = if self.flags & 4 != 0 && self.frame < 34 {
+                [0, 0, 0, 255]
+            } else {
+                [fog as u8, (fog >> 8) as u8, (fog >> 16) as u8, 255]
+            };
+            rec.clear(Rect::PLAYFIELD, clear);
+        }
+        if self.flags & 4 != 0 {
+            if self.transition_timer.current < 30 {
+                self.pending_transitions.push(StageTransitionRequest {
+                    priority: 15,
+                    kind: 3,
+                    frames: 30,
+                    value0: 0,
+                    value1: 0,
+                    value2: 0,
+                });
+                self.flags |= 1;
+                self.transition_timer.set_current(1);
+            } else {
+                self.tint &= 0x00ff_ffff;
+                self.flags &= !1;
+            }
+        }
+        if self.tint >> 24 != 0 {
+            mgr.mix_color = Some(Color::from_argb(self.tint));
+        }
         self.visible_object_count = 0;
         self.culled_object_count = 0;
         self.draw_count = 0;
         if self.flags & 1 != 0 {
-            mgr.fog_enabled = false;
-            for vm in &mut self.script_vms {
-                if vm.loaded_sprite.is_some() {
-                    mgr.draw_external_vm(vm, rec);
+            if self.script_vms[0].loaded_sprite.is_some() {
+                mgr.fog_enabled = false;
+                for vm in &mut self.script_vms {
+                    if vm.loaded_sprite.is_some() {
+                        mgr.draw_external_vm(vm, rec);
+                    }
                 }
             }
             mgr.fog_enabled = true;
             for layer in 0..8 {
                 self.draw_instances(layer, mgr, rec);
             }
-            mgr.fog_enabled = false;
+            if self.unknown_1ee4 != 0 {
+                self.unknown_1ee4 += 1;
+            }
         }
+        self.restore_mix_color(mgr);
+        mgr.fog_enabled = false;
+        1
     }
 
-    pub fn draw_late(&mut self, mgr: &mut AnmManager, rec: &mut Recorder) {
+    /// `StageDrawLate` (0x402CA0): late layers 17/18, layer-8..11 instances,
+    /// mix/fog restore and transition countdown/tint completion.
+    pub fn draw_late(&mut self, mgr: &mut AnmManager, rec: &mut Recorder) -> i32 {
         if self.flags & 8 != 0 {
-            return;
+            return 1;
         }
-        self.published_camera = self.camera;
-        self.published_camera.configure();
-        mgr.active_camera = Some(self.published_camera);
-        mgr.fog_enabled = true;
-        mgr.draw_layer(17, rec);
-        mgr.fog_enabled = false;
-        mgr.draw_layer(18, rec);
+        if self.flags & 4 == 0 || self.transition_timer.current < 60 {
+            self.camera.value_0e8 = self.published_camera.value_0e8;
+            self.camera.value_0ec = self.published_camera.value_0ec;
+            self.published_camera = self.camera;
+            self.published_camera.configure();
+            mgr.active_camera = Some(self.published_camera);
+            mgr.fog_enabled = true;
+            mgr.draw_layer(17, rec);
+            mgr.fog_enabled = false;
+            mgr.draw_layer(18, rec);
+        }
+        if self.flags & 4 != 0 && self.transition_timer.current >= 30 {
+            self.tint &= 0x00ff_ffff;
+        }
         if self.flags & 1 != 0 {
             mgr.fog_enabled = true;
             for layer in 8..12 {
                 self.draw_instances(layer, mgr, rec);
             }
-            mgr.fog_enabled = false;
         }
+        self.restore_mix_color(mgr);
         if self.transition_timer.current > 0 {
             self.transition_timer.add(-1.0);
             if self.transition_timer.current <= 0 {
@@ -921,6 +1021,8 @@ impl Stage {
                 self.flags &= !6;
             }
         }
+        mgr.fog_enabled = false;
+        1
     }
 }
 
@@ -1267,5 +1369,167 @@ mod tests {
         let mut mgr = AnmManager::new();
         stage.update_object_vms(&mut mgr);
         assert_eq!(stage.objects[0].flags & 1, 0);
+    }
+
+    #[test]
+    fn stage_cleanup_clears_dynamic_owner_and_enter_menu_state_queues_effect() {
+        let mut stage = Stage::default();
+        stage.objects = vec![quad_object(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
+        stage.instances = vec![crate::formats::std::Instance {
+            object_index: 0,
+            unknown_002: 0,
+            position: crate::formats::std::Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        }];
+        stage.object_vms = vec![AnmVm::default()];
+        stage.script_base = vec![1, 2, 3];
+        stage.anm = Some(0);
+        let request = stage.enter_menu_state();
+        assert_eq!(
+            request,
+            StageTransitionRequest {
+                priority: 15,
+                kind: 2,
+                frames: 30,
+                value0: 0,
+                value1: 0,
+                value2: 0,
+            }
+        );
+        assert_eq!(stage.transition_timer.current, 30);
+        assert_eq!(stage.flags & 2, 2);
+        assert_eq!(stage.pending_transitions, vec![request]);
+        let mut mgr = AnmManager::new();
+        stage.unknown_2a30 = 1;
+        stage.cleanup(Some(&mut mgr));
+        assert!(stage.objects.is_empty());
+        assert!(stage.instances.is_empty());
+        assert!(stage.object_vms.is_empty());
+        assert!(stage.script_base.is_empty());
+        assert!(stage.pending_transitions.is_empty());
+        assert!(stage.anm.is_none());
+    }
+
+    #[test]
+    fn draw_early_late_transition_tint_clear_and_mix_state() {
+        let mut stage = Stage::default();
+        stage.camera.fog.packed_color = 0x0033_2211;
+        stage.flags = 4 | 1;
+        stage.frame = 10;
+        stage.transition_timer.set_current(5);
+        stage.auxiliary_active = 1;
+        stage.unknown_1ee4 = 1;
+        let mut mgr = AnmManager::new();
+        let mut rec = Recorder::new();
+        assert_eq!(stage.draw_early(&mut mgr, &mut rec), 1);
+        assert_eq!(stage.pending_transitions.len(), 1);
+        assert_eq!(stage.pending_transitions[0].priority, 15);
+        assert_eq!(stage.pending_transitions[0].kind, 3);
+        assert_eq!(stage.transition_timer.current, 1);
+        assert_eq!(stage.unknown_1ee4, 2);
+        assert_eq!(mgr.mix_color.map(Color::to_argb), Some(0xff40_4040));
+        match rec.cmds.iter().find_map(|cmd| match cmd {
+            crate::out::drawlist::DrawCmd::Clear { rect, color } => Some((*rect, *color)),
+            _ => None,
+        }) {
+            Some((rect, color)) => {
+                assert_eq!(rect, Rect::PLAYFIELD);
+                assert_eq!(color, [0, 0, 0, 255]);
+            }
+            None => unreachable!("missing clear command"),
+        }
+
+        // Normal clear uses fog RGB; late countdown reaches zero and completes
+        // the menu transition state.
+        stage.pending_transitions.clear();
+        stage.flags = 4 | 2;
+        stage.frame = 40;
+        stage.transition_timer.set_current(40);
+        stage.auxiliary_active = 0;
+        let mut rec = Recorder::new();
+        stage.draw_early(&mut mgr, &mut rec);
+        assert_eq!(stage.flags & 1, 0);
+        match rec.cmds.iter().find_map(|cmd| match cmd {
+            crate::out::drawlist::DrawCmd::Clear { rect, color } => Some((*rect, *color)),
+            _ => None,
+        }) {
+            Some((rect, color)) => {
+                assert_eq!(rect, Rect::PLAYFIELD);
+                assert_eq!(color, [0x11, 0x22, 0x33, 255]);
+            }
+            None => unreachable!("missing clear command"),
+        }
+        assert_eq!(mgr.mix_color, None);
+
+        stage.flags = 4 | 2;
+        stage.transition_timer.set_current(1);
+        let mut rec = Recorder::new();
+        assert_eq!(stage.draw_late(&mut mgr, &mut rec), 1);
+        assert_eq!(stage.transition_timer.current, 0);
+        assert_eq!(stage.flags, 8);
+        assert_eq!(stage.tint, 0x00ff_ffff);
+        // Finished flag skips both draw passes.
+        let mut rec = Recorder::new();
+        assert_eq!(stage.draw_early(&mut mgr, &mut rec), 1);
+        assert!(rec.cmds.is_empty());
+        assert_eq!(stage.draw_late(&mut mgr, &mut rec), 1);
+    }
+
+    #[test]
+    fn prepare_animation_slots_assigns_vm_indices_and_starts_scripts() {
+        use crate::core::anm::AnmLoaded;
+        use crate::formats::anm::{ANM_VERSION, OP_END, OP_SPRITE};
+        use crate::formats::std::{Primitive, PrimitiveHeader};
+        let mut script = vec![0u8; 16];
+        script[0..2].copy_from_slice(&OP_END.to_le_bytes());
+        script[2..4].copy_from_slice(&16u16.to_le_bytes());
+        let _ = (ANM_VERSION, OP_SPRITE);
+        let loaded = AnmLoaded {
+            file_index: 0,
+            path: "test.anm".into(),
+            chunks: Vec::new(),
+            sprites: Vec::new(),
+            scripts: vec![std::sync::Arc::new(script)],
+            textures: Vec::new(),
+        };
+        let mut mgr = AnmManager::new();
+        mgr.loadeds.push(loaded);
+        let mut stage = Stage::default();
+        stage.anm = Some(0);
+        stage.header.object_vm_count = 2;
+        stage.objects = vec![crate::formats::std::StageObject {
+            id: 0,
+            layer: 0,
+            flags: 0,
+            position: crate::formats::std::Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            extent: crate::formats::std::Vec3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
+            primitives: vec![Primitive::Other {
+                header: PrimitiveHeader {
+                    kind: 1,
+                    byte_size: 8,
+                    unknown_004: 0,
+                    vm_index: -1,
+                },
+                raw: Vec::new(),
+            }],
+        }];
+        stage.prepare_animation_slots(&mut mgr);
+        assert_eq!(stage.objects[0].flags, 1);
+        assert_eq!(stage.objects[0].primitives[0].header().vm_index, 0);
+        assert_eq!(stage.object_vms.len(), 2);
+        assert_eq!(stage.object_vms[0].anm_file, Some(0));
+        assert_eq!(mgr.scripts_started_this_frame, 1);
+        assert_eq!(stage.instruction_offset, 0);
     }
 }
