@@ -26,6 +26,10 @@ name = "eclview"
 path = "tools/bin/eclview.rs"
 
 [[bin]]
+name = "port-ledger"
+path = "tools/bin/port-ledger.rs"
+
+[[bin]]
 name = "th10-replay"
 path = "tools/bin/th10-replay.rs"
 

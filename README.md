@@ -45,6 +45,25 @@ No game data is included. Supply both files from your Japanese v1.00a copy:
 - Pure-Rust `oxisound-pulse` audio streaming `thbgm.dat` and playing SE from `th10.dat`.
 - Pure-Rust `/dev/input/js*` gamepad reader and format parsers; `encoding_rs`, `image`, `hound`, `zip`.
 
+
+## Translation Ledger
+
+The generated coverage and verification ledger is documented in
+[docs/TRANSLATION_LEDGER.md](docs/TRANSLATION_LEDGER.md). Percentages are
+computed by `cargo run --release --bin port-ledger` from the C++ authored
+function snapshot and the Rust module ledger.
+
+<!-- PORT-LEDGER:START -->
+| Measure | Functions | Authored C++ bytes |
+| :--- | ---: | ---: |
+| C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
+| Rust implementation present (verified + ported + partial) | 745 / 751 (99.20%) | 274,313 / 276,152 (99.33%) |
+| Rust verified by module tests | 615 / 751 (81.89%) | 234,453 / 276,152 (84.90%) |
+| Rust ported (not unit-verified per module) | 110 / 751 (14.65%) | 32,756 / 276,152 (11.86%) |
+| Rust partial / approximate | 20 / 751 (2.66%) | 7,104 / 276,152 (2.57%) |
+| Excluded (debug-only C++ code) | 6 / 751 (0.80%) | 1,839 / 276,152 (0.67%) |
+<!-- PORT-LEDGER:END -->
+
 ## Thanks
 
 - [N0zoM1z0/th10](https://github.com/N0zoM1z0/th10) for the C++ reconstruction used as reference.
