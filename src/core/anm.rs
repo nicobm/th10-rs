@@ -635,6 +635,16 @@ impl Default for AnmManager {
     }
 }
 
+/// Half-texel padding for atlas sub-rectangles so linear filtering never
+/// samples the neighbouring sprite; full-texture tiles keep exact UV bounds.
+fn atlas_uv_padding(extent: f32, texture_extent: f32) -> f32 {
+    if extent > 1.0 && extent < texture_extent {
+        0.5
+    } else {
+        0.0
+    }
+}
+
 impl AnmManager {
     pub fn new() -> Self {
         Self {
@@ -748,6 +758,12 @@ impl AnmManager {
                 let source_y = spr.y;
                 let source_right = spr.x + spr.w;
                 let source_bottom = spr.y + spr.h;
+                // Inset atlas sub-sprites by half a texel when not UV-scrolling
+                // so linear filtering never bleeds an adjacent atlas sprite
+                // (for example the red border beside the tiny green items).
+                // Full-texture tiles keep exact UVs so tiled backgrounds stay seamless.
+                let pad_u = atlas_uv_padding(spr.w, tw);
+                let pad_v = atlas_uv_padding(spr.h, th);
                 sprites.push(FlatSprite {
                     texture,
                     source_x,
@@ -756,10 +772,10 @@ impl AnmManager {
                     source_bottom,
                     texture_width: tw,
                     texture_height: th,
-                    u_start: source_x / tw,
-                    u_end: source_right / tw,
-                    v_start: source_y / th,
-                    v_end: source_bottom / th,
+                    u_start: (source_x + pad_u) / tw,
+                    u_end: (source_right - pad_u) / tw,
+                    v_start: (source_y + pad_v) / th,
+                    v_end: (source_bottom - pad_v) / th,
                     width: spr.w,
                     height: spr.h,
                     horizontal_scale: 1.0,
@@ -3416,6 +3432,13 @@ mod tests {
             assert!(vertices[0].pos[0].is_finite());
             assert!(vertices[0].pos[1].is_finite());
         }
+    }
+
+    #[test]
+    fn atlas_subrects_inset_by_half_texel() {
+        assert_eq!(atlas_uv_padding(2.0, 4.0), 0.5);
+        assert_eq!(atlas_uv_padding(2.0, 2.0), 0.0);
+        assert_eq!(atlas_uv_padding(1.0, 4.0), 0.0);
     }
 
     fn build_script_anm(script: &[u8]) -> Vec<u8> {

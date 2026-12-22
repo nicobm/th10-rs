@@ -300,11 +300,15 @@ impl Dialogue {
                 true
             }
             OP_HIDE_PLAYER_PORTRAIT => {
+                // `Gui.cpp` clears the slot after publishing interrupt 1 so a
+                // later SET_SIDE cannot retarget the retiring portrait.
                 self.mark_interrupt(anm, GUI_MESSAGE_PLAYER_PORTRAIT, 1);
+                self.vm_ids[GUI_MESSAGE_PLAYER_PORTRAIT] = 0;
                 true
             }
             OP_HIDE_ENEMY_PORTRAIT => {
                 self.mark_interrupt(anm, GUI_MESSAGE_ENEMY_PORTRAIT, 1);
+                self.vm_ids[GUI_MESSAGE_ENEMY_PORTRAIT] = 0;
                 self.mark_interrupt(anm, GUI_MESSAGE_ENEMY_NAME, 1);
                 true
             }
@@ -634,6 +638,58 @@ mod tests {
         raw.push(OP_END);
         raw.push(0);
         Arc::new(raw)
+    }
+
+    #[test]
+    fn hide_portrait_ops_clear_their_vm_slots() {
+        let raw = make_message("x");
+        let mut anm = AnmManager::new();
+        let mut dialogue = Dialogue::open(raw, 0, &mut anm, None, None, None, None, None, 3, 0);
+        dialogue.vm_ids[GUI_MESSAGE_PLAYER_PORTRAIT] = 11;
+        dialogue.vm_ids[GUI_MESSAGE_ENEMY_PORTRAIT] = 12;
+        dialogue.vm_ids[GUI_MESSAGE_ENEMY_NAME] = 13;
+        let mut sounds = Vec::new();
+        let enemy_hide = MessageInstruction {
+            offset: 0,
+            time: 0,
+            opcode: OP_HIDE_ENEMY_PORTRAIT,
+            payload_size: 0,
+        };
+        dialogue.run_instruction(
+            &mut anm,
+            enemy_hide,
+            None,
+            None,
+            None,
+            None,
+            3,
+            0,
+            0,
+            0,
+            &mut sounds,
+        );
+        assert_eq!(dialogue.vm_ids[GUI_MESSAGE_ENEMY_PORTRAIT], 0);
+        assert_eq!(dialogue.vm_ids[GUI_MESSAGE_ENEMY_NAME], 13);
+        let player_hide = MessageInstruction {
+            offset: 0,
+            time: 0,
+            opcode: OP_HIDE_PLAYER_PORTRAIT,
+            payload_size: 0,
+        };
+        dialogue.run_instruction(
+            &mut anm,
+            player_hide,
+            None,
+            None,
+            None,
+            None,
+            3,
+            0,
+            0,
+            0,
+            &mut sounds,
+        );
+        assert_eq!(dialogue.vm_ids[GUI_MESSAGE_PLAYER_PORTRAIT], 0);
     }
 
     #[test]
