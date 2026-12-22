@@ -797,6 +797,7 @@ impl Stage {
     ) {
         self.published_camera.configure();
         mgr.active_camera = Some(self.published_camera);
+        mgr.current_camera_mode = 1;
         let mut visible = 0;
         let mut culled = 0;
         let mut draws = 0;
@@ -846,6 +847,7 @@ impl Stage {
                             }
                         }
                     }
+                    mgr.fog_enabled = (vm.flags & 0x3c00000) == 0x2000000;
                     mgr.draw_external_vm(vm, rec);
                     draws += 1;
                 }
@@ -877,14 +879,17 @@ impl Stage {
         self.culled_object_count = 0;
         self.draw_count = 0;
         if self.flags & 1 != 0 {
+            mgr.fog_enabled = false;
             for vm in &mut self.script_vms {
                 if vm.loaded_sprite.is_some() {
                     mgr.draw_external_vm(vm, rec);
                 }
             }
+            mgr.fog_enabled = true;
             for layer in 0..8 {
                 self.draw_instances(layer, mgr, rec);
             }
+            mgr.fog_enabled = false;
         }
     }
 
@@ -895,12 +900,16 @@ impl Stage {
         self.published_camera = self.camera;
         self.published_camera.configure();
         mgr.active_camera = Some(self.published_camera);
+        mgr.fog_enabled = true;
         mgr.draw_layer(17, rec);
+        mgr.fog_enabled = false;
         mgr.draw_layer(18, rec);
         if self.flags & 1 != 0 {
+            mgr.fog_enabled = true;
             for layer in 8..12 {
                 self.draw_instances(layer, mgr, rec);
             }
+            mgr.fog_enabled = false;
         }
         if self.transition_timer.current > 0 {
             self.transition_timer.add(-1.0);
@@ -1015,5 +1024,248 @@ mod tests {
             &camera,
             f32::MAX
         ));
+    }
+
+    fn emit_stage(code: &mut Vec<u8>, time: i32, opcode: i16, args: &[u32]) {
+        let size = 8 + args.len() * 4;
+        let off = code.len();
+        code.resize(off + size, 0);
+        code[off..off + 4].copy_from_slice(&time.to_le_bytes());
+        code[off + 4..off + 6].copy_from_slice(&opcode.to_le_bytes());
+        code[off + 6..off + 8].copy_from_slice(&(size as i16).to_le_bytes());
+        for (i, &arg) in args.iter().enumerate() {
+            code[off + 8 + i * 4..off + 12 + i * 4].copy_from_slice(&arg.to_le_bytes());
+        }
+    }
+
+    fn fbits(value: f32) -> u32 {
+        value.to_bits()
+    }
+
+    #[test]
+    fn stage_script_sets_camera_direction_fov_fog_and_clear_color() {
+        let mut code = Vec::new();
+        emit_stage(
+            &mut code,
+            0,
+            2,
+            &[fbits(10.0), fbits(20.0), fbits(30.0)],
+        );
+        emit_stage(&mut code, 0, 4, &[fbits(1.0), fbits(2.0), fbits(3.0)]);
+        emit_stage(&mut code, 0, 6, &[fbits(0.0), fbits(1.0), fbits(0.5)]);
+        emit_stage(&mut code, 0, 7, &[fbits(0.75)]);
+        emit_stage(
+            &mut code,
+            0,
+            8,
+            &[0xff11_2233, fbits(15.0), fbits(250.0)],
+        );
+        emit_stage(&mut code, 0, 13, &[0x1234_5678]);
+        let stop_off = code.len();
+        emit_stage(&mut code, 0, 0, &[]);
+        let mut stage = Stage::default();
+        stage.script_base = code;
+        let old_position = stage.camera.position;
+        let mut mgr = AnmManager::new();
+        stage.execute_script(&mut mgr);
+        assert_eq!(stage.camera.position, Float3::new(10.0, 20.0, 30.0));
+        assert_eq!(
+            stage.camera.position_delta,
+            stage.camera.position.sub(old_position)
+        );
+        assert_eq!(stage.camera.direction, Float3::new(1.0, 2.0, 3.0));
+        assert_eq!(stage.camera.up, Float3::new(0.0, 1.0, 0.5));
+        assert_eq!(stage.camera.value_048, 0.75);
+        assert_eq!(stage.camera.fog.packed_color, 0xff11_2233);
+        assert_eq!(stage.camera.fog.blue, 0x33 as f32);
+        assert_eq!(stage.camera.fog.green, 0x22 as f32);
+        assert_eq!(stage.camera.fog.red, 0x11 as f32);
+        assert_eq!(stage.camera.fog.alpha, 255.0);
+        assert_eq!(stage.camera.fog.start, 15.0);
+        assert_eq!(stage.camera.fog.end, 250.0);
+        assert_eq!(stage.clear_color, 0x1234_5678);
+        // Opcode 0 stops without consuming the instruction or ticking timer.
+        assert_eq!(stage.instruction_offset, stop_off);
+        assert_eq!(stage.script_timer.current, 0);
+    }
+
+    #[test]
+    fn stage_script_jump_sets_timer_and_target_offset() {
+        let mut code = Vec::new();
+        let target = 16usize;
+        emit_stage(&mut code, 0, 1, &[target as u32, 7]);
+        assert_eq!(code.len(), target);
+        emit_stage(&mut code, 0, 0, &[]);
+        let mut stage = Stage::default();
+        stage.script_base = code;
+        let mut mgr = AnmManager::new();
+        stage.execute_script(&mut mgr);
+        assert_eq!(stage.instruction_offset, target);
+        assert_eq!(stage.script_timer.current, 7);
+        assert_eq!(stage.script_timer.subframe, 7.0);
+        assert_eq!(stage.script_timer.previous, 6);
+    }
+
+    #[test]
+    fn fog_view_operations_and_interpolation_modes_match_target() {
+        let fog = StageFog::new(1.0, 2.0, 3.5, 4.5, 5.5, 6.5);
+        // Packed bytes truncate each channel via int conversion.
+        assert_eq!(fog.packed_color, u32::from_le_bytes([3, 4, 5, 6]));
+        let other = StageFog::new(0.25, 0.5, 1.0, 2.0, 3.0, 4.0);
+        let sum = fog.add(other);
+        assert_eq!(sum.start, 1.25);
+        assert_eq!(sum.end, 2.5);
+        assert_eq!(sum.blue, 4.5);
+        assert_eq!(sum.alpha, 10.5);
+        assert_eq!(sum.packed_color, u32::from_le_bytes([4, 6, 8, 10]));
+        let diff = fog.sub(other);
+        assert_eq!(diff.start, 0.75);
+        assert_eq!(diff.end, 1.5);
+        assert_eq!(diff.blue, 2.5);
+        let scaled = fog.scale(2.0);
+        assert_eq!(scaled.start, 2.0);
+        assert_eq!(scaled.red, 11.0);
+        assert_eq!(scaled.packed_color, u32::from_le_bytes([7, 9, 11, 13]));
+
+        let initial = StageFog::new(1.0, 2.0, 3.0, 4.0, 5.0, 6.0);
+        let final_value = StageFog::new(10.0, 20.0, 30.0, 40.0, 50.0, 60.0);
+        let mut add = FogInterpolation {
+            initial,
+            final_value,
+            duration: 0,
+            mode: 7,
+            ..FogInterpolation::default()
+        };
+        let first = add.evaluate();
+        assert_eq!(first.start, 11.0);
+        assert_eq!(first.end, 22.0);
+        assert_eq!(first.blue, 33.0);
+        let second = add.evaluate();
+        assert_eq!(second.start, 21.0);
+        assert_eq!(second.end, 42.0);
+
+        let mut accel = FogInterpolation {
+            initial,
+            final_value,
+            final_tangent: other,
+            duration: 0,
+            mode: 17,
+            ..FogInterpolation::default()
+        };
+        let first = accel.evaluate();
+        assert_eq!(first.start, 1.25);
+        assert_eq!(first.end, 2.5);
+        // initial += tangent; tangent += final
+        let second = accel.evaluate();
+        assert_eq!(second.start, 11.5);
+        assert_eq!(second.end, 23.0);
+    }
+
+    fn quad_object(layer: u8, position: [f32; 3], extent: [f32; 3]) -> crate::formats::std::StageObject {
+        use crate::formats::std::{Primitive, PrimitiveHeader, Vec3};
+        crate::formats::std::StageObject {
+            id: 1,
+            layer,
+            flags: 0,
+            position: Vec3 {
+                x: position[0],
+                y: position[1],
+                z: position[2],
+            },
+            extent: Vec3 {
+                x: extent[0],
+                y: extent[1],
+                z: extent[2],
+            },
+            primitives: vec![Primitive::Quad {
+                header: PrimitiveHeader {
+                    kind: 0,
+                    byte_size: 0x1c,
+                    unknown_004: 0,
+                    vm_index: 0,
+                },
+                position: Vec3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                width: 64.0,
+                height: 32.0,
+            }],
+        }
+    }
+
+    #[test]
+    fn draw_instances_sets_camera_mode_fog_state_quad_scale_and_counts() {
+        let mut stage = Stage::default();
+        stage.objects = vec![quad_object(0, [-32.0, 224.0, 0.0], [32.0, 32.0, 32.0])];
+        stage.instances = vec![crate::formats::std::Instance {
+            object_index: 0,
+            unknown_002: 0,
+            position: crate::formats::std::Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        }];
+        let mut vm = AnmVm::default();
+        vm.flags |= 0x0200_0000;
+        vm.sprite_width = 64.0;
+        vm.sprite_height = 32.0;
+        stage.object_vms = vec![vm];
+        stage.published_camera = configured_camera();
+        stage.cull_distance_squared = 9_610_000.0;
+        let mut mgr = AnmManager::new();
+        let mut rec = Recorder::new();
+        stage.draw_instances(0, &mut mgr, &mut rec);
+        assert_eq!(mgr.current_camera_mode, 1);
+        assert!(mgr.fog_enabled);
+        assert_eq!(stage.visible_object_count, 1);
+        assert_eq!(stage.culled_object_count, 0);
+        assert_eq!(stage.draw_count, 1);
+        assert_eq!(stage.object_vms[0].scale_x, 1.0);
+        assert_eq!(stage.object_vms[0].scale_y, 1.0);
+
+        stage.object_vms[0].flags = 0x0100_0000;
+        stage.draw_instances(0, &mut mgr, &mut rec);
+        assert!(!mgr.fog_enabled);
+        assert_eq!(stage.visible_object_count, 2);
+        assert_eq!(stage.draw_count, 2);
+    }
+
+    #[test]
+    fn update_object_vms_clears_object_flag_when_no_vm_remains_active() {
+        use crate::formats::std::{Primitive, PrimitiveHeader, Vec3};
+        let mut stage = Stage::default();
+        let mut object = crate::formats::std::StageObject {
+            id: 1,
+            layer: 0,
+            flags: 1,
+            position: Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            extent: Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            primitives: vec![Primitive::Other {
+                header: PrimitiveHeader {
+                    kind: 1,
+                    byte_size: 8,
+                    unknown_004: 0,
+                    vm_index: 0,
+                },
+                raw: Vec::new(),
+            }],
+        };
+        object.flags = 1;
+        stage.objects = vec![object];
+        stage.object_vms = vec![AnmVm::default()];
+        let mut mgr = AnmManager::new();
+        stage.update_object_vms(&mut mgr);
+        assert_eq!(stage.objects[0].flags & 1, 0);
     }
 }

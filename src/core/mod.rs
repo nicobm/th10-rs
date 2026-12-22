@@ -33,3 +33,4 @@ pub mod timing;
 pub mod transition;
 pub mod ui_interrupts;
 pub mod types;
+pub mod worker;

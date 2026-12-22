@@ -637,6 +637,10 @@ pub struct AnmManager {
     pub viewport: FloatRect,
     pub mix_color: Option<Color>,
     pub active_camera: Option<StageCamera>,
+    /// Supervisor fog render-state cache (`MainSupervisorView::SetFogEnabled`).
+    pub fog_enabled: bool,
+    /// `AnmRenderManagerView::currentCameraMode`; `StageDrawInstances` sets 1.
+    pub current_camera_mode: i32,
     pub scripts_started_this_frame: u32,
     pub vms_processed_this_frame: u32,
     pub capture_anm_index: i32,
@@ -702,6 +706,8 @@ impl AnmManager {
             },
             mix_color: None,
             active_camera: None,
+            fog_enabled: false,
+            current_camera_mode: 0,
             scripts_started_this_frame: 0,
             vms_processed_this_frame: 0,
             capture_anm_index: -1,

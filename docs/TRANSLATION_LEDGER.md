@@ -69,8 +69,8 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
-| Rust verified by module tests | 641 / 751 (85.35%) | 242,054 / 276,152 (87.65%) |
-| Rust ported (not unit-verified per module) | 101 / 751 (13.45%) | 30,402 / 276,152 (11.01%) |
+| Rust verified by module tests | 661 / 751 (88.02%) | 249,828 / 276,152 (90.47%) |
+| Rust ported (not unit-verified per module) | 81 / 751 (10.79%) | 22,628 / 276,152 (8.19%) |
 | Rust partial / approximate | 9 / 751 (1.20%) | 3,696 / 276,152 (1.34%) |
 | Excluded (debug-only C++ code) | 0 / 751 (0.00%) | 0 / 276,152 (0.00%) |
 
@@ -90,7 +90,7 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | `Hint` | `src/core/hint.rs` | verified | 15 | 7,179 | Hint file loading, automatic entries, display and export |
 | `EnemyLaser` | `src/core/laser.rs` | verified | 17 | 6,665 | Laser pool, types 0/1, pattern cancel, contact and draw |
 | `Sound` | `src/core/sound.rs`<br>`src/audio/audio.rs` | verified | 20 | 6,483 | Sound queues, BGM commands, fades and SE/BGM playback |
-| `StageScript` | `src/core/stage.rs`<br>`src/formats/std.rs`<br>`src/app.rs` | ported | 11 | 6,299 | Stage script VM, camera/fog interpolation, exact 8-corner bounds culling; D3D fog render-state calls not modeled |
+| `StageScript` | `src/core/stage.rs`<br>`src/formats/std.rs`<br>`src/app.rs` | verified | 11 | 6,299 | Stage script VM, camera/fog interpolation, object VM updates, exact 8-corner bounds culling, camera configure matrices and StageDrawInstances fog/camera-mode state; D3D device calls represented by core state |
 | `ItemManager` | `src/core/item.rs` | verified | 15 | 4,443 | Item spawn, gravity, attraction, pickup, power conversion and draw |
 | `GameManager` | `src/core/game_manager.rs`<br>`src/core/game_state.rs` | verified | 12 | 4,358 | Stage timer/flags and new-session score/rank reset |
 | `ZWave` | `src/audio/audio.rs` | ported | 20 | 4,186 | ZWAV decoding/streaming replaced by the pure-Rust mixer |
@@ -107,7 +107,7 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | `SptTest` | `src/core/spt_test.rs` | verified | 6 | 1,839 | Debug script-test state machine, wrapped cursors, ASCII rows and neutral-host ECL VM run; Win32 file listing/loader/supervisor routed through host trait |
 | `FileSystem` | `src/formats/archive.rs`<br>`src/formats/crypt.rs`<br>`src/sources.rs`<br>`src/startup.rs` | verified | 12 | 1,802 | Archive lookup, cipher profiles, source resolution and install paths |
 | `GameStatistics` | `src/formats/score.rs` | verified | 6 | 1,632 | Score/profile layout, encryption/checksum, record helpers and persistence |
-| `Startup` | `src/startup.rs`<br>`src/settings.rs`<br>`src/sources.rs` | ported | 7 | 1,318 | Startup resolution, environment switches and asset source setup |
+| `Startup` | `src/startup.rs`<br>`src/settings.rs`<br>`src/sources.rs` | verified | 7 | 1,318 | StartupWorkerView task registration/lifecycle/thread resource loading, front/bullet finalize and release, ascii/BGM/statistics cleanup, signature and auxiliary VM draw state with tests |
 | `Chain` | `src/core/chain.rs` | verified | 10 | 1,297 | Priority update/draw chains and callback dispatch |
 | `GameUnassigned` | `src/core/transition.rs` | verified | 5 | 1,250 | Transition effect callbacks assigned outside a named module |
 | `TransitionEffect` | `src/core/transition.rs` | verified | 9 | 1,110 | Fade, dim, pulse and shake transition effects |
@@ -122,7 +122,7 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | `AnmVmId` | `src/core/anm.rs` | verified | 7 | 311 | VM id lookup, interrupt/flag helpers and deletion |
 | `Popups` | `src/core/popup.rs` | verified | 1 | 232 | Value popup pool, drift, fade and digit rendering |
 | `Popup` | `src/core/popup.rs` | verified | 1 | 167 | Popup owner helpers and draw support |
-| `Worker` | `src/app.rs`<br>`src/core/supervisor.rs` | ported | 2 | 157 | Asynchronous loading worker folded into the app/supervisor flow |
+| `Worker` | `src/app.rs`<br>`src/core/supervisor.rs`<br>`src/core/worker.rs` | verified | 2 | 157 | ScriptViewerWorkerView Start/Stop thread lifecycle with std::thread join, stop flags and unique thread ids |
 | `GameConfiguration` | `src/formats/cfg.rs`<br>`src/settings.rs` | verified | 1 | 125 | 0x34-byte config defaults, validation and serialization |
 | `GameWorld` | `src/core/enemy.rs` | verified | 1 | 64 | EclWorldAnchor +224/+16 publication with persistent enabled flag and tested world-point copy |
 | `ResFile` | `src/formats/archive.rs` | verified | 1 | 46 | Resource file wrapper backed by archive slices |

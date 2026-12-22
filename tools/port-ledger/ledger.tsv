@@ -11,7 +11,7 @@ BulletManager	src/core/bullet.rs	verified	Bullet pool, spawn patterns, transform
 Hint	src/core/hint.rs	verified	Hint file loading, automatic entries, display and export
 EnemyLaser	src/core/laser.rs	verified	Laser pool, types 0/1, pattern cancel, contact and draw
 Sound	src/core/sound.rs;src/audio/audio.rs	verified	Sound queues, BGM commands, fades and SE/BGM playback
-StageScript	src/core/stage.rs;src/formats/std.rs;src/app.rs	ported	Stage script VM, camera/fog interpolation, exact 8-corner bounds culling; D3D fog render-state calls not modeled
+StageScript	src/core/stage.rs;src/formats/std.rs;src/app.rs	verified	Stage script VM, camera/fog interpolation, object VM updates, exact 8-corner bounds culling, camera configure matrices and StageDrawInstances fog/camera-mode state; D3D device calls represented by core state
 ItemManager	src/core/item.rs	verified	Item spawn, gravity, attraction, pickup, power conversion and draw
 GameManager	src/core/game_manager.rs;src/core/game_state.rs	verified	Stage timer/flags and new-session score/rank reset
 ZWave	src/audio/audio.rs	ported	ZWAV decoding/streaming replaced by the pure-Rust mixer
@@ -28,7 +28,7 @@ SpellPanel	src/core/hud.rs	verified	Spell-panel VMs, bonus/count display and pan
 SptTest	src/core/spt_test.rs	verified	Debug script-test state machine, wrapped cursors, ASCII rows and neutral-host ECL VM run; Win32 file listing/loader/supervisor routed through host trait
 FileSystem	src/formats/archive.rs;src/formats/crypt.rs;src/sources.rs;src/startup.rs	verified	Archive lookup, cipher profiles, source resolution and install paths
 GameStatistics	src/formats/score.rs	verified	Score/profile layout, encryption/checksum, record helpers and persistence
-Startup	src/startup.rs;src/settings.rs;src/sources.rs	ported	Startup resolution, environment switches and asset source setup
+Startup	src/startup.rs;src/settings.rs;src/sources.rs	verified	StartupWorkerView task registration/lifecycle/thread resource loading, front/bullet finalize and release, ascii/BGM/statistics cleanup, signature and auxiliary VM draw state with tests
 Chain	src/core/chain.rs	verified	Priority update/draw chains and callback dispatch
 GameUnassigned	src/core/transition.rs	verified	Transition effect callbacks assigned outside a named module
 TransitionEffect	src/core/transition.rs	verified	Fade, dim, pulse and shake transition effects
@@ -43,7 +43,7 @@ RandomMath	src/core/rng.rs	verified	Deterministic TH10 RNG state, 16/32-bit and 
 AnmVmId	src/core/anm.rs	verified	VM id lookup, interrupt/flag helpers and deletion
 Popups	src/core/popup.rs	verified	Value popup pool, drift, fade and digit rendering
 Popup	src/core/popup.rs	verified	Popup owner helpers and draw support
-Worker	src/app.rs;src/core/supervisor.rs	ported	Asynchronous loading worker folded into the app/supervisor flow
+Worker	src/app.rs;src/core/supervisor.rs;src/core/worker.rs	verified	ScriptViewerWorkerView Start/Stop thread lifecycle with std::thread join, stop flags and unique thread ids
 GameConfiguration	src/formats/cfg.rs;src/settings.rs	verified	0x34-byte config defaults, validation and serialization
 GameWorld	src/core/enemy.rs	verified	EclWorldAnchor +224/+16 publication with persistent enabled flag and tested world-point copy
 ResFile	src/formats/archive.rs	verified	Resource file wrapper backed by archive slices

@@ -59,8 +59,8 @@ function snapshot and the Rust module ledger.
 | :--- | ---: | ---: |
 | C++ reference authored functions exact | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
 | Rust implementation present (verified + ported + partial) | 751 / 751 (100.00%) | 276,152 / 276,152 (100.00%) |
-| Rust verified by module tests | 641 / 751 (85.35%) | 242,054 / 276,152 (87.65%) |
-| Rust ported (not unit-verified per module) | 101 / 751 (13.45%) | 30,402 / 276,152 (11.01%) |
+| Rust verified by module tests | 661 / 751 (88.02%) | 249,828 / 276,152 (90.47%) |
+| Rust ported (not unit-verified per module) | 81 / 751 (10.79%) | 22,628 / 276,152 (8.19%) |
 | Rust partial / approximate | 9 / 751 (1.20%) | 3,696 / 276,152 (1.34%) |
 | Excluded (debug-only C++ code) | 0 / 751 (0.00%) | 0 / 276,152 (0.00%) |
 <!-- PORT-LEDGER:END -->
@@ -68,7 +68,6 @@ function snapshot and the Rust module ledger.
 ## Thanks
 
 - [N0zoM1z0/th10](https://github.com/N0zoM1z0/th10) for the C++ reconstruction used as reference.
-- [nicobm/th06-rs](https://github.com/nicobm/th06-rs), [th07-rs](https://github.com/nicobm/th07-rs), and [th08-rs](https://github.com/nicobm/th08-rs) for the shared architecture.
 - Team Shanghai Alice (ZUN) for *東方風神録　～ Mountain of Faith.*
 
 ## Contributing
