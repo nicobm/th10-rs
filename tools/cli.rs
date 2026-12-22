@@ -90,6 +90,19 @@ fn help_and_version_without_home_or_display() {
         let out = sb.command().args(args).output().expect("unexpected unwrap");
         assert!(out.status.success(), "args {args:?}: {:?}", out);
     }
+    let help = sb.command().arg("--help").output().expect("unexpected unwrap");
+    let help = String::from_utf8_lossy(&help.stdout);
+    assert!(help.contains("th10 --version"));
+    for flag in ["--version", "-V"] {
+        let out = sb.command().arg(flag).output().expect("unexpected unwrap");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            stdout.trim(),
+            format!("th10-rs {}", th10::startup::version_line()),
+            "flag {flag}"
+        );
+        assert!(stdout.contains(env!("CARGO_PKG_VERSION")));
+    }
     assert!(!sb.installed_data().exists());
     assert!(!sb.installed_bin().exists());
 }

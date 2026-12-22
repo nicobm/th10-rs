@@ -729,6 +729,7 @@ pub fn print_cli_help() {
            th10 [--assets <DIR>]              Launch the game\n\
            th10 install <DIR_OR_ZIP>          Verify & install assets + .desktop to ~/.local\n\
            th10 verify <DIR_OR_ZIP>           Verify assets without writing anything\n\
+           th10 --version                     Show version and build revision\n\
            th10 --help                        Show this help message"
     );
 }

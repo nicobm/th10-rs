@@ -4,7 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub fn version_line() -> String {
-    env!("CARGO_PKG_VERSION").to_owned()
+    let version = env!("CARGO_PKG_VERSION");
+    match option_env!("TH10_BUILD_REVISION") {
+        Some(revision) if !revision.is_empty() && revision != "unknown" => {
+            format!("{version} (build {revision})")
+        }
+        _ => version.to_owned(),
+    }
 }
 
 /// A game folder holds `th10.dat` (any letter case).
