@@ -37,6 +37,10 @@ path = "tools/bin/verify-ledger.rs"
 name = "th10-replay"
 path = "tools/bin/th10-replay.rs"
 
+[[example]]
+name = "verify_gameplay"
+path = "tools/verify_gameplay.rs"
+
 [[test]]
 name = "cli"
 path = "tools/cli.rs"

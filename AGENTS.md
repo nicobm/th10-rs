@@ -97,3 +97,41 @@ Rules:
 - A covered row is evidence, not proof of full semantic equivalence or visual
   parity; run `cargo test`, clippy, release build and the live gameplay harness
   when assets are available.
+
+## Automated verification mode policy (headless / fast-forward)
+
+Headless fast-forward is **exclusively** for automated Verification Ledger
+checks run by `tools/verify_gameplay.rs`. It is never for manual debugging,
+live gameplay inspection, or interactive developer playtests: whenever a human
+will look at or play the game, run the normal visible Wayland window with no
+verification environment variables.
+
+- `TH10_HEADLESS=1`: create the winit/Wayland window with
+  `.with_visible(false)` and **without** fullscreen. Never use
+  `set_minimized(true)` as the primary hiding mechanism (Wayland can flash a
+  fullscreen toplevel before minimizing).
+- `TH10_FAST_FRAMES=1`: advance logical frames at 60 Hz without wall-clock
+  waiting; skip swapchain acquire/present; at `TH10_DUMP_AT_FRAME` render the
+  full pipeline to an offscreen `RENDER_ATTACHMENT | COPY_SRC` texture and write
+  the PNG named by `TH10_DUMP_FRAME`. `TH10_EXIT_AFTER_FRAMES` closes the
+  harness run; `TH10_SCRIPT_KEYS` supplies scripted input ranges. `TH10_FAST_BOOT`
+  is a harness compatibility flag.
+- The game path without these variables must remain unchanged: visible
+  winit/Wayland window, normal fullscreen/input behavior.
+- `tools/verify_gameplay.rs` sets these variables only on its child test
+  processes and runs every case in a temporary sandbox with links/hardlinks to
+  the real game assets so `th10.cfg`, `scoreth10.dat`, `th10.log`, snapshots and
+  `replay/` writes never modify the user's assets folder.
+- `verify_gameplay` must keep producing real PNG captures and honest evidence
+  (non-blank, color/diff assertions, valid saved files). Do not point
+  `tools/verify-ledger/scenarios.tsv` at a case that does not exist or does not
+  assert real output.
+- After changes run:
+  ```bash
+  cargo test
+  cargo clippy --all-targets -- -D warnings
+  cargo build --release
+  cargo run --release --bin verify-ledger -- --write
+  cargo run --release --bin verify-ledger -- --check
+  cargo run --release --example verify_gameplay -- /path/to/th10_assets
+  ```

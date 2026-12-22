@@ -1,5 +1,7 @@
 //! `wgpu` 30 Vulkan renderer for 640×480 command lists.
 
+use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
@@ -95,6 +97,35 @@ pub struct Gfx {
     linear_clamp_sampler: wgpu::Sampler,
     point_clamp_sampler: wgpu::Sampler,
     gpu_textures: Vec<Option<GpuTex>>,
+    frames: u64,
+    fast_frames: bool,
+    dump_path: Option<PathBuf>,
+    dump_at_frame: u64,
+    exit_after_frames: Option<u64>,
+    exit_requested: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FrameAction {
+    fast_render: bool,
+    should_dump: bool,
+    exit_now: bool,
+}
+
+fn decide_frame_action(
+    fast_frames: bool,
+    has_dump_path: bool,
+    frame_no: u64,
+    dump_at_frame: u64,
+    exit_after_frames: Option<u64>,
+) -> FrameAction {
+    let should_dump = has_dump_path && frame_no == dump_at_frame;
+    let exit_now = exit_after_frames.is_some_and(|limit| frame_no.saturating_add(1) >= limit);
+    FrameAction {
+        fast_render: fast_frames,
+        should_dump,
+        exit_now,
+    }
 }
 
 /// Select Repeat only when a quad actually samples outside the base texture
@@ -405,6 +436,12 @@ impl Gfx {
             _tex: white_tex,
         };
 
+        let fast_frames = crate::settings::env_bool("TH10_FAST_FRAMES");
+        let dump_path = crate::settings::env("TH10_DUMP_FRAME").map(PathBuf::from);
+        let dump_at_frame =
+            crate::settings::env_parse::<u64>("TH10_DUMP_AT_FRAME").unwrap_or(120);
+        let exit_after_frames = crate::settings::env_parse::<u64>("TH10_EXIT_AFTER_FRAMES");
+
         Ok(Self {
             instance,
             surface: Some(surface),
@@ -426,7 +463,21 @@ impl Gfx {
             linear_clamp_sampler,
             point_clamp_sampler,
             gpu_textures: vec![Some(white)],
+            frames: 0,
+            fast_frames,
+            dump_path,
+            dump_at_frame,
+            exit_after_frames,
+            exit_requested: false,
         })
+    }
+
+    pub fn exit_requested(&self) -> bool {
+        self.exit_requested
+    }
+
+    pub fn frame_count(&self) -> u64 {
+        self.frames
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -495,6 +546,33 @@ impl Gfx {
         }
     }
 
+    fn encode_blit(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        let sw = self.config.width as f32;
+        let sh = self.config.height as f32;
+        let scale = (sw / FRAME_W as f32).min(sh / FRAME_H as f32);
+        let vw = FRAME_W as f32 * scale;
+        let vh = FRAME_H as f32 * scale;
+        let vx = (sw - vw) * 0.5;
+        let vy = (sh - vh) * 0.5;
+        pass.set_viewport(vx, vy, vw.max(1.0), vh.max(1.0), 0.0, 1.0);
+        pass.set_pipeline(&self.pipelines.blit);
+        pass.set_bind_group(0, &self.frame_bind, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
     fn blit_to_surface(&mut self) {
         let Some(surface) = self.surface.as_ref() else {
             return;
@@ -524,42 +602,24 @@ impl Gfx {
         let mut enc = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            let sw = self.config.width as f32;
-            let sh = self.config.height as f32;
-            let scale = (sw / FRAME_W as f32).min(sh / FRAME_H as f32);
-            let vw = FRAME_W as f32 * scale;
-            let vh = FRAME_H as f32 * scale;
-            let vx = (sw - vw) * 0.5;
-            let vy = (sh - vh) * 0.5;
-            pass.set_viewport(vx, vy, vw.max(1.0), vh.max(1.0), 0.0, 1.0);
-            pass.set_pipeline(&self.pipelines.blit);
-            pass.set_bind_group(0, &self.frame_bind, &[]);
-            pass.draw(0..3, 0..1);
-        }
+        self.encode_blit(&mut enc, &view);
         self.queue.submit([enc.finish()]);
         self.queue.present(frame);
     }
 
-    /// Reads back the last rendered 640x480 frame as RGBA8.
-    pub fn read_frame(&self) -> anyhow::Result<image::RgbaImage> {
-        let row = (FRAME_W * 4).div_ceil(256) * 256;
+    fn read_texture(
+        &self,
+        texture: &wgpu::Texture,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> anyhow::Result<image::RgbaImage> {
+        let width = width.max(1);
+        let height = height.max(1);
+        let row = (width * 4).div_ceil(256) * 256;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("th10 capture"),
-            size: u64::from(row * FRAME_H),
+            size: u64::from(row * height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -567,16 +627,16 @@ impl Gfx {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         enc.copy_texture_to_buffer(
-            self.frame_tex.as_image_copy(),
+            texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buf,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(row),
-                    rows_per_image: Some(FRAME_H),
+                    rows_per_image: Some(height),
                 },
             },
-            extent(FRAME_W, FRAME_H),
+            extent(width, height),
         );
         self.queue.submit([enc.finish()]);
         buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
@@ -585,19 +645,79 @@ impl Gfx {
             .slice(..)
             .get_mapped_range()
             .map_err(|e| anyhow::anyhow!("capture map: {e}"))?;
-        let mut data = Vec::with_capacity((FRAME_W * FRAME_H * 4) as usize);
-        for row_bytes in mapped.chunks(row as usize) {
-            data.extend_from_slice(&row_bytes[..(FRAME_W * 4) as usize]);
+        let row_bytes = (width * 4) as usize;
+        let mut data = Vec::with_capacity(row_bytes * height as usize);
+        for row_index in 0..height as usize {
+            let start = row_index * row as usize;
+            data.extend_from_slice(&mapped[start..start + row_bytes]);
         }
         drop(mapped);
         buf.unmap();
-        Ok(image::RgbaImage::from_raw(FRAME_W, FRAME_H, data)
-            .ok_or_else(|| anyhow::anyhow!("capture size mismatch"))?)
+        if matches!(
+            format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        ) {
+            for px in data.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+            }
+        }
+        image::RgbaImage::from_raw(width, height, data)
+            .ok_or_else(|| anyhow::anyhow!("capture size mismatch"))
     }
+
+    /// Reads back the last rendered 640x480 frame as RGBA8.
+    pub fn read_frame(&self) -> anyhow::Result<image::RgbaImage> {
+        self.read_texture(
+            &self.frame_tex,
+            FRAME_W,
+            FRAME_H,
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+    }
+
+    fn dump_frame(&self, texture: &wgpu::Texture) {
+        let Some(path) = self.dump_path.as_deref() else {
+            return;
+        };
+        let width = self.config.width.max(1);
+        let height = self.config.height.max(1);
+        match self.read_texture(texture, width, height, self.config.format) {
+            Ok(image) => {
+                if let Some(parent) = path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let is_png = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
+                let saved = if is_png {
+                    image.save(path).map_err(anyhow::Error::from)
+                } else {
+                    fs::write(path, image.into_raw()).map_err(anyhow::Error::from)
+                };
+                if let Err(e) = saved {
+                    log::error!("dump frame {}: {e}", path.display());
+                }
+            }
+            Err(e) => log::error!("dump frame {}: {e:#}", path.display()),
+        }
+    }
+
 }
 
 impl Renderer for Gfx {
     fn render(&mut self, rec: &Recorder) -> anyhow::Result<()> {
+        let frame_no = self.frames;
+        self.frames = frame_no.saturating_add(1);
+        let action = decide_frame_action(
+            self.fast_frames,
+            self.dump_path.is_some(),
+            frame_no,
+            self.dump_at_frame,
+            self.exit_after_frames,
+        );
         self.sync_textures(rec);
         let mut verts: Vec<Vertex> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
@@ -809,7 +929,35 @@ impl Renderer for Gfx {
         self.queue.submit([enc.finish()]);
         drop(temp_texs);
         drop(temp_binds);
-        self.blit_to_surface();
+        if action.fast_render {
+            if action.should_dump {
+                let width = self.config.width.max(1);
+                let height = self.config.height.max(1);
+                let offscreen = self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("th10-dump-offscreen"),
+                    size: extent(width, height),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: self.config.format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                let view = offscreen.create_view(&wgpu::TextureViewDescriptor::default());
+                let mut enc = self
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                self.encode_blit(&mut enc, &view);
+                self.queue.submit([enc.finish()]);
+                self.dump_frame(&offscreen);
+            }
+        } else {
+            self.blit_to_surface();
+        }
+        if action.exit_now {
+            self.exit_requested = true;
+        }
         Ok(())
     }
 }
@@ -833,5 +981,37 @@ mod tests {
         assert!(!quad_needs_wrap(&quad([0.25, 0.5], [0.75, 0.9])));
         assert!(quad_needs_wrap(&quad([0.0, 0.0], [1.996, 0.996])));
         assert!(quad_needs_wrap(&quad([-0.1, 0.0], [0.9, 1.0])));
+    }
+
+    #[test]
+    fn dump_and_exit_frame_actions_follow_logical_frame_number() {
+        assert_eq!(
+            decide_frame_action(true, true, 0, 0, None),
+            FrameAction {
+                fast_render: true,
+                should_dump: true,
+                exit_now: false
+            }
+        );
+        assert_eq!(
+            decide_frame_action(true, true, 1, 0, Some(3)),
+            FrameAction {
+                fast_render: true,
+                should_dump: false,
+                exit_now: false
+            }
+        );
+        assert_eq!(
+            decide_frame_action(true, true, 2, 0, Some(3)),
+            FrameAction {
+                fast_render: true,
+                should_dump: false,
+                exit_now: true
+            }
+        );
+        // Non-fast renders keep the swapchain path even when dump is set.
+        assert!(!decide_frame_action(false, true, 0, 0, None).fast_render);
+        // No dump path configured means the dump frame never triggers.
+        assert!(!decide_frame_action(true, false, 0, 0, None).should_dump);
     }
 }

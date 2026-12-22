@@ -76,6 +76,32 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
 4. `TH10_SHOT=<frame>` reads back the frame texture to `/tmp/th10_shot.png`
    (optionally resized to `TH10_SHOT_SIZE=WxH`) and exits.
 
+## Automated verification mode (headless / fast-forward)
+
+Only `tools/verify_gameplay.rs` sets these hooks; the normal binary path is
+unchanged (visible fullscreen Wayland window and normal input):
+
+- `TH10_HEADLESS=1` creates the window with `.with_visible(false)` and skips
+  fullscreen requests and re-assertion, so no toplevel is mapped over the
+  desktop (no `set_minimized(true)` flash workaround).
+- `TH10_FAST_FRAMES=1` switches the `Pacer` to synthetic 60 Hz ticks (no
+  wall-clock wait), and `Gfx::render` increments a logical frame counter,
+  skips swapchain acquire/present on ordinary frames, and at
+  `TH10_DUMP_AT_FRAME` renders the blit to an offscreen
+  `RENDER_ATTACHMENT | COPY_SRC` texture and writes `TH10_DUMP_FRAME` as PNG
+  (RGBA, converting BGRA surface formats on readback).
+- `TH10_EXIT_AFTER_FRAMES` stops after that many rendered logical frames;
+  `TH10_SCRIPT_KEYS` supplies frame-range key inputs (`start-end:key`, keys join
+  with `+`; see `core::input::parse_key_ranges`). `TH10_FAST_BOOT` is accepted
+  as a harness compatibility flag.
+- `TH10_INPUT` remains the existing sequential `frames:mask` developer script;
+  `TH10_SCRIPT_KEYS` overrides it when both are present for a frame.
+- `tools/verify_gameplay.rs` runs every automated case in a temporary sandbox
+  with hardlinks/symlinks to the user's real `th10.dat`/`thbgm.dat`, so config,
+  score, log and replay writes stay out of the assets directory. It decodes the
+  resulting PNGs and asserts non-black coverage, luma, color count, inter-frame
+  visual differences and saved-state validity before reporting pass/fail.
+
 ## Textures and resources
 
 `AnmManager::load_anm` parses an ANM v4 file, decodes embedded THTX blocks or

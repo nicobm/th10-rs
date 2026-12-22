@@ -36,25 +36,35 @@ pub struct Settings {
     pub session_rng: Option<i64>,
     pub session_dump: Option<(i64, i64)>,
     pub session_pb: bool,
+    /// Automated verification harness hooks (`tools/verify_gameplay.rs`).
+    pub headless: bool,
+    pub fast_frames: bool,
+    pub fast_boot: bool,
+    pub dump_frame: Option<PathBuf>,
+    pub dump_at_frame: Option<u64>,
+    pub exit_after_frames: Option<u64>,
+    pub script_keys: Option<String>,
 }
 
-fn env(name: &str) -> Option<String> {
+pub(crate) fn env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
 }
 
-fn env_bool(name: &str) -> bool {
-    env(name).is_some_and(|v| {
-        matches!(
-            v.to_ascii_lowercase().as_str(),
-            "1" | "true" | "on" | "yes"
-        )
-    })
+fn bool_env_value(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "on" | "yes"
+    )
 }
 
-fn env_parse<T: std::str::FromStr>(name: &str) -> Option<T> {
+pub(crate) fn env_bool(name: &str) -> bool {
+    env(name).is_some_and(|v| bool_env_value(&v))
+}
+
+pub(crate) fn env_parse<T: std::str::FromStr>(name: &str) -> Option<T> {
     let v = env(name)?;
     match v.parse() {
         Ok(x) => Some(x),
@@ -110,6 +120,13 @@ impl Settings {
             }
         }
         s.session_pb = env_bool("TH10_SESSION_PB");
+        s.headless = env_bool("TH10_HEADLESS");
+        s.fast_frames = env_bool("TH10_FAST_FRAMES");
+        s.fast_boot = env_bool("TH10_FAST_BOOT");
+        s.dump_frame = env("TH10_DUMP_FRAME").map(PathBuf::from);
+        s.dump_at_frame = env_parse("TH10_DUMP_AT_FRAME");
+        s.exit_after_frames = env_parse("TH10_EXIT_AFTER_FRAMES");
+        s.script_keys = env("TH10_SCRIPT_KEYS");
         s
     }
 
@@ -129,4 +146,20 @@ pub fn test_game_dir() -> Option<PathBuf> {
     let dir = crate::settings::env("TH10_DIR")?;
     let path = PathBuf::from(dir);
     crate::startup::is_game_dir(&path).then_some(path)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boolean_env_values_accept_truthy_spellings_only() {
+        for text in ["1", "true", "TRUE", "on", "yes", " Yes "] {
+            assert!(bool_env_value(text), "{text} should be true");
+        }
+        for text in ["0", "false", "off", "no", "", "2"] {
+            assert!(!bool_env_value(text), "{text} should be false");
+        }
+    }
 }

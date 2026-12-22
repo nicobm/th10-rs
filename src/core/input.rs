@@ -329,6 +329,91 @@ pub fn replay_record_input(
     input.update_debug_repeat();
 }
 
+/// Key name to TH10 input word used by `TH10_SCRIPT_KEYS`. Names match the
+/// fixed TH10 keyboard map; multiple keys can be joined with `+` and numeric
+/// masks in decimal or `0x` hex are accepted.
+pub fn script_key_mask(name: &str) -> u16 {
+    fn numeric(text: &str) -> Option<u16> {
+        if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+            u16::from_str_radix(hex, 16).ok()
+        } else if text.chars().all(|c| c.is_ascii_digit()) && !text.is_empty() {
+            text.parse::<u16>().ok()
+        } else {
+            None
+        }
+    }
+    let mut mask = 0u16;
+    for part in name.split('+') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let lower = part.to_ascii_lowercase();
+        let bit = match lower.as_str() {
+            "up" | "w" => UP,
+            "down" | "s" => DOWN | KEY_S,
+            "left" | "a" => LEFT,
+            "right" | "d" => RIGHT | KEY_D,
+            "shoot" | "shot" | "j" | "z" => SHOT,
+            "bomb" | "k" | "x" => BOMB,
+            "focus" | "l" | "shift" => FOCUS,
+            "menu" | "pause" | "esc" => PAUSE,
+            "skip" | "i" | "u" | "ctrl" => SKIP,
+            "enter" | "return" => ENTER,
+            "q" => KEY_Q,
+            "r" => KEY_R,
+            "home" | "p" => KEY_HOME,
+            other => numeric(other).unwrap_or(0),
+        };
+        mask |= bit;
+    }
+    mask
+}
+
+/// `TH10_SCRIPT_KEYS`: comma/newline-separated `frame:key`, `start-end:key`
+/// ranges (inclusive frames), with optional `#` comments. Key names use
+/// [`script_key_mask`]. Returns `None` for malformed specs or unknown keys.
+pub fn parse_key_ranges(spec: &str) -> Option<Vec<(u32, u32, u16)>> {
+    let mut entries = Vec::new();
+    for line in spec.lines() {
+        let line = line.split('#').next().unwrap_or("");
+        for raw in line.split(',') {
+            let item = raw.trim();
+            if item.is_empty() {
+                continue;
+            }
+            let (range, key) = item.split_once(':')?;
+            let (start, end) = match range.split_once('-') {
+                Some((a, b)) => (a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?),
+                None => {
+                    let frame = range.trim().parse::<u32>().ok()?;
+                    (frame, frame)
+                }
+            };
+            if end < start {
+                return None;
+            }
+            let mask = script_key_mask(key);
+            if mask == 0 {
+                return None;
+            }
+            entries.push((start, end, mask));
+        }
+    }
+    Some(entries)
+}
+
+/// Resolve the scripted input mask active at a logical frame.
+pub fn script_keys_mask(entries: &[(u32, u32, u16)], frame: u64) -> u16 {
+    let Ok(frame) = u32::try_from(frame) else {
+        return 0;
+    };
+    entries
+        .iter()
+        .filter(|&&(start, end, _)| frame >= start && frame <= end)
+        .fold(0u16, |mask, &(_, _, bits)| mask | bits)
+}
+
 /// Debug input script (`TH10_INPUT`): whitespace/comma-separated `mask` or
 /// `frames:mask` entries, `#` comments; decimal or 0x hex.
 pub fn parse_script(s: &str) -> Option<Vec<u16>> {
@@ -449,5 +534,27 @@ mod tests {
     fn script_parser() {
         let v = parse_script("2:0x11, 1:0x1001 # comment\n3:0").expect("unexpected unwrap");
         assert_eq!(v, vec![0x11, 0x11, 0x1001, 0, 0, 0]);
+    }
+
+    #[test]
+    fn script_key_ranges_parse_and_resolve_by_frame() {
+        let ranges = parse_key_ranges(
+            "20-23:z,30:enter,40-43:s+focus,50-51:0x1001 # comment\n60-61:esc",
+        )
+        .expect("key ranges");
+        assert_eq!(ranges.len(), 5);
+        assert_eq!(script_keys_mask(&ranges, 19), 0);
+        assert_eq!(script_keys_mask(&ranges, 20), SHOT);
+        assert_eq!(script_keys_mask(&ranges, 23), SHOT);
+        assert_eq!(script_keys_mask(&ranges, 24), 0);
+        assert_eq!(script_keys_mask(&ranges, 30), ENTER);
+        assert_eq!(script_keys_mask(&ranges, 40), DOWN | KEY_S | FOCUS);
+        assert_eq!(script_keys_mask(&ranges, 50), 0x1001);
+        assert_eq!(script_keys_mask(&ranges, 60), PAUSE);
+        assert_eq!(script_keys_mask(&ranges, u64::from(u32::MAX) + 1), 0);
+        assert!(parse_key_ranges("x:z").is_none());
+        assert!(parse_key_ranges("10-5:z").is_none());
+        assert!(parse_key_ranges("10:not-a-key").is_none());
+        assert_eq!(parse_key_ranges("  # empty\n").expect("empty"), Vec::new());
     }
 }

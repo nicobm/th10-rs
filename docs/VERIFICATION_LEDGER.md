@@ -112,11 +112,11 @@ cargo llvm-cov --all-targets --summary-only
 | :--- | ---: | ---: | ---: |
 | Golden format / pipeline checks | 28 | 28 | 100.00% |
 | Headless scenarios | 31 | 31 | 100.00% |
-| Live-asset scenarios | 0 | 14 | 0.00% |
-| All required scenarios | 31 | 45 | 68.89% |
+| Live-asset scenarios | 7 | 14 | 50.00% |
+| All required scenarios | 38 | 45 | 84.44% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 288.
+Detected Rust `#[test]` functions: 292.
 
 ### Engineering guardrails
 
@@ -196,18 +196,18 @@ Guardrails passing: 3 / 3 (100.00%).
 | debug_script_viewer_state | headless | `test:src/core/script_viewer.rs::state_zero_enumerates_files_and_state_one_draw_rows` | covered | Debug ScriptViewer file enumeration, cursors and draw rows |
 | stage_transition_draw_state | headless | `test:src/core/stage.rs::draw_early_late_transition_tint_clear_and_mix_state` | covered | Stage early/late fog clear, tint/mix state and transition request/countdown |
 | direct_sound_streaming_playback | headless | `test:src/audio/zwave.rs::streaming_factory_sets_notifications_and_handles_playback` | covered | DirectSound buffer notifications, streaming fill and progress |
-| title_boot_render | live-assets | — | uncovered | Title frame rendering on Wayland/Vulkan with real assets not scripted |
-| main_menu_navigation | live-assets | — | uncovered | Real-asset main menu navigation not scripted |
-| options_and_key_config_live | live-assets | — | uncovered | Live options/key-config screens not scripted |
-| difficulty_and_start_game_live | live-assets | — | uncovered | Live difficulty/character/shot selection into gameplay not scripted |
-| stage1_playfield_and_enemies | live-assets | — | uncovered | Stage 1 playfield, enemies and bullets not scripted with real assets |
+| title_boot_render | live-assets | `example:tools/verify_gameplay.rs::title_boot_render` | covered | Headless real-asset title capture with non-black/luma/color assertions |
+| main_menu_navigation | live-assets | `example:tools/verify_gameplay.rs::main_menu_navigation` | covered | Scripted title confirm into main menu and pixel diff against title capture |
+| options_and_key_config_live | live-assets | `example:tools/verify_gameplay.rs::options_and_key_config_live` | covered | Scripted options and key-config screens with non-blank and pairwise diff assertions |
+| difficulty_and_start_game_live | live-assets | `example:tools/verify_gameplay.rs::difficulty_and_start_game_live` | covered | Scripted difficulty, character and shot selection captures with diffs into stage 1 |
+| stage1_playfield_and_enemies | live-assets | `example:tools/verify_gameplay.rs::stage1_playfield_and_enemies` | covered | Scripted stage 1 start with movement/shooting and diff against start frame |
 | stage1_boss_dialogue_and_spellcard | live-assets | — | uncovered | Stage 1 boss dialogue and spell-card flow not scripted |
-| pause_and_retry_live | live-assets | — | uncovered | Live pause/confirmation/retry flow not scripted |
+| pause_and_retry_live | live-assets | `example:tools/verify_gameplay.rs::pause_and_retry_live` | covered | Scripted pause menu, resume confirmation and retry confirmation with diffs |
 | death_gameover_and_result_live | live-assets | — | uncovered | Live death, game-over and result flow not scripted |
 | score_entry_and_replay_save_live | live-assets | — | uncovered | Live score entry, name editing and replay save not scripted |
 | replay_playback_live | live-assets | — | uncovered | Live replay playback from saved/attract files not scripted |
 | stages2_to6_and_extra_live | live-assets | — | uncovered | Remaining stages and Extra flow not scripted |
 | ending_playback_live | live-assets | — | uncovered | Ending scripts/animation playback from real assets not scripted |
-| practice_and_music_room_live | live-assets | — | uncovered | Live practice and music-room screens not scripted |
+| practice_and_music_room_live | live-assets | `example:tools/verify_gameplay.rs::practice_and_music_room_live` | covered | Scripted practice records and music room captures with non-blank and diff assertions |
 | live_audio_bgm_and_sfx | live-assets | — | uncovered | Live PulseAudio BGM and SE output not asserted |
 <!-- VERIFICATION-LEDGER:END -->

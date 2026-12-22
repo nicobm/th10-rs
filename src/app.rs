@@ -94,6 +94,7 @@ struct Running {
     recorder: Recorder,
     frame: u64,
     input_script: Option<(Vec<u16>, usize)>,
+    script_keys: Vec<(u32, u32, u16)>,
     quit: bool,
     save_dir: Option<std::path::PathBuf>,
     pacer: Pacer,
@@ -914,6 +915,18 @@ impl Running {
             .as_deref()
             .and_then(crate::core::input::parse_script)
             .map(|v| (v, 0usize));
+        let script_keys = match settings.script_keys.as_deref() {
+            Some(spec) => match crate::core::input::parse_key_ranges(spec) {
+                Some(keys) => keys,
+                None => {
+                    log::warn!("TH10_SCRIPT_KEYS={spec}: invalid script; ignored");
+                    Vec::new()
+                }
+            },
+            None => Vec::new(),
+        };
+        let mut pacer = Pacer::new(settings_turbo);
+        pacer.set_fast_frames(settings.fast_frames || settings.exit_after_frames.is_some());
         let popups = PopupManager::new(ascii_loaded);
         let sound_queue = SoundQueue::new();
         let ascii_manager = AsciiManager::new(ascii_loaded);
@@ -943,9 +956,10 @@ impl Running {
             recorder,
             frame: 0,
             input_script,
+            script_keys,
             quit: false,
             save_dir,
-            pacer: Pacer::new(settings_turbo),
+            pacer,
             fps_counter: FpsCounter::new(),
             polled_input: 0,
             snapshot_requested: false,
@@ -981,6 +995,9 @@ impl Running {
         if let Some((script, index)) = &mut self.input_script {
             word = script.get(*index).copied().unwrap_or(0);
             *index += 1;
+        }
+        if !self.script_keys.is_empty() {
+            word = crate::core::input::script_keys_mask(&self.script_keys, self.frame);
         }
         let _ = poll_input_frame(&mut self.input, word, &pad);
         self.polled_input = self.input.current;
@@ -2786,17 +2803,20 @@ struct App {
 struct Display {
     alt: bool,
     fullscreen: bool,
+    headless: bool,
 }
 
 impl App {
     fn new(source: Source, s: Settings) -> Self {
+        let headless = s.headless;
         Self {
             shell: Shell::Loading,
             window: None,
             step: None,
             display: Display {
                 alt: false,
-                fullscreen: true,
+                fullscreen: !headless,
+                headless,
             },
             setup: s,
             source,
@@ -2835,6 +2855,9 @@ impl App {
     }
 
     fn set_fullscreen(&mut self, on: bool) {
+        if self.display.headless {
+            return;
+        }
         self.display.fullscreen = on;
         let window = self.window();
         if on {
@@ -2869,12 +2892,18 @@ impl ApplicationHandler<UserEvent> for App {
         if self.window.is_some() {
             return;
         }
-        let window = Arc::new(el.create_window(window_attrs(self.display.fullscreen)).expect("window"));
-        if self.display.fullscreen {
+        let window = Arc::new(
+            el.create_window(window_attrs(
+                self.display.fullscreen,
+                self.display.headless,
+            ))
+            .expect("window"),
+        );
+        if self.display.fullscreen && !self.display.headless {
             // Re-assert borderless fullscreen once the window exists; some
             // Wayland compositors only honor it after the initial map.
             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
-        } else {
+        } else if !self.display.headless {
             let _ = window.request_inner_size(LogicalSize::new(
                 DEFAULT_WINDOW_WIDTH,
                 DEFAULT_WINDOW_HEIGHT,
@@ -2901,6 +2930,9 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Ready(mut r) => {
                 r.pacer.start(Instant::now());
                 r.pending_frames = 1;
+                if r.pacer.is_fast() {
+                    el.set_control_flow(ControlFlow::Poll);
+                }
                 self.shell = Shell::Running(r);
                 self.window().request_redraw();
             }
@@ -2921,6 +2953,9 @@ impl ApplicationHandler<UserEvent> for App {
             match r.pacer.poll(now) {
                 Tick::Run(frames) => {
                     r.pending_frames = frames;
+                    if r.pacer.is_fast() {
+                        el.set_control_flow(ControlFlow::Poll);
+                    }
                     self.window().request_redraw();
                 }
                 Tick::Wait(_) => {
@@ -2990,7 +3025,7 @@ impl ApplicationHandler<UserEvent> for App {
                         }
                         true
                     } else {
-                        r.quit
+                        r.quit || r.gfx.exit_requested()
                     }
                 } else {
                     false
@@ -3019,8 +3054,10 @@ fn is_fullscreen_key(alt: bool, key: KeyCode) -> bool {
     }
 }
 
-fn window_attrs(fullscreen: bool) -> winit::window::WindowAttributes {
-    let attrs = Window::default_attributes().with_title(WINDOW_TITLE);
+fn window_attrs(fullscreen: bool, headless: bool) -> winit::window::WindowAttributes {
+    let attrs = Window::default_attributes()
+        .with_title(WINDOW_TITLE)
+        .with_visible(!headless);
     let attrs = crate::icon::attrs(attrs);
     attrs
         .with_inner_size(LogicalSize::new(
@@ -3028,7 +3065,9 @@ fn window_attrs(fullscreen: bool) -> winit::window::WindowAttributes {
             DEFAULT_WINDOW_HEIGHT,
         ))
         .with_resizable(false)
-        .with_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)))
+        .with_fullscreen(
+            (fullscreen && !headless).then_some(Fullscreen::Borderless(None)),
+        )
 }
 
 /// Runs the game window with the given data source and settings.
@@ -3084,6 +3123,16 @@ mod tests {
             Settings::default(),
         );
         assert!(app.display.fullscreen);
+        assert!(!app.display.headless);
+
+        let mut headless_settings = Settings::default();
+        headless_settings.headless = true;
+        let headless = App::new(
+            Source::from_parts(std::path::PathBuf::new(), None),
+            headless_settings,
+        );
+        assert!(headless.display.headless);
+        assert!(!headless.display.fullscreen);
     }
 
     #[test]

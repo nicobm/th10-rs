@@ -27,6 +27,8 @@ th10 --assets /path/to/th10_folder
 
 Controls: `WASD`/arrows move, `Z`/`J` shot/confirm, `X`/`K` bomb/cancel, `Shift`/`L` focus, `I`/`Ctrl` skip, `Esc` pause, `F11` fullscreen. Xbox-layout gamepad: `A` shot/confirm, `B` bomb/cancel, `RB` focus, `X` skip, `Start` pause/menu. Useful flags: `TH10_NO_AUDIO=1`, `TH10_NO_GAMEPAD=1`, `TH10_FONT`, `TH10_DIR`.
 
+Automated Verification Ledger captures use `cargo run --example verify_gameplay -- /path/to/th10_assets`. Harness-only flags set by that tool are `TH10_HEADLESS=1` (hidden Wayland window, no fullscreen), `TH10_FAST_FRAMES=1` (60 Hz logic without wall-clock wait, swapchain presentation skipped and capture rendered offscreen), `TH10_FAST_BOOT=1`, `TH10_DUMP_FRAME=<png>`, `TH10_DUMP_AT_FRAME=<frame>`, `TH10_EXIT_AFTER_FRAMES=<frame>` and `TH10_SCRIPT_KEYS=<ranges>`. Do **not** set these for normal play, manual debugging or interactive playtests; launch `th10` normally so the visible fullscreen Wayland window and normal input remain unchanged.
+
 ## Required Game Files
 
 No game data is included. Supply both files from your Japanese v1.00a copy:
@@ -77,8 +79,8 @@ required scenarios, and engineering guardrails.
 | :--- | ---: | ---: | ---: |
 | Golden format / pipeline checks | 28 | 28 | 100.00% |
 | Headless scenarios | 31 | 31 | 100.00% |
-| Live-asset scenarios | 0 | 14 | 0.00% |
-| All required scenarios | 31 | 45 | 68.89% |
+| Live-asset scenarios | 7 | 14 | 50.00% |
+| All required scenarios | 38 | 45 | 84.44% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 <!-- VERIFY-LEDGER:END -->
 
