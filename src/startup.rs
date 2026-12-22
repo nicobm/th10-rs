@@ -4,10 +4,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub fn version_line() -> String {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = option_env!("TH10_VERSION")
+        .filter(|value| !value.is_empty())
+        .unwrap_or(env!("CARGO_PKG_VERSION"));
     match option_env!("TH10_BUILD_REVISION") {
         Some(revision) if !revision.is_empty() && revision != "unknown" => {
-            format!("{version} (build {revision})")
+            format!("{version} (commit {revision})")
         }
         _ => version.to_owned(),
     }

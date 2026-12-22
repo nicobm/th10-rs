@@ -101,7 +101,7 @@ fn help_and_version_without_home_or_display() {
             format!("th10-rs {}", th10::startup::version_line()),
             "flag {flag}"
         );
-        assert!(stdout.contains(env!("CARGO_PKG_VERSION")));
+        assert!(stdout.contains("th10-rs 0.1.0"));
     }
     assert!(!sb.installed_data().exists());
     assert!(!sb.installed_bin().exists());

@@ -23,7 +23,10 @@ th10
 ```bash
 th10
 th10 --assets /path/to/th10_folder
+th10 --version
 ```
+
+`th10 --version` prints the port version from the root `VERSION` file plus the short git build revision.
 
 Controls: `WASD`/arrows move, `Z`/`J` shot/confirm, `X`/`K` bomb/cancel, `Shift`/`L` focus, `I`/`Ctrl` skip, `Esc` pause, `F11` fullscreen. Xbox-layout gamepad: `A` shot/confirm, `B` bomb/cancel, `RB` focus, `X` skip, `Start` pause/menu. Useful flags: `TH10_NO_AUDIO=1`, `TH10_NO_GAMEPAD=1`, `TH10_FONT`, `TH10_DIR`.
 
