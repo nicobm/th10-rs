@@ -2700,7 +2700,7 @@ impl Running {
             // PlayerDrawCallbackBody gate: g_PlayerDrawGate54 aliases the
             // GameManager configuration options low byte (bit 0x80), then
             // checks no boss, no dialogue and results state 0.
-            let auxiliary_span = if self.cfg.options & 0x80 != 0
+            let auxiliary_span = if session.manager.configuration.options & 0x80 != 0
                 && session.enemy.active_enemy_count != 0
                 && !session.enemy.has_boss()
                 && session.dialogue.is_none()

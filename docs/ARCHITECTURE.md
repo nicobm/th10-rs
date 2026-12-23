@@ -331,7 +331,9 @@ texture table entries and caches linear and point-filter bind groups.
   `g_PlayerRuntimeGateValue` aliases `g_PlayerLivesDisplayCount`. Active
   enemies gate focus/option follow speed, rank gain, firing cadence and
   at-player gauge drawing and as the bomb auxiliary damage gate
-  (`GetDamageAtPosition`'s boss-present `value10`); dialogue suppresses direct
+  (`GetDamageAtPosition`'s boss-present `value10`); the draw gate reads the
+  restored `GameManager::configuration.options` bit 0x80, so replay playback
+  uses the recorded configuration snapshot rather than the current cfg; dialogue suppresses direct
   hits, firing, type-3 shots and bomb/power-transition input
   (`g_PlayerDrawGate9EB8->value9EB8 == 0` in the state-1 bomb block); replay
   playback suppresses death cautions. Focused mode owns a
