@@ -168,6 +168,12 @@ texture table entries and caches linear and point-filter bind groups.
 - `AnmManager::set_vm_sprite_with_anm_by_id` implements `SetSpriteWithAnm`:
   sprite lookup uses an explicit loaded ANM while leaving the VM's own
   `anm_file`/script identity intact (used by dialogue portrait sprite commands).
+- ANM render mode 10 implements the original pulsing radial trail
+  (`InitializePulsingRadialTrail`/`UpdatePulsingRadialTrail`/
+  `DrawPulsingRadialTrail`): 33-vertex fan, 65 global-RNG initialization draws,
+  UV scroll using the X velocity on both axes, per-rim radial drift clamped to
+  ±1/15, rim alpha 0 with centre primary colour, duplicated closing vertex and
+  the original accumulating rim-Z quirk.
 - The HUD and player draw faith gauge bars with the original geometry and
   colors: bottom-left HUD bar from `game_state.timer.current` with alpha from
   the first faith-digit VM, and the at-player auxiliary bar whose span the app

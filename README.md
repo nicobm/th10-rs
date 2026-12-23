@@ -90,6 +90,7 @@ required scenarios, and engineering guardrails.
 ## Thanks
 
 - [N0zoM1z0/th10](https://github.com/N0zoM1z0/th10) for the C++ reconstruction used as reference.
+- [levzzz5154/th10-decomp](https://github.com/levzzz5154/th10-decomp) for the byte-exact C++ decompilation and research notes.
 - Team Shanghai Alice (ZUN) for *東方風神録　～ Mountain of Faith.*
 
 ## Contributing
@@ -98,4 +99,4 @@ Questions and pull requests are welcome in [GitHub Issues](https://github.com/ni
 
 ## License
 
-MIT. See [LICENSE](LICENSE). © 2026 Nicolás. Touhou Project and assets are © Team Shanghai Alice (ZUN). The C++ reference is © N0zoM1z0 under MIT.
+MIT. See [LICENSE](LICENSE). © 2026 Nicolás. Touhou Project and assets are © Team Shanghai Alice (ZUN). Reference works are MIT-licensed: [N0zoM1z0/th10](docs/licenses/N0zoM1z0-th10-MIT.txt) and [levzzz5154/th10-decomp](docs/licenses/th10-decomp-MIT.txt).

@@ -385,6 +385,53 @@ impl AnmLoaded {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TrailVertex {
+    pub position: Float3,
+    pub uv: [f32; 2],
+    pub color: Color,
+}
+
+/// `PulsingRadialTrailDataView` (0x4b0 bytes in the original): 33 fan
+/// vertices (centre + 31 rim vertices + duplicated closing vertex),
+/// per-rim radii/radial velocities and the UV scroll rate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PulsingRadialTrailData {
+    pub vertices: [TrailVertex; 33],
+    pub radii: [f32; 33],
+    pub radial_velocities: [f32; 33],
+    pub uv_velocity: [f32; 2],
+}
+
+impl Default for PulsingRadialTrailData {
+    fn default() -> Self {
+        Self {
+            vertices: std::array::from_fn(|_| TrailVertex::default()),
+            radii: [0.0; 33],
+            radial_velocities: [0.0; 33],
+            uv_velocity: [0.0; 2],
+        }
+    }
+}
+
+/// `g_ArctanTable` radial trail step: float32(2*pi/31), originally
+/// `0.2026834041f` in the reconstructed C++.
+const PULSING_TRAIL_ANGLE_STEP: f32 = 0.2026834;
+
+fn trail_scroll_trail_axis(
+    trail: &mut PulsingRadialTrailData,
+    index: usize,
+    axis: usize,
+    scroll: f32,
+) {
+    trail.vertices[index].uv[axis] += scroll;
+    if trail.vertices[index].uv[axis] < 0.0 {
+        for vertex in &mut trail.vertices {
+            vertex.uv[axis] += 1.0;
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AnmVm {
     pub id: u32,
@@ -442,6 +489,7 @@ pub struct AnmVm {
     pub script_data: Arc<Vec<u8>>,
     pub generated_vertex_count: i32,
     pub generated_vertices: Vec<Vertex>,
+    pub trail: Option<PulsingRadialTrailData>,
     pub position_callback: Option<VmCallback>,
     pub draw_callback: Option<VmCallback>,
 }
@@ -510,6 +558,7 @@ impl Default for AnmVm {
             script_data: Arc::new(Vec::new()),
             generated_vertex_count: 0,
             generated_vertices: Vec::new(),
+            trail: None,
             position_callback: None,
             draw_callback: None,
         }
@@ -532,6 +581,86 @@ impl AnmVm {
         self.flags = 7;
         self.script_timer.initialize();
         self.active_sprite_index = -1;
+    }
+
+    /// `AnmVmView::InitializePulsingRadialTrail` (0x4452F0): allocate the
+    /// 33-vertex pulsing radial fan, draw the initial random parameters from
+    /// the gameplay RNG and install its update/draw callbacks.
+    pub fn initialize_pulsing_radial_trail(&mut self, rng: &mut Rng) {
+        self.generated_vertex_count = 0;
+        self.generated_vertices.clear();
+        self.position_callback = Some(VmCallback::PulsingRadialTrailUpdate);
+        self.draw_callback = Some(VmCallback::PulsingRadialTrailDraw);
+
+        let mut trail = PulsingRadialTrailData::default();
+        // Both components are drawn even though TH10 later uses uvVelocity.x
+        // for U and V alike; keep the RNG sequence identical to retail.
+        trail.uv_velocity[0] = rng.next_f32_signed() * (1.0 / 120.0);
+        trail.uv_velocity[1] = rng.next_f32_signed() * (1.0 / 120.0);
+
+        let origin = self.position + self.position_offset;
+        let mut angle = -fmath::PI;
+        trail.vertices[0].position = origin;
+        trail.vertices[0].uv = [0.5, 0.5];
+        trail.vertices[0].color = self.primary_color;
+        let mut rim = self.primary_color;
+        rim.a = 0;
+
+        let mut radial_velocity = rng.next_f32_signed() * (1.0 / 15.0);
+        for i in 1..32usize {
+            if angle >= fmath::PI {
+                angle -= fmath::TWO_PI;
+            }
+            let (sin, cos) = (fmath::sin_f(angle), fmath::cos_f(angle));
+            trail.vertices[i].uv = [cos * 0.5 + 0.5, sin * 0.5 + 0.5];
+            trail.radii[i] = rng.next_f32_signed() * 8.0 + 80.0;
+            trail.radial_velocities[i] = radial_velocity;
+            radial_velocity += rng.next_f32_signed() * (1.0 / 30.0);
+            radial_velocity = radial_velocity.clamp(-(1.0 / 15.0), 1.0 / 15.0);
+            let radius = trail.radii[i];
+            trail.vertices[i].position =
+                Float3::new(cos * radius, sin * radius, 0.0) + origin;
+            trail.vertices[i].color = rim;
+            angle += PULSING_TRAIL_ANGLE_STEP;
+        }
+        self.trail = Some(trail);
+    }
+
+    /// `UpdatePulsingRadialTrail` (0x445620): scroll the fan UVs with the X
+    /// velocity on both axes, grow rim radii, rebuild the ring around the
+    /// owner and close the fan by duplicating rim vertex 1 into slot 32.
+    pub fn update_pulsing_radial_trail(&mut self) {
+        let origin = self.position + self.position_offset;
+        let primary = self.primary_color;
+        let Some(trail) = self.trail.as_mut() else {
+            return;
+        };
+        let scroll = trail.uv_velocity[0];
+
+        trail.vertices[0].position = origin;
+        trail_scroll_trail_axis(trail, 0, 0, scroll);
+        trail_scroll_trail_axis(trail, 0, 1, scroll);
+        trail.vertices[0].color = primary;
+
+        let mut rim = primary;
+        rim.a = 0;
+        let mut angle = -fmath::PI;
+        for i in 1..32usize {
+            trail_scroll_trail_axis(trail, i, 0, scroll);
+            trail_scroll_trail_axis(trail, i, 1, scroll);
+            trail.radii[i] += trail.radial_velocities[i];
+            let radius = trail.radii[i];
+            let (sin, cos) = (fmath::sin_f(angle), fmath::cos_f(angle));
+            let vertex = &mut trail.vertices[i];
+            vertex.color = rim;
+            vertex.position.x = cos * radius + origin.x;
+            vertex.position.y = sin * radius + origin.y;
+            // Faithful original quirk: rim Z accumulates the owner origin Z
+            // every frame instead of being reset to it.
+            vertex.position.z += origin.z;
+            angle += PULSING_TRAIL_ANGLE_STEP;
+        }
+        trail.vertices[32] = trail.vertices[1];
     }
 
     pub fn has_flag(&self, flag: u32) -> bool {
@@ -2187,8 +2316,7 @@ impl AnmManager {
                     let mode = Self::read_ins_arg(&script, off, 0) & 0xf;
                     vm.set_render_mode(mode);
                     if mode == 10 {
-                        vm.position_callback = Some(VmCallback::PulsingRadialTrailUpdate);
-                        vm.draw_callback = Some(VmCallback::PulsingRadialTrailDraw);
+                        vm.initialize_pulsing_radial_trail(&mut self.rng);
                     }
                 }
                 OP_COMMIT_POSITION => {
@@ -2728,12 +2856,13 @@ impl AnmManager {
     }
 
     fn run_vm_callback(&mut self, slot: usize) {
-        let Some(callback) = self.vms.get(slot).map(|s| s.vm.position_callback).flatten() else {
+        let Some(callback) = self.vms.get(slot).and_then(|s| s.vm.position_callback) else {
             return;
         };
         if callback == VmCallback::PulsingRadialTrailUpdate {
-            // Approximation of the 33-vertex pulsing trail update.
-            let _ = self.vms[slot].vm.generated_vertices.len();
+            if let Some(slot) = self.vms.get_mut(slot) {
+                slot.vm.update_pulsing_radial_trail();
+            }
         }
     }
 
@@ -2771,23 +2900,36 @@ impl AnmManager {
         let Some(sprite) = vm.loaded_sprite else {
             return;
         };
-        let Some(center) = vm.generated_vertices.first().copied() else {
+        let Some(trail) = vm.trail.as_ref() else {
             return;
         };
-        for i in 1..vm.generated_vertices.len().saturating_sub(1) {
-            let Some(a) = vm.generated_vertices.get(i).copied() else {
-                break;
-            };
-            let Some(b) = vm.generated_vertices.get(i + 1).copied() else {
-                break;
-            };
-            let quad = [center, a, b, b];
-            let blend = if vm.blend_mode() == 0 {
-                Blend::Alpha
-            } else {
-                Blend::Add
-            };
-            rec.draw_quad(Some(sprite.texture), quad, blend, vm.use_point_filter());
+        let vertex = |v: &TrailVertex| {
+            Vertex::screen(
+                v.position.x,
+                v.position.y,
+                v.position.z,
+                v.uv[0],
+                v.uv[1],
+                v.color.to_bgra_bytes(),
+            )
+        };
+        let center = vertex(&trail.vertices[0]);
+        let blend = if vm.blend_mode() == 0 {
+            Blend::Alpha
+        } else {
+            Blend::Add
+        };
+        // 33-vertex triangle fan = 31 triangles sharing the centre vertex;
+        // the closing vertex 32 duplicates rim vertex 1.
+        for i in 1..32usize {
+            let a = vertex(&trail.vertices[i]);
+            let b = vertex(&trail.vertices[i + 1]);
+            rec.draw_quad(
+                Some(sprite.texture),
+                [center, a, b, b],
+                blend,
+                vm.use_point_filter(),
+            );
         }
     }
 
@@ -3314,7 +3456,7 @@ mod tests {
     use super::*;
     use crate::formats::anm::{
         ANM_VERSION, OP_CREATE_CHILD_88, OP_DELETE, OP_F_ADD, OP_F_SET, OP_INTERRUPT_LABEL,
-        OP_RENDER_STATE, OP_SPRITE, OP_STOP,
+        OP_RENDER_MODE, OP_RENDER_STATE, OP_SPRITE, OP_STOP,
     };
 
     fn emit_ins(code: &mut Vec<u8>, opcode: i16, mask: u16, args: &[u32]) {
@@ -3482,6 +3624,162 @@ mod tests {
         assert_eq!(sprite.v_start, 0.25);
         assert_eq!(sprite.u_end, 0.75);
         assert_eq!(sprite.v_end, 0.75);
+    }
+
+    #[test]
+    fn pulsing_radial_trail_initializes_from_global_rng() {
+        let mut vm = AnmVm::default();
+        vm.position = Float3::new(100.0, 50.0, 7.0);
+        vm.position_offset = Float3::new(10.0, 5.0, 3.0);
+        vm.primary_color = Color::new(10, 20, 30, 200);
+        let mut rng = Rng::seeded(0x1234);
+        vm.initialize_pulsing_radial_trail(&mut rng);
+        assert_eq!(rng.generation_count, 130);
+        assert_eq!(vm.position_callback, Some(VmCallback::PulsingRadialTrailUpdate));
+        assert_eq!(vm.draw_callback, Some(VmCallback::PulsingRadialTrailDraw));
+        let trail = vm.trail.as_ref().expect("unexpected unwrap");
+        assert_eq!(trail.vertices[0].position, Float3::new(110.0, 55.0, 10.0));
+        assert_eq!(trail.vertices[0].uv, [0.5, 0.5]);
+        assert!(trail.uv_velocity[0].abs() <= 1.0 / 120.0 + 1e-6);
+        assert!(trail.uv_velocity[1].abs() <= 1.0 / 120.0 + 1e-6);
+        let mut rim = vm.primary_color;
+        rim.a = 0;
+        for i in 1..32usize {
+            assert!((72.0..=88.0).contains(&trail.radii[i]));
+            assert!(trail.radial_velocities[i].abs() <= 1.0 / 15.0 + 1e-6);
+            assert!(trail.vertices[i].uv[0] >= 0.0 && trail.vertices[i].uv[0] <= 1.0);
+            assert!(trail.vertices[i].uv[1] >= 0.0 && trail.vertices[i].uv[1] <= 1.0);
+            assert_eq!(trail.vertices[i].position.z, 10.0);
+            assert_eq!(trail.vertices[i].color, rim);
+        }
+        assert_eq!(trail.vertices[32], TrailVertex::default());
+    }
+
+    #[test]
+    fn pulsing_radial_trail_update_matches_original_scroll_and_geometry() {
+        let mut vm = AnmVm::default();
+        vm.position = Float3::new(100.0, 50.0, 7.0);
+        vm.position_offset = Float3::new(10.0, 5.0, 3.0);
+        vm.primary_color = Color::new(10, 20, 30, 200);
+        let mut trail = PulsingRadialTrailData::default();
+        // TH10 uses uvVelocity.x for both U and V.
+        trail.uv_velocity = [0.25, 0.75];
+        for vertex in &mut trail.vertices {
+            vertex.uv = [0.2, -0.3];
+            vertex.position = Float3::new(0.0, 0.0, 1.0);
+            vertex.color = Color::WHITE;
+        }
+        trail.vertices[1].uv[0] = -0.3;
+        trail.radii.fill(80.0);
+        trail.radii[2] = 81.0;
+        trail.radial_velocities[1] = 0.5;
+        trail.radial_velocities[2] = -0.25;
+        vm.trail = Some(trail);
+        vm.update_pulsing_radial_trail();
+        let trail = vm.trail.as_ref().expect("unexpected unwrap");
+        assert_eq!(trail.vertices[0].position, Float3::new(110.0, 55.0, 10.0));
+        assert_eq!(trail.vertices[0].color, vm.primary_color);
+        let mut rim = vm.primary_color;
+        rim.a = 0;
+        assert_eq!(trail.vertices[1].color, rim);
+        // Centre U: 0.2 + 0.25 = 0.45, then rim vertex 1 wraps all U by +1.
+        assert!((trail.vertices[0].uv[0] - 1.45).abs() < 1e-6);
+        assert!((trail.vertices[1].uv[0] - 0.95).abs() < 1e-6);
+        assert!((trail.vertices[2].uv[0] - 1.45).abs() < 1e-6);
+        // Centre V uses the X velocity: -0.3 + 0.25 < 0 wraps all V.
+        assert!((trail.vertices[0].uv[1] - 0.95).abs() < 1e-6);
+        assert!((trail.vertices[1].uv[1] - 0.95).abs() < 1e-6);
+        // Rim 1 radius 80.5 at angle -pi; rim 2 radius 80.75 at -pi + step.
+        assert!((trail.radii[1] - 80.5).abs() < 1e-6);
+        assert!((trail.vertices[1].position.x - 29.5).abs() < 1e-4);
+        assert!((trail.vertices[1].position.y - 55.0).abs() < 1e-3);
+        let expected_angle = -fmath::PI + PULSING_TRAIL_ANGLE_STEP;
+        assert!(
+            (trail.vertices[2].position.x - (110.0 + fmath::cos_f(expected_angle) * 80.75)).abs()
+                < 1e-4
+        );
+        assert!(
+            (trail.vertices[2].position.y - (55.0 + fmath::sin_f(expected_angle) * 80.75)).abs()
+                < 1e-4
+        );
+        // Original Z accumulation quirk and closing vertex duplicate.
+        assert_eq!(trail.vertices[1].position.z, 11.0);
+        assert_eq!(trail.vertices[2].position.z, 11.0);
+        assert_eq!(trail.vertices[32], trail.vertices[1]);
+    }
+
+    #[test]
+    fn render_mode_10_script_installs_pulsing_radial_trail() {
+        let mut script = Vec::new();
+        emit_ins(&mut script, OP_RENDER_MODE, 0, &[10]);
+        emit_ins(&mut script, OP_STOP, 0, &[]);
+        let mut mgr = AnmManager::new();
+        mgr.rng = Rng::seeded(7);
+        let mut rec = Recorder::new();
+        let loaded = mgr
+            .load_anm(&mut rec, 0, "trail.anm", build_script_anm(&script), |_| None)
+            .expect("unexpected unwrap");
+        let id = mgr.create_vm_variant0(loaded, 0, 0);
+        let slot = mgr.find_vm_slot(id).expect("unexpected unwrap");
+        let vm = &mgr.vms[slot].vm;
+        assert_eq!(vm.render_mode(), 10);
+        assert!(vm.trail.is_some());
+        assert_eq!(mgr.rng.generation_count, 130);
+    }
+
+    #[test]
+    fn pulsing_radial_trail_draw_emits_31_alpha_quads() {
+        let mut vm = AnmVm::default();
+        vm.primary_color = Color::new(10, 20, 30, 200);
+        vm.loaded_sprite = Some(FlatSprite {
+            texture: TexId(0),
+            source_x: 0.0,
+            source_y: 0.0,
+            source_right: 2.0,
+            source_bottom: 2.0,
+            texture_width: 2.0,
+            texture_height: 2.0,
+            u_start: 0.0,
+            v_start: 0.0,
+            u_end: 1.0,
+            v_end: 1.0,
+            width: 2.0,
+            height: 2.0,
+            horizontal_scale: 1.0,
+            vertical_scale: 1.0,
+        });
+        let mut rng = Rng::seeded(3);
+        vm.initialize_pulsing_radial_trail(&mut rng);
+        vm.update_pulsing_radial_trail();
+        let mut mgr = AnmManager::new();
+        mgr.vms.push(VmSlot {
+            used: true,
+            vm,
+            ..VmSlot::default()
+        });
+        mgr.draw_layers[0].push(0);
+        let mut rec = Recorder::new();
+        mgr.draw_layer(0, &mut rec);
+        assert_eq!(rec.cmds.len(), 31);
+        let rim = Color::new(10, 20, 30, 0).to_bgra_bytes();
+        for cmd in &rec.cmds {
+            match cmd {
+                crate::out::drawlist::DrawCmd::Quad {
+                    texture,
+                    vertices,
+                    blend,
+                    ..
+                } => {
+                    assert_eq!(*texture, Some(TexId(0)));
+                    assert_eq!(*blend, Blend::Alpha);
+                    assert_eq!(vertices[0].color, Color::new(10, 20, 30, 200).to_bgra_bytes());
+                    assert_eq!(vertices[1].color, rim);
+                    assert_eq!(vertices[2].color, rim);
+                    assert_eq!(vertices[3], vertices[2]);
+                }
+                other => unreachable!("unexpected command: {other:?}"),
+            }
+        }
     }
 
     fn build_script_anm(script: &[u8]) -> Vec<u8> {
