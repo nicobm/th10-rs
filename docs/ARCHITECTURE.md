@@ -174,6 +174,11 @@ texture table entries and caches linear and point-filter bind groups.
   UV scroll using the X velocity on both axes, per-rim radial drift clamped to
   ±1/15, rim alpha 0 with centre primary colour, duplicated closing vertex and
   the original accumulating rim-Z quirk.
+- ANM render mode 9 generated strips follow the native `intVar0` count loop:
+  `rotation.z` is the start angle, both vertices of a pair share that angle
+  with radii `scaleX*0.5+scaleY` and `scaleY-scaleX*0.5`, positions are
+  translated by `position + positionOffset` without an extra vertical offset,
+  and the final pair copies pair 0 with the accumulated final V coordinate.
 - The HUD and player draw faith gauge bars with the original geometry and
   colors: bottom-left HUD bar from `game_state.timer.current` with alpha from
   the first faith-digit VM, and the at-player auxiliary bar whose span the app

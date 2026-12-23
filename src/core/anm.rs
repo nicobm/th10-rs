@@ -2750,28 +2750,32 @@ impl AnmManager {
             vm.secondary_color.a = vm.secondary_alpha_interpolation.evaluate() as u8;
         }
         if vm.render_mode() == 9 && vm.generated_vertex_count > 1 {
-            // Generated vertex ring (render mode 9): update positions/uvs.
-            let count = vm.generated_vertex_count.wrapping_sub(1);
+            // Generated vertex ring (render mode 9), matching the native
+            // `vertexCount = intVar0` loop and duplicated closing pair.
+            let vertex_count = vm.generated_vertex_count;
+            let count = vertex_count.wrapping_sub(1);
             if count > 0 {
                 let angle_step = fmath::TWO_PI / count as f32;
                 let texture_step = vm.int_var[1] as f32 / count as f32;
                 let mut texture_v = 0.0;
                 let mut angle = vm.rotation.z;
                 if let Some(sprite) = vm.loaded_sprite {
+                    let radius0 = vm.scale_x * 0.5 + vm.scale_y;
+                    let radius1 = vm.scale_y - vm.scale_x * 0.5;
+                    let translation =
+                        Float3::new(vm.position.x + vm.position_offset.x, vm.position.y + vm.position_offset.y, vm.position.z + vm.position_offset.z);
+                    let color = vm.primary_color.to_bgra_bytes();
                     for i in 0..count as usize {
-                        let radius0 = vm.scale_x * 0.5 + vm.scale_y;
-                        let radius1 = vm.scale_y - vm.scale_x * 0.5;
-                        let (s0, c0) = (fmath::sin_f(angle), fmath::cos_f(angle));
-                        let x0 = c0 * radius0 + vm.position.x + vm.position_offset.x;
-                        let y0 = s0 * radius0 + vm.position.y + vm.position_offset.y + 16.0;
-                        let x1 = c0 * radius1 + vm.position.x + vm.position_offset.x;
-                        let y1 = s1_dummy(s0) * radius1 + vm.position.y + vm.position_offset.y + 16.0;
-                        let color = vm.primary_color.to_bgra_bytes();
+                        let (sin, cos) = (fmath::sin_f(angle), fmath::cos_f(angle));
+                        let x0 = cos * radius0 + translation.x;
+                        let y0 = sin * radius0 + translation.y;
+                        let x1 = cos * radius1 + translation.x;
+                        let y1 = sin * radius1 + translation.y;
                         if let Some(pair) = vm.generated_vertices.get_mut(i * 2..i * 2 + 2) {
                             pair[0] = Vertex::screen(
                                 x0,
                                 y0,
-                                vm.position.z + vm.position_offset.z,
+                                translation.z,
                                 sprite.u_start + vm.uv_scroll_x,
                                 texture_v + vm.uv_scroll_y,
                                 color,
@@ -2779,7 +2783,7 @@ impl AnmManager {
                             pair[1] = Vertex::screen(
                                 x1,
                                 y1,
-                                vm.position.z + vm.position_offset.z,
+                                translation.z,
                                 sprite.u_end + vm.uv_scroll_x,
                                 texture_v + vm.uv_scroll_y,
                                 color,
@@ -2787,6 +2791,22 @@ impl AnmManager {
                         }
                         texture_v += texture_step;
                         angle = fmath::add_normalize_angle(angle, angle_step);
+                    }
+                    // The original closes the strip by copying pair 0 into
+                    // the final pair, overwriting both V coordinates with the
+                    // accumulated end V.
+                    let last = count as usize * 2;
+                    if let (Some(mut first0), Some(mut first1)) = (
+                        vm.generated_vertices.first().copied(),
+                        vm.generated_vertices.get(1).copied(),
+                    ) {
+                        let end_v = texture_v + vm.uv_scroll_y;
+                        first0.uv[1] = end_v;
+                        first1.uv[1] = end_v;
+                        if let Some(pair) = vm.generated_vertices.get_mut(last..last + 2) {
+                            pair[0] = first0;
+                            pair[1] = first1;
+                        }
                     }
                 }
             }
@@ -3432,10 +3452,6 @@ impl AnmManager {
     }
 }
 
-fn s1_dummy(sine: f32) -> f32 {
-    sine
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VarDest {
     IntVar(usize),
@@ -3728,8 +3744,70 @@ mod tests {
     }
 
     #[test]
-    fn pulsing_radial_trail_draw_emits_31_alpha_quads() {
+    fn generated_vertex_strip_closes_and_has_no_vertical_offset() {
         let mut vm = AnmVm::default();
+        vm.set_render_mode(9);
+        vm.generated_vertex_count = 3;
+        vm.generated_vertices = vec![Vertex::screen(0.0, 0.0, 0.0, 0.0, 0.0, [0; 4]); 6];
+        vm.int_var[1] = 2;
+        vm.rotation.z = 0.0;
+        vm.scale_x = 2.0;
+        vm.scale_y = 4.0;
+        vm.position = Float3::new(10.0, 20.0, 30.0);
+        vm.position_offset = Float3::new(1.0, 2.0, 3.0);
+        vm.primary_color = Color::new(1, 2, 3, 4);
+        vm.uv_scroll_x = 0.01;
+        vm.uv_scroll_y = 0.02;
+        vm.loaded_sprite = Some(FlatSprite {
+            texture: TexId(0),
+            source_x: 0.0,
+            source_y: 0.0,
+            source_right: 2.0,
+            source_bottom: 2.0,
+            texture_width: 2.0,
+            texture_height: 2.0,
+            u_start: 0.1,
+            v_start: 0.0,
+            u_end: 0.2,
+            v_end: 1.0,
+            width: 2.0,
+            height: 2.0,
+            horizontal_scale: 1.0,
+            vertical_scale: 1.0,
+        });
+        let mut mgr = AnmManager::new();
+        mgr.post_script_update(&mut vm);
+        let color = Color::new(1, 2, 3, 4).to_bgra_bytes();
+        let expected0 = Vertex::screen(16.0, 22.0, 33.0, 0.11, 0.02, color);
+        let expected1 = Vertex::screen(14.0, 22.0, 33.0, 0.21, 0.02, color);
+        let p0 = vm.generated_vertices[0];
+        let p1 = vm.generated_vertices[1];
+        assert!((p0.pos[0] - expected0.pos[0]).abs() < 1e-6);
+        assert!((p0.pos[1] - expected0.pos[1]).abs() < 1e-6);
+        assert!((p0.pos[2] - expected0.pos[2]).abs() < 1e-6);
+        assert_eq!(p0.color, color);
+        assert!((p0.uv[0] - 0.11).abs() < 1e-6);
+        assert!((p0.uv[1] - 0.02).abs() < 1e-6);
+        assert!((p1.pos[0] - expected1.pos[0]).abs() < 1e-6);
+        assert!((p1.pos[1] - expected1.pos[1]).abs() < 1e-6);
+        assert!((p1.pos[2] - expected1.pos[2]).abs() < 1e-6);
+        assert_eq!(p1.color, color);
+        assert!((p1.uv[0] - 0.21).abs() < 1e-6);
+        assert!((p1.uv[1] - 0.02).abs() < 1e-6);
+        // Closing pair copies pair 0 but uses the accumulated final V.
+        let last0 = vm.generated_vertices[4];
+        let last1 = vm.generated_vertices[5];
+        assert_eq!(last0.pos, p0.pos);
+        assert_eq!(last1.pos, p1.pos);
+        assert_eq!(last0.color, p0.color);
+        assert!((last0.uv[0] - 0.11).abs() < 1e-6);
+        assert!((last0.uv[1] - 2.02).abs() < 1e-6);
+        assert!((last1.uv[0] - 0.21).abs() < 1e-6);
+        assert!((last1.uv[1] - 2.02).abs() < 1e-6);
+    }
+
+    #[test]
+    fn pulsing_radial_trail_draw_emits_31_alpha_quads() {        let mut vm = AnmVm::default();
         vm.primary_color = Color::new(10, 20, 30, 200);
         vm.loaded_sprite = Some(FlatSprite {
             texture: TexId(0),
