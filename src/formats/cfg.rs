@@ -57,6 +57,23 @@ impl Config {
     }
 
     pub fn from_bytes(data: &[u8]) -> Option<Self> {
+        let config = Self::from_bytes_raw(data)?;
+        // Validation from MainLoadConfiguration (0x420870).
+        if (config.color_mode as u8) >= 2
+            || config.unknown_01b >= 3
+            || config.unknown_01c >= 2
+            || config.windowed >= 2
+            || config.frameskip >= 3
+            || config.unknown_01f >= 3
+        {
+            return None;
+        }
+        Some(config)
+    }
+
+    /// Raw 0x34-byte record decode without the `th10.cfg` validation checks,
+    /// matching the `memcpy` snapshot restoration in `ReplayManager`.
+    pub fn from_bytes_raw(data: &[u8]) -> Option<Self> {
         if data.len() != SIZE {
             return None;
         }
@@ -82,16 +99,6 @@ impl Config {
         let hint_mode = r.i8().ok()?;
         let unknown_023: [u8; 13] = r.array().ok()?;
         let options = r.u32().ok()?;
-        // Validation from MainLoadConfiguration (0x420870).
-        if (color_mode as u8) >= 2
-            || unknown_01b >= 3
-            || unknown_01c >= 2
-            || windowed >= 2
-            || frameskip >= 3
-            || unknown_01f >= 3
-        {
-            return None;
-        }
         Some(Self {
             format,
             key_bindings,

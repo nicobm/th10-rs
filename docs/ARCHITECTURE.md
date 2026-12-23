@@ -200,11 +200,13 @@ texture table entries and caches linear and point-filter bind groups.
   mode 7 with initialization mode 1 and mode 15's unknown-previous path keeps
   the native goto-finish behavior.
 - `ReplayRuntime` wraps the wire-format `Replay` with the original stage
-  lifecycle: record mode allocates stage frame buffers and snapshots
-  score/RNG/timer/rank/lives/rank-reset header values plus player position,
-  position history, option mode and option replay pairs, playback mode restores
-  those state values and player snapshot (rebuilding options and applying the
-  shot-5 pair3 alias) and streams input records until exhaustion. The app owns one runtime across a
+  lifecycle: record mode snapshots the 0x34-byte GameManager configuration into
+  `ReplayDataHeader.runtimeSnapshot`, allocates stage frame buffers and
+  snapshots score/RNG/timer/rank/lives/rank-reset header values plus player
+  position, position history, option mode and option replay pairs; playback
+  mode raw-restores that configuration into `GameManager::configuration`,
+  restores those state values and the player snapshot (rebuilding options and
+  applying the shot-5 pair3 alias), and streams input records until exhaustion. The app owns one runtime across a
   run: mode 7 creates a recording, stage starts begin stage snapshots, gameplay
   appends masked input/auxiliary/flags records and FPS samples, Result/ReplaySave
   stamp completion/timestamp/name and write `replay/th10_XX.rpy`, and mode 12
@@ -235,8 +237,8 @@ texture table entries and caches linear and point-filter bind groups.
   `ReplayPreview` carries the parsed replay header plus per-stage
   `score`/`unknown1b4` summaries so stage availability, next-stage scores and
   save-slot rows render without reloading files. Host callbacks abstract replay
-  directory IO, stamping/saving the active replay and mode-12 launch. The
-  replay playback mode itself still needs the game runtime wiring.
+  directory IO, stamping/saving the active replay and mode-12 launch, wired
+  through the app's live `ReplayRuntime` playback path.
 - `ResultMenu` owns the calc-priority-9 pause/result controller and is wired
   into the live game loop through `ResultAppHost`: it updates before gameplay,
   freezes world updates while state != 0, creates pause/result VMs on the

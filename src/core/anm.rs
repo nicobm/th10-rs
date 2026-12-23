@@ -1894,6 +1894,86 @@ impl AnmManager {
         true
     }
 
+    /// `AnmRenderManagerView::CopyTextureRect` (0x448360): copy a source
+    /// rectangle between two loaded ANM texture entries (full or partial
+    /// overlap; missing entries return without modifying anything).
+    #[allow(clippy::too_many_arguments)]
+    pub fn copy_texture_rect(
+        &self,
+        rec: &mut Recorder,
+        destination_anm_index: i32,
+        destination_entry_index: usize,
+        source_anm_index: i32,
+        source_entry_index: usize,
+        destination_left: i32,
+        destination_top: i32,
+        destination_right: i32,
+        destination_bottom: i32,
+        source_left: i32,
+        source_top: i32,
+        source_right: i32,
+        source_bottom: i32,
+    ) -> bool {
+        let Some(destination_texture) = self
+            .loadeds
+            .iter()
+            .find(|loaded| loaded.file_index == destination_anm_index)
+            .and_then(|loaded| loaded.textures.get(destination_entry_index))
+            .copied()
+        else {
+            return false;
+        };
+        let Some(source_texture) = self
+            .loadeds
+            .iter()
+            .find(|loaded| loaded.file_index == source_anm_index)
+            .and_then(|loaded| loaded.textures.get(source_entry_index))
+            .copied()
+        else {
+            return false;
+        };
+        let Some(destination_data) = rec.textures.get(destination_texture.index()).cloned() else {
+            return false;
+        };
+        let Some(source_data) = rec.textures.get(source_texture.index()).cloned() else {
+            return false;
+        };
+        let width = destination_right - destination_left;
+        let height = destination_bottom - destination_top;
+        let source_width = source_right - source_left;
+        let source_height = source_bottom - source_top;
+        if width <= 0 || height <= 0 || source_width <= 0 || source_height <= 0 {
+            return false;
+        }
+        let mut rgba = destination_data.rgba.to_vec();
+        blit_surface_rect(
+            &mut rgba,
+            destination_data.width,
+            destination_data.height,
+            destination_left,
+            destination_top,
+            width,
+            height,
+            &source_data.rgba,
+            source_data.width,
+            source_data.height,
+            source_left,
+            source_top,
+            source_width,
+            source_height,
+        );
+        rec.set_texture(
+            destination_texture,
+            crate::out::drawlist::TextureData {
+                width: destination_data.width,
+                height: destination_data.height,
+                rgba: Arc::from(rgba),
+                label: destination_data.label,
+            },
+        );
+        true
+    }
+
     pub fn set_sprite(&self, vm: &mut AnmVm, sprite_index: i32) -> i32 {
         let Some(loaded_id) = vm.anm_file else {
             return -1;
@@ -4919,6 +4999,48 @@ mod tests {
         ));
         assert!(anm.surfaces[8].is_none());
         assert!(anm.secondary_surfaces[8].is_none());
+    }
+
+    #[test]
+    fn copy_texture_rect_copies_between_loaded_anm_texture_entries() {
+        let mut rec = Recorder::new();
+        let dest = rec.add_texture(4, 4, Arc::from(vec![0u8; 4 * 4 * 4]), Some("dst".into()));
+        let source_pixels: Vec<u8> = (0..2usize * 2 * 4)
+            .map(|i| (i * 7 + 1) as u8)
+            .collect();
+        let src = rec.add_texture(2, 2, Arc::from(source_pixels.clone()), Some("src".into()));
+        let mut anm = AnmManager::new();
+        anm.loadeds.push(AnmLoaded {
+            file_index: 5,
+            path: "dst.anm".into(),
+            chunks: Vec::new(),
+            sprites: Vec::new(),
+            scripts: Vec::new(),
+            textures: vec![dest],
+        });
+        anm.loadeds.push(AnmLoaded {
+            file_index: 6,
+            path: "src.anm".into(),
+            chunks: Vec::new(),
+            sprites: Vec::new(),
+            scripts: Vec::new(),
+            textures: vec![src],
+        });
+        assert!(anm.copy_texture_rect(
+            &mut rec, 5, 0, 6, 0, 1, 1, 3, 3, 0, 0, 2, 2
+        ));
+        let data = &rec.textures[dest.index()];
+        for y in 0..2usize {
+            for x in 0..2usize {
+                let d = ((y + 1) * 4 + (x + 1)) * 4;
+                let s = (y * 2 + x) * 4;
+                assert_eq!(&data.rgba[d..d + 4], &source_pixels[s..s + 4]);
+            }
+        }
+        assert_eq!(&data.rgba[0..4], &[0, 0, 0, 0]);
+        assert!(!anm.copy_texture_rect(
+            &mut rec, 5, 0, 99, 0, 0, 0, 1, 1, 0, 0, 1, 1
+        ));
     }
     #[test]
     fn anm_rectangle_helpers_emit_untextured_colored_quads() {

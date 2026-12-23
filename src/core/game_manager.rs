@@ -7,6 +7,7 @@
 //! the per-stage descriptor table from `g_ScriptViewerRouteDescriptor` while
 //! routing engine effects through [`GameManagerHost`].
 
+use crate::core::config::Config;
 use crate::core::game_state::GameScoreState;
 use crate::core::timer::Timer;
 
@@ -160,6 +161,9 @@ pub trait GameManagerHost {
 pub struct GameManager {
     pub unknown000: u32,
     pub stage_resource_index: i32,
+    /// `GameManager::configuration` (0x34-byte copy of the supervisor
+    /// configuration; restored from a replay's runtimeSnapshot in playback).
+    pub configuration: Config,
     pub stage_timer: Timer,
     pub flags: u32,
     pub initialization_mode: i32,
@@ -179,6 +183,7 @@ impl GameManager {
         Self {
             unknown000: 0,
             stage_resource_index: stage.resource_index,
+            configuration: Config::default(),
             stage_timer: Timer::new(),
             flags: 0,
             initialization_mode,

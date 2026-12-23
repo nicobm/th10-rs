@@ -3,6 +3,7 @@
 //! [`crate::formats::replay`].
 
 use crate::core::anm::AnmManager;
+use crate::core::config::Config;
 use crate::core::game_state::GameScoreState;
 use crate::core::player::{Player, PositionPair};
 use crate::core::rng::Rng;
@@ -59,6 +60,21 @@ impl ReplayRuntime {
         let mut runtime = Self::new_load(raw)?;
         runtime.mode = ReplayMode::Playback;
         Ok(runtime)
+    }
+
+    /// `ReplayManager::Initialize` record branch: copy the GameManager
+    /// configuration snapshot into `ReplayDataHeader.runtimeSnapshot`.
+    pub fn record_configuration(&mut self, configuration: &Config) {
+        if self.mode != ReplayMode::Record {
+            return;
+        }
+        self.replay.data.runtime_snapshot = configuration.to_bytes();
+    }
+
+    /// `ReplayManager::Initialize` playback branch: restore the raw 0x34-byte
+    /// `runtimeSnapshot` into `g_GameManager->configuration`.
+    pub fn restore_configuration(&self) -> Config {
+        Config::from_bytes_raw(&self.replay.data.runtime_snapshot).unwrap_or_default()
     }
 
     /// `ReplayManager::BeginStage` record branch: start a fresh stage frame
@@ -385,6 +401,28 @@ impl ReplayRuntime {
 mod tests {
     use super::*;
     use crate::formats::replay::Replay as WireReplay;
+
+    #[test]
+    fn record_and_playback_roundtrip_runtime_configuration_snapshot() {
+        let mut config = Config::default();
+        config.bgm_volume = 42;
+        config.sfx_volume = 24;
+        config.frameskip = 2;
+        config.options = 0x1234_5678;
+        let mut replay = ReplayRuntime::new_record("config", 1, 2, 3);
+        replay.record_configuration(&config);
+        let raw = replay.save().expect("save replay");
+        let playback = ReplayRuntime::new_playback(&raw).expect("parse playback");
+        assert_eq!(playback.restore_configuration(), config);
+
+        // Raw snapshot restore keeps invalid cfg ranges instead of applying
+        // th10.cfg load validation.
+        let mut raw_config = config.to_bytes();
+        raw_config[0x1a] = 9;
+        let mut raw_replay = ReplayRuntime::new_record("raw", 0, 0, 0);
+        raw_replay.replay.data.runtime_snapshot = raw_config;
+        assert_eq!(raw_replay.restore_configuration().color_mode, 9);
+    }
 
     #[test]
     fn record_roundtrip_preserves_header_and_frames() {

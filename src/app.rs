@@ -1207,6 +1207,12 @@ impl Running {
         self.audio
             .queue_preload_bgm(descriptor.music_paths[1], 1);
         let mut manager = GameManager::new(i32::from(replay_playback), stage_index);
+        manager.configuration = self.cfg.clone();
+        if replay_playback {
+            if let Some(replay) = self.replay.as_ref() {
+                manager.configuration = replay.restore_configuration();
+            }
+        }
         manager.finish_initialize(true);
         if let Some(replay) = self.replay.as_mut()
             && replay.mode == ReplayMode::Record
@@ -1520,6 +1526,7 @@ impl Running {
                 ascii_loaded,
                 hint,
                 source,
+                cfg,
                 replay,
                 fps_counter,
                 invuln,
@@ -2277,12 +2284,14 @@ impl Running {
                         frontend.selected_stage_mirror = stage;
                         frontend.game_state.begin_new_game_session(stats, 0);
                         if replay.as_ref().is_some_and(|r| r.mode == ReplayMode::Record) {
-                            *replay = Some(ReplayRuntime::new_record(
+                            let mut runtime = ReplayRuntime::new_record(
                                 "",
                                 frontend.game_state.character,
                                 frontend.game_state.shot_type,
                                 frontend.game_state.difficulty,
-                            ));
+                            );
+                            runtime.record_configuration(cfg);
+                            *replay = Some(runtime);
                         }
                         start_stage_request = Some(stage);
                     }
@@ -2300,12 +2309,14 @@ impl Running {
                         }
                         frontend.game_state.begin_new_game_session(stats, 0);
                         if replay.as_ref().is_some_and(|r| r.mode == ReplayMode::Record) {
-                            *replay = Some(ReplayRuntime::new_record(
+                            let mut runtime = ReplayRuntime::new_record(
                                 "",
                                 frontend.game_state.character,
                                 frontend.game_state.shot_type,
                                 frontend.game_state.difficulty,
-                            ));
+                            );
+                            runtime.record_configuration(cfg);
+                            *replay = Some(runtime);
                         }
                         start_stage_request = Some(stage);
                     }
@@ -2367,12 +2378,14 @@ impl Running {
                     if mode == 3 {
                         *quit = true;
                     } else if mode == 7 {
-                        *replay = Some(ReplayRuntime::new_record(
+                        let mut runtime = ReplayRuntime::new_record(
                             "",
                             frontend.game_state.character,
                             frontend.game_state.shot_type,
                             frontend.game_state.difficulty,
-                        ));
+                        );
+                        runtime.record_configuration(cfg);
+                        *replay = Some(runtime);
                         frontend.game_state.begin_new_game_session(stats, 0);
                         let selected = frontend.selected_stage.max(1);
                         start_stage_request = Some(selected);

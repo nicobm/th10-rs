@@ -1,5 +1,5 @@
 cxx_module	rust_targets	status	notes
-AnmManager	src/core/anm.rs;src/formats/anm.rs;src/render/gfx.rs	verified	ANM VM executor, script opcodes, sprite/texture loading, draw modes including exact 6/7 stage-fog photo blend and mode 8 D3D9 linear vertex fog, 32-slot surface preload/load/release/capture/restore routes, UV sampling
+AnmManager	src/core/anm.rs;src/formats/anm.rs;src/render/gfx.rs	verified	ANM VM executor, script opcodes, sprite/texture loading, draw modes including exact 6/7 stage-fog photo blend and mode 8 D3D9 linear vertex fog, 32-slot surface preload/load/release/capture/restore routes, texture rectangle copy, UV sampling
 FrontEnd	src/core/frontend.rs;src/core/result.rs;src/core/ui_interrupts.rs	verified	Front-end menus, replay/score/practice/music screens, result and pause flows
 Enemy	src/core/enemy.rs	verified	Enemy manager, ECL dispatcher 0x100-0x1B4, motion, callbacks, drops
 Player	src/core/player.rs	verified	Movement, options, shots, collision, damage, death/respawn, auxiliary gauge
@@ -15,7 +15,7 @@ StageScript	src/core/stage.rs;src/formats/std.rs;src/app.rs	verified	Stage scrip
 ItemManager	src/core/item.rs	verified	Item spawn, gravity, attraction, pickup, power conversion and draw
 GameManager	src/core/game_manager.rs;src/core/game_state.rs	verified	Stage timer/flags and new-session score/rank reset
 ZWave	src/audio/zwave.rs	verified	Pure-Rust wave-file memory/file read/reopen/reset, sound construction/fill/restore/play/volume/stop/pause/unpause/reset, streaming buffer notifications, CSoundManager factories and primary format state with safe DirectSound buffer model and tests
-Replay	src/core/replay_runtime.rs;src/formats/replay.rs	verified	Replay recording, playback, stage snapshots and .rpy serialization
+Replay	src/core/replay_runtime.rs;src/formats/replay.rs	verified	Replay recording, playback, stage snapshots, runtime configuration snapshot/restore and .rpy serialization
 Ending	src/core/ending.rs	verified	Ending script VM, text rows and animation banks
 ScriptViewer	src/core/script_viewer.rs;src/core/popup.rs;src/app.rs;src/core/bomb.rs	verified	Debug script viewer state machine, cursors, manager lifecycle, debug enemy spawn/resume, ASCII rows/overlay VM; popup owner Initialize/GameCreateOwner42B660 with priority 15/35 tasks and digit VM; game loop wiring, popups and bomb views
 Stage	src/core/stage.rs;src/formats/std.rs;src/app.rs	verified	Stage data/camera lifecycle, cleanup/ANM slot release, prepare-animation slot/script assignment, menu transition request, early/late fog clear/tint/mix/transition state and app transition drain with tests

@@ -78,7 +78,7 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 
 | C++ module | Rust target(s) | Status | Functions | Bytes | Notes |
 | :--- | :--- | :--- | ---: | ---: | :--- |
-| `AnmManager` | `src/core/anm.rs`<br>`src/formats/anm.rs`<br>`src/render/gfx.rs` | verified | 136 | 43,334 | ANM VM executor, script opcodes, sprite/texture loading, draw modes including exact 6/7 stage-fog photo blend and mode 8 D3D9 linear vertex fog, 32-slot surface preload/load/release/capture/restore routes, UV sampling |
+| `AnmManager` | `src/core/anm.rs`<br>`src/formats/anm.rs`<br>`src/render/gfx.rs` | verified | 136 | 43,334 | ANM VM executor, script opcodes, sprite/texture loading, draw modes including exact 6/7 stage-fog photo blend and mode 8 D3D9 linear vertex fog, 32-slot surface preload/load/release/capture/restore routes, texture rectangle copy, UV sampling |
 | `FrontEnd` | `src/core/frontend.rs`<br>`src/core/result.rs`<br>`src/core/ui_interrupts.rs` | verified | 66 | 43,077 | Front-end menus, replay/score/practice/music screens, result and pause flows |
 | `Enemy` | `src/core/enemy.rs` | verified | 69 | 31,350 | Enemy manager, ECL dispatcher 0x100-0x1B4, motion, callbacks, drops |
 | `Player` | `src/core/player.rs` | verified | 26 | 16,479 | Movement, options, shots, collision, damage, death/respawn, auxiliary gauge |
@@ -94,7 +94,7 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 | `ItemManager` | `src/core/item.rs` | verified | 15 | 4,443 | Item spawn, gravity, attraction, pickup, power conversion and draw |
 | `GameManager` | `src/core/game_manager.rs`<br>`src/core/game_state.rs` | verified | 12 | 4,358 | Stage timer/flags and new-session score/rank reset |
 | `ZWave` | `src/audio/zwave.rs` | verified | 20 | 4,186 | Pure-Rust wave-file memory/file read/reopen/reset, sound construction/fill/restore/play/volume/stop/pause/unpause/reset, streaming buffer notifications, CSoundManager factories and primary format state with safe DirectSound buffer model and tests |
-| `Replay` | `src/core/replay_runtime.rs`<br>`src/formats/replay.rs` | verified | 10 | 4,012 | Replay recording, playback, stage snapshots and .rpy serialization |
+| `Replay` | `src/core/replay_runtime.rs`<br>`src/formats/replay.rs` | verified | 10 | 4,012 | Replay recording, playback, stage snapshots, runtime configuration snapshot/restore and .rpy serialization |
 | `Ending` | `src/core/ending.rs` | verified | 10 | 3,889 | Ending script VM, text rows and animation banks |
 | `ScriptViewer` | `src/core/script_viewer.rs`<br>`src/core/popup.rs`<br>`src/app.rs`<br>`src/core/bomb.rs` | verified | 13 | 3,847 | Debug script viewer state machine, cursors, manager lifecycle, debug enemy spawn/resume, ASCII rows/overlay VM; popup owner Initialize/GameCreateOwner42B660 with priority 15/35 tasks and digit VM; game loop wiring, popups and bomb views |
 | `Stage` | `src/core/stage.rs`<br>`src/formats/std.rs`<br>`src/app.rs` | verified | 8 | 3,841 | Stage data/camera lifecycle, cleanup/ANM slot release, prepare-animation slot/script assignment, menu transition request, early/late fog clear/tint/mix/transition state and app transition drain with tests |
