@@ -64,7 +64,10 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
    the exact published-stage-fog photo blend (`g_AnmPhotoBlend` aliases the
    published camera's `StageFogView`, and the stage publishes its camera
    position/fog into the ANM background camera globals whenever the camera is
-   updated or installed); the stage drawing sets a
+   updated or installed); render mode 8 (`Draw3D`) emits per-vertex D3D9
+   linear vertex-fog factors from eye-space depth and the renderer mixes RGB
+   toward the fog colour after texture modulation while preserving alpha; the
+   stage drawing sets a
    `Scissor(PLAYFIELD)` draw command so the Vulkan renderer clips projected
    stage quads to the 384×448 playfield. Draw-chain callbacks mirror
    `AnmDrawCallbacks.cpp`: layer 14 clears screen shake and layers 15/16/19

@@ -16,19 +16,35 @@ struct VsOut {
     @builtin(position) pos: vec4f,
     @location(0) uv: vec2f,
     @location(1) color: vec4f,
+    @location(2) fog_color: vec4f,
+    @location(3) fog_factor: f32,
 }
-@vertex fn vs(@location(0) pos: vec4f, @location(1) uv: vec2f, @location(2) col: vec4f) -> VsOut {
+@vertex fn vs(
+    @location(0) pos: vec4f,
+    @location(1) uv: vec2f,
+    @location(2) col: vec4f,
+    @location(3) fog_col: vec4f,
+    @location(4) fog_factor: f32,
+) -> VsOut {
     var o: VsOut;
     o.pos = pos;
     o.uv = uv;
     // Vertex bytes are BGRA; swap to shader RGBA.
     o.color = vec4f(col.b, col.g, col.r, col.a);
+    o.fog_color = vec4f(fog_col.b, fog_col.g, fog_col.r, 1.0);
+    o.fog_factor = fog_factor;
     return o;
 }
 @group(0) @binding(0) var t: texture_2d<f32>;
 @group(0) @binding(1) var s: sampler;
 @fragment fn fs(i: VsOut) -> @location(0) vec4f {
-    let c = textureSample(t, s, i.uv) * i.color;
+    let sampled = textureSample(t, s, i.uv) * i.color;
+    // D3D9 linear vertex fog blends RGB toward D3DRS_FOGCOLOR; alpha is
+    // preserved from the textured vertex color.
+    let c = vec4f(
+        mix(i.fog_color.rgb, sampled.rgb, clamp(i.fog_factor, 0.0, 1.0)),
+        sampled.a,
+    );
     if c.a < 0.0039 { discard; }
     return c;
 }
@@ -339,7 +355,9 @@ impl Gfx {
                         attributes: &wgpu::vertex_attr_array![
                             0 => Float32x4,
                             1 => Float32x2,
-                            2 => Unorm8x4
+                            2 => Unorm8x4,
+                            3 => Unorm8x4,
+                            4 => Float32
                         ],
                     })],
                 },

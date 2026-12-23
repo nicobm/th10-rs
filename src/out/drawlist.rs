@@ -14,6 +14,10 @@ pub struct Vertex {
     pub uv: [f32; 2],
     /// BGRA bytes, matching D3DCOLOR.
     pub color: [u8; 4],
+    /// D3D9 `D3DRS_FOGCOLOR` BGRA bytes.
+    pub fog_color: [u8; 4],
+    /// D3D9 linear vertex-fog factor: 1 = no fog, 0 = full fog.
+    pub fog_factor: f32,
 }
 
 impl Vertex {
@@ -24,7 +28,15 @@ impl Vertex {
             pos: [x / (SCREEN_W * 0.5) - 1.0, 1.0 - y / (SCREEN_H * 0.5), z, 1.0],
             uv: [u, v],
             color,
+            fog_color: [0; 4],
+            fog_factor: 1.0,
         }
+    }
+
+    pub fn with_fog(mut self, fog_color: [u8; 4], fog_factor: f32) -> Self {
+        self.fog_color = fog_color;
+        self.fog_factor = fog_factor;
+        self
     }
 }
 

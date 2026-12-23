@@ -474,6 +474,15 @@ fn fade_channel_float_target(channel: u8, target: f32, distance: f32) -> u8 {
     channel.wrapping_sub(fmath::ftol((f32::from(channel) - target) * distance) as u8)
 }
 
+/// D3D9 `D3DFOG_LINEAR` vertex fog factor for an eye-space depth: 1 near,
+/// 0 far, clamped to [0, 1].
+fn linear_fog_factor(depth: f32, start: f32, end: f32) -> f32 {
+    if end == start {
+        return if depth >= end { 0.0 } else { 1.0 };
+    }
+    ((end - depth) / (end - start)).clamp(0.0, 1.0)
+}
+
 #[derive(Clone, Debug)]
 pub struct AnmVm {
     pub id: u32,
@@ -3130,12 +3139,14 @@ impl AnmManager {
     }
 
     fn draw_inner(&self, vm: &AnmVm, quad: [Float3; 4], rec: &mut Recorder, round: bool) {
-        self.draw_inner_with_colors(vm, quad, rec, round, None);
+        self.draw_inner_with_colors(vm, quad, rec, round, None, None);
     }
 
     /// `AnmRenderManagerView::DrawInner` (0x442670): the optional colours
     /// stand in for the `flags & 2` branch of render modes 6 and 7, which
     /// precompute per-vertex vertex colours and ask DrawInner to preserve them.
+    /// Optional per-vertex fog factors implement the D3D9 linear vertex fog
+    /// enabled for render mode 8 by `StageDrawInstances`.
     fn draw_inner_with_colors(
         &self,
         vm: &AnmVm,
@@ -3143,6 +3154,7 @@ impl AnmManager {
         rec: &mut Recorder,
         round: bool,
         colors: Option<[Color; 4]>,
+        fog_factors: Option<[f32; 4]>,
     ) {
         let Some(sprite) = vm.loaded_sprite else {
             return;
@@ -3198,6 +3210,8 @@ impl AnmManager {
             [sprite.u_end + vm.uv_scroll_x, sprite.v_end + vm.uv_scroll_y],
         ];
         let colors = colors.unwrap_or_else(|| [self.resolve_color(vm); 4]);
+        let fog_color = self.photo_blend.far_color.to_bgra_bytes();
+        let fog_factors = fog_factors.unwrap_or([1.0; 4]);
         let mut vertices = [Vertex::screen(0.0, 0.0, 0.0, 0.0, 0.0, [0; 4]); 4];
         for i in 0..4 {
             vertices[i] = Vertex::screen(
@@ -3207,7 +3221,8 @@ impl AnmManager {
                 uvs[i][0],
                 uvs[i][1],
                 colors[i].to_bgra_bytes(),
-            );
+            )
+            .with_fog(fog_color, fog_factors[i]);
         }
         let blend = if vm.blend_mode() == 0 {
             Blend::Alpha
@@ -3346,7 +3361,7 @@ impl AnmManager {
                 a: fmath::ftol((1.0 - distance) * f32::from(color.a)) as u8,
             };
         }
-        self.draw_inner_with_colors(vm, quad, rec, false, Some([color; 4]));
+        self.draw_inner_with_colors(vm, quad, rec, false, Some([color; 4]), None);
     }
 
     fn project_3d_quad(
@@ -3451,7 +3466,7 @@ impl AnmManager {
                 }
             }
         }
-        self.draw_inner_with_colors(vm, quad, rec, false, Some(colors));
+        self.draw_inner_with_colors(vm, quad, rec, false, Some(colors), None);
     }
 
     /// Render mode 8 (`Draw3D`): project the fixed -128..+128 quad through
@@ -3491,10 +3506,24 @@ impl AnmManager {
             Float3::new(128.0, 128.0, 0.0),
         ];
         let mut quad = [Float3::ZERO; 4];
+        let mut fog_factors = [1.0f32; 4];
+        if self.fog_enabled {
+            let start = self.photo_blend.near_distance;
+            let end = self.photo_blend.far_distance;
+            let view = &camera.view_matrix.values;
+            for i in 0..4 {
+                let transformed = world.transform_point(local[i]);
+                let depth = transformed.x * view[2]
+                    + transformed.y * view[6]
+                    + transformed.z * view[10]
+                    + view[14];
+                fog_factors[i] = linear_fog_factor(depth, start, end);
+            }
+        }
         for i in 0..4 {
             quad[i] = camera.project(local[i], &world);
         }
-        self.draw_inner(vm, quad, rec, false);
+        self.draw_inner_with_colors(vm, quad, rec, false, None, Some(fog_factors));
     }
 
     fn draw_no_rotation(&self, vm: &AnmVm, rec: &mut Recorder, round: bool) {
@@ -3989,6 +4018,55 @@ mod tests {
         assert_eq!(vertices[1].color, expected);
         assert_eq!(vertices[3].color, expected);
         assert_ne!(vertices[1].color, source.to_bgra_bytes());
+    }
+
+    #[test]
+    fn render_mode_8_applies_per_vertex_linear_fog_when_enabled() {
+        use crate::core::stage::{StageCamera, StageFog};
+        use crate::core::types::{Float3, Matrix};
+
+        let mut camera = StageCamera::default();
+        camera.position = Float3::new(0.0, 0.0, -1000.0);
+        camera.direction = Float3::new(0.0, 0.0, 1.0);
+        camera.up = Float3::new(0.0, 1.0, 0.0);
+        camera.fog = StageFog::new(900.0, 1200.0, 10.0, 20.0, 30.0, 255.0);
+        camera.configure();
+        let mut mgr = AnmManager::new();
+        mgr.install_stage_camera(camera);
+        mgr.fog_enabled = true;
+
+        let angle = 0.4f32;
+        let mut vm = photo_test_vm(8);
+        vm.set_flag(F_UPDATE_ROTATION, false);
+        vm.set_flag(F_UPDATE_SCALE, false);
+        vm.matrix_27c = Matrix::rotation_x(angle);
+        vm.primary_color = Color::new(40, 50, 60, 200);
+        let mut rec = Recorder::new();
+        mgr.draw_vm(&mut vm, &mut rec);
+        assert_eq!(rec.cmds.len(), 1);
+        let crate::out::drawlist::DrawCmd::Quad { vertices, .. } = &rec.cmds[0] else {
+            unreachable!("expected quad");
+        };
+        let local_y = [-128.0f32, -128.0, 128.0, 128.0];
+        let sin = fmath::sin_f(angle);
+        for i in 0..4 {
+            let depth = local_y[i] * sin + 1000.0;
+            let expected = ((1200.0 - depth) / (1200.0 - 900.0)).clamp(0.0, 1.0);
+            assert!((vertices[i].fog_factor - expected).abs() < 1e-6);
+            assert_eq!(vertices[i].fog_color, Color::new(30, 20, 10, 255).to_bgra_bytes());
+        }
+        assert_ne!(vertices[0].fog_factor, vertices[2].fog_factor);
+
+        // Without the supervisor fog state, mode 8 vertices stay unfogged.
+        mgr.fog_enabled = false;
+        let mut rec = Recorder::new();
+        mgr.draw_vm(&mut vm, &mut rec);
+        let crate::out::drawlist::DrawCmd::Quad { vertices, .. } = &rec.cmds[0] else {
+            unreachable!("expected quad");
+        };
+        for vertex in vertices {
+            assert_eq!(vertex.fog_factor, 1.0);
+        }
     }
 
     #[test]
