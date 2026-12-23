@@ -238,7 +238,10 @@ texture table entries and caches linear and point-filter bind groups.
   `score`/`unknown1b4` summaries so stage availability, next-stage scores and
   save-slot rows render without reloading files. Host callbacks abstract replay
   directory IO, stamping/saving the active replay and mode-12 launch, wired
-  through the app's live `ReplayRuntime` playback path.
+  through the app's live `ReplayRuntime` playback path. Front-end text VM
+  draws (`DrawTextLeft`/`DrawTextCentered`) rasterize through the startup
+  `TextHelper` into the VM's shared ANM texture rectangle via
+  `RecorderTextureUpload`, setting the visible bit like `DrawText*`.
 - `ResultMenu` owns the calc-priority-9 pause/result controller and is wired
   into the live game loop through `ResultAppHost`: it updates before gameplay,
   freezes world updates while state != 0, creates pause/result VMs on the

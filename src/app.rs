@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::audio::audio::Audio;
-use crate::core::anm::{AnmManager, F_DRAW_ENABLED, LoadedId};
+use crate::core::anm::{AnmManager, F_DRAW_ENABLED, F_VISIBLE, LoadedId};
 use crate::core::ascii::AsciiManager;
 use crate::core::bomb::BombController;
 use crate::core::bullet::{BulletEvent, BulletManager};
@@ -59,6 +59,7 @@ use crate::out::drawlist::{Recorder, Renderer};
 use crate::pacer::{Pacer, Tick};
 use crate::platform::Keyboard;
 use crate::render::gfx::Gfx;
+use crate::render::text::{RecorderTextureUpload, TextHelper, TextRect};
 use crate::settings::Settings;
 use crate::sources::Source;
 use winit::application::ApplicationHandler;
@@ -92,6 +93,7 @@ struct Running {
     audio: Audio,
     anm: AnmManager,
     recorder: Recorder,
+    text_helper: TextHelper,
     frame: u64,
     input_script: Option<(Vec<u16>, usize)>,
     script_keys: Vec<(u32, u32, u16)>,
@@ -285,6 +287,8 @@ impl GameManagerHost for GameRuntimeHost<'_> {
 /// manager and audio mixer.
 struct RuntimeHost<'a> {
     anm: &'a mut AnmManager,
+    recorder: &'a mut Recorder,
+    text_helper: &'a mut TextHelper,
     audio: &'a mut Audio,
     source: &'a Source,
     replay: &'a mut Option<ReplayRuntime>,
@@ -296,6 +300,82 @@ struct RuntimeHost<'a> {
     supervisor_flags: u32,
     score_entry_startup_suffix: i8,
     score_entry_slowdown_rate: f32,
+}
+
+/// `AnmRenderManagerView::DrawTextLeft/Right/Centered` + `DrawTextInner`:
+/// rasterize one text VM line through `TextHelperView::RenderTextToTexture`
+/// into the VM sprite's shared ANM texture rectangle, then keep the VM visible
+/// (the normal VM draw path emits the updated textured sprite).
+fn render_vm_text_texture(
+    anm: &mut AnmManager,
+    recorder: &mut Recorder,
+    helper: &mut TextHelper,
+    vm_id: u32,
+    color: u32,
+    text: &str,
+    align: u8,
+) -> bool {
+    let Some(slot) = anm.find_vm_slot(vm_id) else {
+        return false;
+    };
+    let Some(sprite) = anm.vms[slot].vm.loaded_sprite else {
+        return false;
+    };
+    let glyph_width_raw = i32::from(anm.vms[slot].vm.glyph_width);
+    let alternate = (anm.vms[slot].vm.text_flags >> 1) & 1 != 0;
+    let glyph_width = if glyph_width_raw <= 0 {
+        17
+    } else {
+        glyph_width_raw
+    };
+    let skip_render = glyph_width_raw > 0 && glyph_width_raw <= 8;
+    if !skip_render {
+        let rectangle = TextRect::new(
+            sprite.source_x as i32,
+            sprite.source_y as i32,
+            sprite.source_right as i32,
+            sprite.source_bottom as i32,
+        );
+        let bytes_len = crate::formats::sjis::encode(text).len() as i32;
+        let sprite_width = sprite.width as i32;
+        let x = match align {
+            1 => 0,
+            2 => sprite_width - bytes_len * (glyph_width - 1) / 2,
+            _ => sprite_width / 2 - bytes_len * (glyph_width - 1) / 4,
+        };
+        let mut target = RecorderTextureUpload {
+            recorder,
+            texture: sprite.texture,
+        };
+        let rendered = if alternate {
+            helper.render_text_to_texture_alternate(
+                rectangle,
+                x,
+                glyph_width,
+                color,
+                text,
+                &mut target,
+            )
+        } else {
+            helper.render_text_to_texture(
+                rectangle,
+                x,
+                glyph_width,
+                color,
+                text,
+                &mut target,
+            )
+        };
+        if !rendered {
+            return anm.set_vm_text_by_id(vm_id, color, text, align);
+        }
+    }
+    if let Some(slot) = anm.find_vm_slot(vm_id) {
+        let vm = &mut anm.vms[slot].vm;
+        vm.drawn_text = None;
+        vm.flags |= F_VISIBLE;
+    }
+    true
 }
 
 impl FrontEndHost for RuntimeHost<'_> {
@@ -498,11 +578,27 @@ impl FrontEndHost for RuntimeHost<'_> {
     }
 
     fn draw_text_left(&mut self, vm_id: u32, color: u32, text: &str) {
-        self.anm.draw_text_left_vm(vm_id, color, text);
+        render_vm_text_texture(
+            self.anm,
+            self.recorder,
+            self.text_helper,
+            vm_id,
+            color,
+            text,
+            1,
+        );
     }
 
     fn draw_text_centered(&mut self, vm_id: u32, color: u32, text: &str) {
-        self.anm.draw_text_centered_vm(vm_id, color, text);
+        render_vm_text_texture(
+            self.anm,
+            self.recorder,
+            self.text_helper,
+            vm_id,
+            color,
+            text,
+            0,
+        );
     }
 
     fn set_vm_draw_flag2(&mut self, vm_id: u32, enabled: bool) {
@@ -857,6 +953,7 @@ impl Running {
         let mut anm = AnmManager::new();
         anm.rng = rng;
         anm.alternate_rng = alternate_rng;
+        let text_helper = TextHelper::create_text_buffer(&mut Rng::seeded(seed));
         let mut recorder = Recorder::new();
         let mut title_loaded = None;
         let mut title_v_loaded = None;
@@ -956,6 +1053,7 @@ impl Running {
             audio,
             anm,
             recorder,
+            text_helper,
             frame: 0,
             input_script,
             script_keys,
@@ -2338,6 +2436,8 @@ impl Running {
                     ascii_loaded,
                     text_loaded,
                     replay,
+                    recorder,
+                    text_helper,
                     new_pad_buttons,
                     game_requested,
                     quit,
@@ -2360,6 +2460,8 @@ impl Running {
                 let score_entry_slowdown_rate = fps_counter.slowdown_rate();
                 let mut host = RuntimeHost {
                     anm,
+                    recorder,
+                    text_helper,
                     audio,
                     source,
                     replay,

@@ -110,13 +110,13 @@ cargo llvm-cov --all-targets --summary-only
 
 | Metric | Covered | Required | Coverage |
 | :--- | ---: | ---: | ---: |
-| Golden format / pipeline checks | 37 | 37 | 100.00% |
+| Golden format / pipeline checks | 38 | 38 | 100.00% |
 | Headless scenarios | 31 | 31 | 100.00% |
 | Live-asset scenarios | 14 | 14 | 100.00% |
 | All required scenarios | 45 | 45 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 313.
+Detected Rust `#[test]` functions: 314.
 
 ### Engineering guardrails
 
@@ -162,6 +162,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | ANM capture to surface | rendering | `test:src/core/anm.rs::capture_to_surface_captures_backbuffer_rect_and_mirrors_backup` | covered | Frame rectangle capture into fresh primary surface plus offscreen backup copy |
 | ANM texture rectangle copy | rendering | `test:src/core/anm.rs::copy_texture_rect_copies_between_loaded_anm_texture_entries` | covered | Rectangle copy between loaded ANM texture entries with missing-entry guard |
 | Replay runtime configuration snapshot | replay | `test:src/core/replay_runtime.rs::record_and_playback_roundtrip_runtime_configuration_snapshot` | covered | GameManager 0x34-byte configuration snapshot round-trip and raw playback decode |
+| Text bitmap upload into ANM texture | ui | `test:src/render/text.rs::recorder_texture_upload_scales_4444_source_pixels_into_destination_rect` | covered | 4444 text pixel conversion and linear resample into destination sprite rectangle |
 | ECL VM arithmetic and termination | ecl | `test:src/core/ecl.rs::arithmetic_and_terminate` | covered | Tagged stack arithmetic and terminate opcode |
 | Stage script camera fog and clear | stage | `test:src/core/stage.rs::stage_script_sets_camera_direction_fov_fog_and_clear_color` | covered | Stage opcodes updating camera/fog/clear color |
 | Stage early/late draw transition state | stage | `test:src/core/stage.rs::draw_early_late_transition_tint_clear_and_mix_state` | covered | Fog clear, tint/mix state, transition spawn and countdown |

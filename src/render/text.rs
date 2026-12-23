@@ -11,9 +11,11 @@
 //! by the pure-Rust `ab_glyph` CJK font service; rasterized overlays are
 //! emitted through `DrawCmd::Text`.
 
+use std::sync::Arc;
 use std::sync::OnceLock;
 
 use crate::core::rng::Rng;
+use crate::out::drawlist::{Recorder, TexId, TextureData};
 
 const FONT_PATHS: &[&str] = &[
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
@@ -564,6 +566,127 @@ pub trait TextTextureUpload {
         filter: u32,
         color_key: u32,
     );
+}
+
+/// `D3DXLoadSurfaceFromMemory` sink writing into one `Recorder` texture.
+pub struct RecorderTextureUpload<'a> {
+    pub recorder: &'a mut Recorder,
+    pub texture: TexId,
+}
+
+fn sample_text_pixel(
+    pixels: &[u8],
+    pitch: usize,
+    format: u32,
+    x: i32,
+    y: i32,
+) -> Option<[u8; 4]> {
+    if x < 0 || y < 0 {
+        return None;
+    }
+    match format {
+        TEXT_FORMAT_A4R4G4B4 => {
+            let index = y as usize * pitch + x as usize * 2;
+            let src = pixels.get(index..index + 2)?;
+            let pixel = u16::from_le_bytes([src[0], src[1]]);
+            let a = ((pixel >> 12) & 0xf) as u8 * 17;
+            let r = ((pixel >> 8) & 0xf) as u8 * 17;
+            let g = ((pixel >> 4) & 0xf) as u8 * 17;
+            let b = (pixel & 0xf) as u8 * 17;
+            Some([r, g, b, a])
+        }
+        TEXT_FORMAT_A8R8G8B8 => {
+            let index = y as usize * pitch + x as usize * 4;
+            let src = pixels.get(index..index + 4)?;
+            Some([src[2], src[1], src[0], src[3]])
+        }
+        _ => None,
+    }
+}
+
+impl TextTextureUpload for RecorderTextureUpload<'_> {
+    fn upload_text_surface(
+        &mut self,
+        destination: TextRect,
+        pixels: &[u8],
+        format: u32,
+        pitch: i32,
+        source: TextRect,
+        _filter: u32,
+        _color_key: u32,
+    ) {
+        let dst_w = destination.right - destination.left;
+        let dst_h = destination.bottom - destination.top;
+        let src_w = source.right - source.left;
+        let src_h = source.bottom - source.top;
+        if dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0 || pitch <= 0 {
+            return;
+        }
+        let Some(texture) = self.recorder.textures.get(self.texture.index()).cloned() else {
+            return;
+        };
+        let mut rgba = texture.rgba.to_vec();
+        let pitch = pitch as usize;
+        for dy in 0..dst_h {
+            let ty = destination.top + dy;
+            if ty < 0 || ty as u32 >= texture.height {
+                continue;
+            }
+            // D3DX linear sampling of texel centers from the source rectangle
+            // into the destination sprite rectangle.
+            let sy = (dy as f32 + 0.5) * src_h as f32 / dst_h as f32 - 0.5;
+            let y0 = sy.floor() as i32;
+            let wy = sy - sy.floor();
+            let clamp_y = |v: i32| {
+                v.clamp(source.top, source.top + src_h - 1)
+            };
+            let y0c = clamp_y(source.top + y0);
+            let y1c = clamp_y(source.top + y0 + 1);
+            for dx in 0..dst_w {
+                let tx = destination.left + dx;
+                if tx < 0 || tx as u32 >= texture.width {
+                    continue;
+                }
+                let sx = (dx as f32 + 0.5) * src_w as f32 / dst_w as f32 - 0.5;
+                let x0 = sx.floor() as i32;
+                let wx = sx - sx.floor();
+                let clamp_x = |v: i32| {
+                    v.clamp(source.left, source.left + src_w - 1)
+                };
+                let x0c = clamp_x(source.left + x0);
+                let x1c = clamp_x(source.left + x0 + 1);
+                let Some(c00) = sample_text_pixel(pixels, pitch, format, x0c, y0c) else {
+                    continue;
+                };
+                let Some(c10) = sample_text_pixel(pixels, pitch, format, x1c, y0c) else {
+                    continue;
+                };
+                let Some(c01) = sample_text_pixel(pixels, pitch, format, x0c, y1c) else {
+                    continue;
+                };
+                let Some(c11) = sample_text_pixel(pixels, pitch, format, x1c, y1c) else {
+                    continue;
+                };
+                let dst = (ty as usize * texture.width as usize + tx as usize) * 4;
+                for c in 0..4 {
+                    let top = f32::from(c00[c]) * (1.0 - wx) + f32::from(c10[c]) * wx;
+                    let bottom = f32::from(c01[c]) * (1.0 - wx) + f32::from(c11[c]) * wx;
+                    rgba[dst + c] = (top * (1.0 - wy) + bottom * wy)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        self.recorder.set_texture(
+            self.texture,
+            TextureData {
+                width: texture.width,
+                height: texture.height,
+                rgba: Arc::from(rgba),
+                label: texture.label,
+            },
+        );
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1166,6 +1289,33 @@ mod tests {
         assert!(helper.fonts.select_for_glyph_width(17).is_none());
         assert!(!helper.buffer.allocated);
         assert!(!helper.release_font_resources());
+    }
+
+    #[test]
+    fn recorder_texture_upload_scales_4444_source_pixels_into_destination_rect() {
+        let mut rec = Recorder::new();
+        let tex = rec.add_texture(4, 2, Arc::from(vec![0u8; 4 * 2 * 4]), Some("text".into()));
+        // Two 4444 pixels: alpha=F red=A green=B blue=C.
+        let pixels = [0xBC, 0xFA, 0xBC, 0xFA];
+        let mut upload = RecorderTextureUpload {
+            recorder: &mut rec,
+            texture: tex,
+        };
+        upload.upload_text_surface(
+            TextRect::new(1, 1, 3, 2),
+            &pixels,
+            TEXT_FORMAT_A4R4G4B4,
+            4,
+            TextRect::new(0, 0, 2, 1),
+            4,
+            0,
+        );
+        let data = &rec.textures[tex.index()];
+        for x in 1..3usize {
+            let o = (1 * 4 + x) * 4;
+            assert_eq!(&data.rgba[o..o + 4], &[170, 187, 204, 255]);
+        }
+        assert_eq!(&data.rgba[0..4], &[0, 0, 0, 0]);
     }
 
     #[test]
