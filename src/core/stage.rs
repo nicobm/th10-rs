@@ -740,6 +740,7 @@ impl Stage {
         }
         self.auxiliary_active = 0;
         self.published_camera = self.camera;
+        mgr.publish_stage_camera(&self.published_camera);
         self.frame = self.frame.wrapping_add(1);
         1
     }
@@ -814,7 +815,7 @@ impl Stage {
         rec: &mut Recorder,
     ) {
         self.published_camera.configure();
-        mgr.active_camera = Some(self.published_camera);
+        mgr.install_stage_camera(self.published_camera);
         mgr.current_camera_mode = 1;
         let mut visible = 0;
         let mut culled = 0;
@@ -927,7 +928,7 @@ impl Stage {
             self.camera.value_0ec = self.published_camera.value_0ec;
             self.published_camera = self.camera;
             self.published_camera.configure();
-            mgr.active_camera = Some(self.published_camera);
+            mgr.install_stage_camera(self.published_camera);
             rec.set_scissor(Some(Rect::PLAYFIELD));
             // The target clears the playfield to the fog RGB (or black while
             // the early transition frame is below 34).
@@ -995,7 +996,7 @@ impl Stage {
             self.camera.value_0ec = self.published_camera.value_0ec;
             self.published_camera = self.camera;
             self.published_camera.configure();
-            mgr.active_camera = Some(self.published_camera);
+            mgr.install_stage_camera(self.published_camera);
             mgr.fog_enabled = true;
             mgr.draw_layer(17, rec);
             mgr.fog_enabled = false;
@@ -1315,12 +1316,19 @@ mod tests {
         vm.sprite_width = 64.0;
         vm.sprite_height = 32.0;
         stage.object_vms = vec![vm];
-        stage.published_camera = configured_camera();
+        let mut camera = configured_camera();
+        camera.fog = StageFog::new(100.0, 500.0, 11.0, 22.0, 33.0, 44.0);
+        stage.published_camera = camera;
         stage.cull_distance_squared = 9_610_000.0;
         let mut mgr = AnmManager::new();
         let mut rec = Recorder::new();
         stage.draw_instances(0, &mut mgr, &mut rec);
         assert_eq!(mgr.current_camera_mode, 1);
+        assert_eq!(mgr.background_camera_position, stage.published_camera.position);
+        assert_eq!(
+            mgr.photo_blend,
+            crate::core::anm::AnmPhotoBlend::from_stage_fog(&stage.published_camera.fog)
+        );
         assert!(mgr.fog_enabled);
         assert_eq!(stage.visible_object_count, 1);
         assert_eq!(stage.culled_object_count, 0);
@@ -1333,6 +1341,20 @@ mod tests {
         assert!(!mgr.fog_enabled);
         assert_eq!(stage.visible_object_count, 2);
         assert_eq!(stage.draw_count, 2);
+    }
+
+    #[test]
+    fn stage_update_publishes_camera_and_fog_to_anm_globals() {
+        let mut stage = Stage::default();
+        stage.camera.position = Float3::new(10.0, 20.0, 30.0);
+        stage.camera.fog = StageFog::new(15.0, 250.0, 33.0, 34.0, 17.0, 255.0);
+        let mut mgr = AnmManager::new();
+        assert_eq!(stage.update(&mut mgr), 1);
+        assert_eq!(mgr.background_camera_position, Float3::new(10.0, 20.0, 30.0));
+        assert_eq!(
+            mgr.photo_blend,
+            crate::core::anm::AnmPhotoBlend::from_stage_fog(&stage.camera.fog)
+        );
     }
 
     #[test]

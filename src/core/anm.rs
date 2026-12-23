@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::core::fmath;
 use crate::core::rng::Rng;
-use crate::core::stage::StageCamera;
+use crate::core::stage::{StageCamera, StageFog};
 use crate::core::timer::{Timer, anm_game_speed, set_anm_game_speed};
 use crate::core::types::{Color, Float2, Float3, Int3, Matrix};
 use crate::formats::anm::{
@@ -392,6 +392,35 @@ pub struct TrailVertex {
     pub color: Color,
 }
 
+/// `AnmPhotoBlendView` (0x491E78): aliases the active published stage
+/// camera's `StageFogView` (`g_AnmPhotoBlend` overlaps `g_StagePublishedCamera`
+/// at offset 0xfc). Render modes 6 and 7 fade RGB toward the fog colour and
+/// use the packed colour as their far-plane colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AnmPhotoBlend {
+    pub near_distance: f32,
+    pub far_distance: f32,
+    pub blue: f32,
+    pub green: f32,
+    pub red: f32,
+    pub unknown14: f32,
+    pub far_color: Color,
+}
+
+impl AnmPhotoBlend {
+    pub fn from_stage_fog(fog: &StageFog) -> Self {
+        Self {
+            near_distance: fog.start,
+            far_distance: fog.end,
+            blue: fog.blue,
+            green: fog.green,
+            red: fog.red,
+            unknown14: fog.alpha,
+            far_color: Color::from_argb(fog.packed_color),
+        }
+    }
+}
+
 /// `PulsingRadialTrailDataView` (0x4b0 bytes in the original): 33 fan
 /// vertices (centre + 31 rim vertices + duplicated closing vertex),
 /// per-rim radii/radial velocities and the UV scroll rate.
@@ -430,6 +459,19 @@ fn trail_scroll_trail_axis(
             vertex.uv[axis] += 1.0;
         }
     }
+}
+
+/// Mode 6 casts the fade-target float to `int` before subtracting, matching
+/// `(color.blue - static_cast<int>(g_AnmPhotoBlend.blue)) * distance`.
+fn fade_channel_integer_target(channel: u8, target: f32, distance: f32) -> u8 {
+    let target = fmath::ftol(target);
+    let delta = i32::from(channel) - target;
+    channel.wrapping_sub(fmath::ftol(delta as f32 * distance) as u8)
+}
+
+/// Mode 7 keeps the fade-target as float and converts only the scaled delta.
+fn fade_channel_float_target(channel: u8, target: f32, distance: f32) -> u8 {
+    channel.wrapping_sub(fmath::ftol((f32::from(channel) - target) * distance) as u8)
 }
 
 #[derive(Clone, Debug)]
@@ -759,6 +801,9 @@ pub struct AnmManager {
     pub rng: Rng,
     pub alternate_rng: Rng,
     pub background_camera_position: Float3,
+    /// `g_AnmPhotoBlend`: the published camera's fog state used by render
+    /// modes 6 and 7.
+    pub photo_blend: AnmPhotoBlend,
     pub position_491da0: Float3,
     pub position_offset_delta: Float3,
     pub screen_shake_x: f32,
@@ -812,7 +857,8 @@ impl AnmManager {
             next_pool_index: 0,
             rng: Rng::default(),
             alternate_rng: Rng::default(),
-            background_camera_position: Float3::ZERO,
+            background_camera_position: Float3::new(0.0, 0.0, 1000.0),
+            photo_blend: AnmPhotoBlend::default(),
             position_491da0: Float3::ZERO,
             position_offset_delta: Float3::ZERO,
             screen_shake_x: 0.0,
@@ -849,6 +895,20 @@ impl AnmManager {
             transition_viewport_width2: 0,
             transition_viewport_height2: 0,
         }
+    }
+
+    /// Publishes `g_StagePublishedCamera` fields that alias ANM globals:
+    /// `g_AnmBackgroundCameraPosition` (position) and `g_AnmPhotoBlend` (fog).
+    pub fn publish_stage_camera(&mut self, camera: &StageCamera) {
+        self.background_camera_position = camera.position;
+        self.photo_blend = AnmPhotoBlend::from_stage_fog(&camera.fog);
+    }
+
+    /// Publishes the camera globals and installs the active projection camera
+    /// (`g_StagePublishedCamera.InstallViewport`).
+    pub fn install_stage_camera(&mut self, camera: StageCamera) {
+        self.publish_stage_camera(&camera);
+        self.active_camera = Some(camera);
     }
 
     /// Loads an ANM into slot `index` (0..33). `resolve_external` supplies
@@ -3016,8 +3076,10 @@ impl AnmManager {
             0 => self.draw_no_rotation(vm, rec, true),
             2 => self.draw_no_rotation(vm, rec, false),
             1 | 3 => self.draw_2d(vm, rec),
-            4 | 6 => self.draw_camera_facing_quad(vm, rec),
-            5 | 7 => self.draw_projected_3d_quad(vm, rec),
+            4 => self.draw_camera_facing_quad(vm, rec),
+            6 => self.draw_mode6(vm, rec),
+            5 => self.draw_projected_3d_quad(vm, rec),
+            7 => self.draw_mode7(vm, rec),
             8 => self.draw_3d(vm, rec),
             9 => self.draw_generated_vertices(vm, rec),
             _ => {}
@@ -3068,6 +3130,20 @@ impl AnmManager {
     }
 
     fn draw_inner(&self, vm: &AnmVm, quad: [Float3; 4], rec: &mut Recorder, round: bool) {
+        self.draw_inner_with_colors(vm, quad, rec, round, None);
+    }
+
+    /// `AnmRenderManagerView::DrawInner` (0x442670): the optional colours
+    /// stand in for the `flags & 2` branch of render modes 6 and 7, which
+    /// precompute per-vertex vertex colours and ask DrawInner to preserve them.
+    fn draw_inner_with_colors(
+        &self,
+        vm: &AnmVm,
+        quad: [Float3; 4],
+        rec: &mut Recorder,
+        round: bool,
+        colors: Option<[Color; 4]>,
+    ) {
         let Some(sprite) = vm.loaded_sprite else {
             return;
         };
@@ -3121,10 +3197,17 @@ impl AnmManager {
             [sprite.u_start + vm.uv_scroll_x, sprite.v_end + vm.uv_scroll_y],
             [sprite.u_end + vm.uv_scroll_x, sprite.v_end + vm.uv_scroll_y],
         ];
-        let color = self.resolve_color(vm).to_bgra_bytes();
-        let mut vertices = [Vertex::screen(0.0, 0.0, 0.0, 0.0, 0.0, color); 4];
+        let colors = colors.unwrap_or_else(|| [self.resolve_color(vm); 4]);
+        let mut vertices = [Vertex::screen(0.0, 0.0, 0.0, 0.0, 0.0, [0; 4]); 4];
         for i in 0..4 {
-            vertices[i] = Vertex::screen(xs[i], ys[i], zs[i], uvs[i][0], uvs[i][1], color);
+            vertices[i] = Vertex::screen(
+                xs[i],
+                ys[i],
+                zs[i],
+                uvs[i][0],
+                uvs[i][1],
+                colors[i].to_bgra_bytes(),
+            );
         }
         let blend = if vm.blend_mode() == 0 {
             Blend::Alpha
@@ -3173,22 +3256,17 @@ impl AnmManager {
         (vx, vy)
     }
 
-    /// Render modes 4 and 6 (`ProjectCameraFacingQuad` / `DrawCameraFacingQuad`).
-    fn draw_camera_facing_quad(&self, vm: &mut AnmVm, rec: &mut Recorder) {
-        let Some(camera) = self.active_camera else {
-            self.draw_no_rotation(vm, rec, false);
-            return;
-        };
-        let Some(sprite) = vm.loaded_sprite else {
-            return;
-        };
+    fn project_camera_facing_quad(
+        vm: &AnmVm,
+        camera: &StageCamera,
+    ) -> Option<[Float3; 4]> {
         let tx = vm.alternate_position.x + vm.position_offset.x + vm.position.x;
         let ty = vm.alternate_position.y + vm.position_offset.y + vm.position.y;
         let tz = vm.alternate_position.z + vm.position_offset.z + vm.position.z;
         let world = Matrix::translation(tx, ty, tz);
         let projected = camera.project(Float3::ZERO, &world);
         if projected.z < 0.0 || projected.z > 1.0 {
-            return;
+            return None;
         }
         let origin = camera.project(camera.camera_right, &world);
         let delta = origin.sub(projected);
@@ -3206,12 +3284,11 @@ impl AnmManager {
                 projected.z,
             );
         }
-        let _ = sprite;
-        self.draw_inner(vm, quad, rec, false);
+        Some(quad)
     }
 
-    /// Render modes 5 and 7 (`Project3DQuad` / `DrawProjected3DQuad`).
-    fn draw_projected_3d_quad(&self, vm: &mut AnmVm, rec: &mut Recorder) {
+    /// `ProjectCameraFacingQuad` / render mode 4 (`DrawCameraFacingQuad`).
+    fn draw_camera_facing_quad(&self, vm: &AnmVm, rec: &mut Recorder) {
         let Some(camera) = self.active_camera else {
             self.draw_no_rotation(vm, rec, false);
             return;
@@ -3219,6 +3296,64 @@ impl AnmManager {
         if vm.loaded_sprite.is_none() {
             return;
         }
+        let Some(quad) = Self::project_camera_facing_quad(vm, &camera) else {
+            return;
+        };
+        self.draw_inner(vm, quad, rec, false);
+    }
+
+    /// Render mode 6 (`DrawMode6`, 0x443FB0): camera-facing quad with
+    /// distance photo blend into the published stage fog colour.
+    fn draw_mode6(&self, vm: &AnmVm, rec: &mut Recorder) {
+        let Some(camera) = self.active_camera else {
+            self.draw_no_rotation(vm, rec, false);
+            return;
+        };
+        if vm.loaded_sprite.is_none() {
+            return;
+        }
+        let Some(quad) = Self::project_camera_facing_quad(vm, &camera) else {
+            return;
+        };
+        let photo = self.photo_blend;
+        let distance_range = photo.near_distance - photo.far_distance;
+        let mut color = if vm.use_secondary_color() {
+            vm.secondary_color
+        } else {
+            vm.primary_color
+        };
+        let delta = Float3::new(
+            vm.position.x + vm.position_offset.x + vm.alternate_position.x
+                - self.background_camera_position.x,
+            vm.position.y + vm.position_offset.y + vm.alternate_position.y
+                - self.background_camera_position.y,
+            vm.position.z + vm.position_offset.z + vm.alternate_position.z
+                - self.background_camera_position.z,
+        );
+        let mut distance = delta.length();
+        if let Some(mix) = self.mix_color {
+            color = color.mix(mix);
+        }
+        if photo.near_distance < distance {
+            distance = (photo.near_distance - distance) / distance_range;
+            if distance >= 1.0 {
+                return;
+            }
+            color = Color {
+                b: fade_channel_integer_target(color.b, photo.blue, distance),
+                g: fade_channel_integer_target(color.g, photo.green, distance),
+                r: fade_channel_integer_target(color.r, photo.red, distance),
+                a: fmath::ftol((1.0 - distance) * f32::from(color.a)) as u8,
+            };
+        }
+        self.draw_inner_with_colors(vm, quad, rec, false, Some([color; 4]));
+    }
+
+    fn project_3d_quad(
+        vm: &mut AnmVm,
+        camera: &StageCamera,
+    ) -> Option<(Matrix, [Float3; 4])> {
+        vm.loaded_sprite?;
         Self::update_3d_matrix(vm);
         let mut world = vm.matrix_27c;
         world.values[12] += vm.alternate_position.x + vm.position_offset.x + vm.position.x;
@@ -3249,7 +3384,74 @@ impl AnmManager {
         for i in 0..4 {
             quad[i] = camera.project(Float3::new(local_x[i], local_y[i], 0.0), &world);
         }
+        Some((world, quad))
+    }
+
+    /// `Project3DQuad` / render mode 5 (`DrawProjected3DQuad`).
+    fn draw_projected_3d_quad(&self, vm: &mut AnmVm, rec: &mut Recorder) {
+        let Some(camera) = self.active_camera else {
+            self.draw_no_rotation(vm, rec, false);
+            return;
+        };
+        let Some((_, quad)) = Self::project_3d_quad(vm, &camera) else {
+            return;
+        };
         self.draw_inner(vm, quad, rec, false);
+    }
+
+    /// Render mode 7 (`DrawMode7`, 0x4445C0): projected 3D quad with an
+    /// independent photo-blend distance for each fixed `untexturedVertices`
+    /// corner transformed through the cached world matrix.
+    fn draw_mode7(&self, vm: &mut AnmVm, rec: &mut Recorder) {
+        let Some(camera) = self.active_camera else {
+            self.draw_no_rotation(vm, rec, false);
+            return;
+        };
+        let Some((world, quad)) = Self::project_3d_quad(vm, &camera) else {
+            return;
+        };
+        let photo = self.photo_blend;
+        let distance_range = photo.near_distance - photo.far_distance;
+        let color = if vm.use_secondary_color() {
+            vm.secondary_color
+        } else {
+            vm.primary_color
+        };
+        // SetupVertexBuffer fixes untexturedVertices at -128..+128 with
+        // z = 0; mode 7 transforms those fixed locals (not renderStateA/B's
+        // anchored projection inputs) to measure per-corner camera distance.
+        let local = [
+            Float3::new(-128.0, -128.0, 0.0),
+            Float3::new(128.0, -128.0, 0.0),
+            Float3::new(-128.0, 128.0, 0.0),
+            Float3::new(128.0, 128.0, 0.0),
+        ];
+        let mut colors = [color; 4];
+        for i in 0..4 {
+            let transformed = world.transform_point(local[i]);
+            let delta = Float3::new(
+                transformed.x - self.background_camera_position.x,
+                transformed.y - self.background_camera_position.y,
+                transformed.z - self.background_camera_position.z,
+            );
+            let mut distance = delta.length();
+            if photo.near_distance < distance {
+                distance = (photo.near_distance - distance) / distance_range;
+                if distance >= 1.0 {
+                    let mut far = photo.far_color;
+                    far.a = color.a;
+                    colors[i] = far;
+                } else {
+                    colors[i] = Color {
+                        b: fade_channel_float_target(color.b, photo.blue, distance),
+                        g: fade_channel_float_target(color.g, photo.green, distance),
+                        r: fade_channel_float_target(color.r, photo.red, distance),
+                        a: color.a,
+                    };
+                }
+            }
+        }
+        self.draw_inner_with_colors(vm, quad, rec, false, Some(colors));
     }
 
     /// Render mode 8 (`Draw3D`): project the fixed -128..+128 quad through
@@ -3488,6 +3690,36 @@ mod tests {
         }
     }
 
+    fn photo_test_vm(render_mode: u32) -> AnmVm {
+        let mut vm = AnmVm::default();
+        vm.initialize();
+        vm.set_flag(F_VISIBLE, true);
+        vm.set_flag(F_DRAW_ENABLED, true);
+        vm.loaded_sprite = Some(FlatSprite {
+            texture: TexId(0),
+            source_x: 0.0,
+            source_y: 0.0,
+            source_right: 2.0,
+            source_bottom: 2.0,
+            texture_width: 2.0,
+            texture_height: 2.0,
+            u_start: 0.0,
+            v_start: 0.0,
+            u_end: 1.0,
+            v_end: 1.0,
+            width: 2.0,
+            height: 2.0,
+            horizontal_scale: 1.0,
+            vertical_scale: 1.0,
+        });
+        vm.sprite_width = 2.0;
+        vm.sprite_height = 2.0;
+        vm.matrix_23c = Matrix::identity();
+        vm.matrix_27c = Matrix::identity();
+        vm.set_render_mode(render_mode);
+        vm
+    }
+
     fn build_anm() -> Vec<u8> {
         let mut script = Vec::new();
         emit_ins(&mut script, OP_F_SET, 1, &[10004.0f32.to_bits(), 2.5f32.to_bits()]);
@@ -3562,7 +3794,7 @@ mod tests {
 
     #[test]
     fn stage_3d_render_modes_project_through_active_camera() {
-        use crate::core::stage::StageCamera;
+        use crate::core::stage::{StageCamera, StageFog};
         use crate::core::types::{Float3, Matrix};
 
         fn tiny_vm(render_mode: u32) -> AnmVm {
@@ -3601,10 +3833,11 @@ mod tests {
         camera.position = Float3::new(0.0, 0.0, 100.0);
         camera.direction = Float3::new(0.0, 0.0, -100.0);
         camera.up = Float3::new(0.0, 1.0, 0.0);
+        camera.fog = StageFog::new(50.0, 500.0, 10.0, 20.0, 30.0, 40.0);
         camera.configure();
 
         let mut mgr = AnmManager::new();
-        mgr.active_camera = Some(camera);
+        mgr.install_stage_camera(camera);
         for mode in [4, 5, 6, 7, 8] {
             let mut vm = tiny_vm(mode);
             let mut rec = Recorder::new();
@@ -3616,6 +3849,146 @@ mod tests {
             assert!(vertices[0].pos[0].is_finite());
             assert!(vertices[0].pos[1].is_finite());
         }
+    }
+
+    #[test]
+    fn render_mode_6_photo_blend_fades_and_drops_past_far() {
+        use crate::core::stage::{StageCamera, StageFog};
+        use crate::core::types::Float3;
+
+        let mut camera = StageCamera::default();
+        camera.position = Float3::new(0.0, 0.0, -1000.0);
+        camera.direction = Float3::new(0.0, 0.0, 1.0);
+        camera.up = Float3::new(0.0, 1.0, 0.0);
+        // Non-integer blue target proves the mode-6 integer cast path.
+        camera.fog = StageFog::new(800.0, 1200.0, 0.9, 100.0, 90.0, 0.0);
+        camera.configure();
+        let mut mgr = AnmManager::new();
+        mgr.install_stage_camera(camera);
+
+        let mut vm = photo_test_vm(6);
+        vm.position = Float3::new(0.0, 0.0, 0.0);
+        vm.primary_color = Color::new(10, 20, 30, 200);
+        let mut rec = Recorder::new();
+        mgr.draw_vm(&mut vm, &mut rec);
+        assert_eq!(rec.cmds.len(), 1);
+        let crate::out::drawlist::DrawCmd::Quad { vertices, .. } = &rec.cmds[0] else {
+            unreachable!("expected quad");
+        };
+        let expected = Color::new(50, 60, 15, 100).to_bgra_bytes();
+        for vertex in vertices {
+            assert_eq!(vertex.color, expected);
+        }
+
+        // Distance 1000 <= near keeps the selected colour (with mixColor).
+        mgr.photo_blend = AnmPhotoBlend {
+            near_distance: 1200.0,
+            far_distance: 1500.0,
+            ..mgr.photo_blend
+        };
+        mgr.mix_color = Some(Color::new(64, 64, 64, 64));
+        let mut vm = photo_test_vm(6);
+        vm.primary_color = Color::new(80, 100, 120, 200);
+        let mut rec = Recorder::new();
+        mgr.draw_vm(&mut vm, &mut rec);
+        let crate::out::drawlist::DrawCmd::Quad { vertices, .. } = &rec.cmds[0] else {
+            unreachable!("expected quad");
+        };
+        let expected = Color::new(80, 100, 120, 200)
+            .mix(Color::new(64, 64, 64, 64))
+            .to_bgra_bytes();
+        assert_eq!(vertices[0].color, expected);
+        mgr.mix_color = None;
+
+        // Fade >= 1 (beyond farDistance) makes DrawMode6 return -1: no quad.
+        mgr.photo_blend = AnmPhotoBlend {
+            near_distance: 800.0,
+            far_distance: 900.0,
+            ..mgr.photo_blend
+        };
+        let mut vm = photo_test_vm(6);
+        vm.position = Float3::new(0.0, 0.0, 0.0);
+        let mut rec = Recorder::new();
+        mgr.draw_vm(&mut vm, &mut rec);
+        assert!(rec.cmds.is_empty());
+    }
+
+    #[test]
+    fn render_mode_7_photo_blends_each_fixed_quad_corner_by_distance() {
+        use crate::core::stage::{StageCamera, StageFog};
+        use crate::core::types::Float3;
+
+        let mut camera = StageCamera::default();
+        camera.position = Float3::new(0.0, 0.0, -1000.0);
+        camera.direction = Float3::new(0.0, 0.0, 1.0);
+        camera.up = Float3::new(0.0, 1.0, 0.0);
+        camera.fog = StageFog::new(1060.0, 1080.0, 11.0, 22.0, 33.0, 77.0);
+        camera.configure();
+        let mut mgr = AnmManager::new();
+        mgr.install_stage_camera(camera);
+        // Mode 7 ignores the global mix colour.
+        mgr.mix_color = Some(Color::new(255, 255, 255, 255));
+
+        let mut vm = photo_test_vm(7);
+        vm.position = Float3::new(300.0, 0.0, 0.0);
+        let source = Color::new(10, 20, 30, 200);
+        vm.primary_color = source;
+        let mut rec = Recorder::new();
+        mgr.draw_vm(&mut vm, &mut rec);
+        assert_eq!(rec.cmds.len(), 1);
+        let crate::out::drawlist::DrawCmd::Quad { vertices, .. } = &rec.cmds[0] else {
+            unreachable!("expected quad");
+        };
+        // Fixed locals (-128,-128)..(+128,+128) offset by the VM translation:
+        // left corners x=172 (distance 1022.7 <= near 1060) stay unfaded;
+        // right corners x=428 (distance 1095.25) put fade >= 1 (near 1060,
+        // far 1080) and receive farColor RGB with the VM's alpha preserved.
+        let far = Color::new(33, 22, 11, 200).to_bgra_bytes();
+        assert_eq!(vertices[0].color, source.to_bgra_bytes());
+        assert_eq!(vertices[1].color, far);
+        assert_eq!(vertices[2].color, source.to_bgra_bytes());
+        assert_eq!(vertices[3].color, far);
+
+        // Between near and far, right vertices use the float-target formula
+        // including fractional channel targets and preserved alpha.
+        mgr.photo_blend = AnmPhotoBlend {
+            near_distance: 1050.0,
+            far_distance: 1200.0,
+            blue: 0.9,
+            green: 100.0,
+            red: 90.0,
+            ..mgr.photo_blend
+        };
+        let mut vm = photo_test_vm(7);
+        vm.position = Float3::new(300.0, 0.0, 0.0);
+        vm.primary_color = source;
+        let mut rec = Recorder::new();
+        mgr.draw_vm(&mut vm, &mut rec);
+        let crate::out::drawlist::DrawCmd::Quad { vertices, .. } = &rec.cmds[0] else {
+            unreachable!("expected quad");
+        };
+        assert_eq!(vertices[0].color, source.to_bgra_bytes());
+        assert_eq!(vertices[2].color, source.to_bgra_bytes());
+        let right_distance = fmath::sqrt_f(428.0f32 * 428.0 + 128.0 * 128.0 + 1000.0 * 1000.0);
+        let fade = (1050.0 - right_distance) / (1050.0 - 1200.0);
+        let expected_b =
+            source.b.wrapping_sub(fmath::ftol((f32::from(source.b) - 0.9) * fade) as u8);
+        let expected_g = source
+            .g
+            .wrapping_sub(fmath::ftol((f32::from(source.g) - 100.0) * fade) as u8);
+        let expected_r = source
+            .r
+            .wrapping_sub(fmath::ftol((f32::from(source.r) - 90.0) * fade) as u8);
+        let expected = Color {
+            b: expected_b,
+            g: expected_g,
+            r: expected_r,
+            a: source.a,
+        }
+        .to_bgra_bytes();
+        assert_eq!(vertices[1].color, expected);
+        assert_eq!(vertices[3].color, expected);
+        assert_ne!(vertices[1].color, source.to_bgra_bytes());
     }
 
     #[test]

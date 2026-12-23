@@ -80,7 +80,7 @@ required scenarios, and engineering guardrails.
 <!-- VERIFY-LEDGER:START -->
 | Metric | Covered | Required | Coverage |
 | :--- | ---: | ---: | ---: |
-| Golden format / pipeline checks | 29 | 29 | 100.00% |
+| Golden format / pipeline checks | 32 | 32 | 100.00% |
 | Headless scenarios | 31 | 31 | 100.00% |
 | Live-asset scenarios | 14 | 14 | 100.00% |
 | All required scenarios | 45 | 45 | 100.00% |
