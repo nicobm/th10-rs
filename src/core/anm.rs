@@ -421,6 +421,76 @@ impl AnmPhotoBlend {
     }
 }
 
+/// One of the renderer's 32 surface slots (`surfaces[]` /
+/// `secondarySurfaces[]`) as an RGBA8 pixel buffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnmSurface {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl AnmSurface {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            rgba: vec![0; width as usize * height as usize * 4],
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blit_surface_rect(
+    dst: &mut [u8],
+    dst_width: u32,
+    dst_height: u32,
+    dst_x: i32,
+    dst_y: i32,
+    dst_rect_width: i32,
+    dst_rect_height: i32,
+    src: &[u8],
+    src_width: u32,
+    src_height: u32,
+    src_x: i32,
+    src_y: i32,
+    src_rect_width: i32,
+    src_rect_height: i32,
+) {
+    if dst_rect_width <= 0
+        || dst_rect_height <= 0
+        || src_rect_width <= 0
+        || src_rect_height <= 0
+        || dst_width == 0
+        || dst_height == 0
+        || src_width == 0
+        || src_height == 0
+    {
+        return;
+    }
+    for dy in 0..dst_rect_height {
+        let sy = src_y
+            + ((i64::from(dy) * i64::from(src_rect_height)) / i64::from(dst_rect_height)) as i32;
+        let ty = dst_y + dy;
+        if sy < 0 || sy >= src_height as i32 || ty < 0 || ty >= dst_height as i32 {
+            continue;
+        }
+        for dx in 0..dst_rect_width {
+            let sx = src_x
+                + ((i64::from(dx) * i64::from(src_rect_width)) / i64::from(dst_rect_width)) as i32;
+            let tx = dst_x + dx;
+            if sx < 0 || sx >= src_width as i32 || tx < 0 || tx >= dst_width as i32 {
+                continue;
+            }
+            let s = (sy as usize * src_width as usize + sx as usize) * 4;
+            let d = (ty as usize * dst_width as usize + tx as usize) * 4;
+            if s + 4 <= src.len() && d + 4 <= dst.len() {
+                dst[d..d + 4].copy_from_slice(&src[s..s + 4]);
+            }
+        }
+    }
+}
+
 /// `PulsingRadialTrailDataView` (0x4b0 bytes in the original): 33 fan
 /// vertices (centre + 31 rim vertices + duplicated closing vertex),
 /// per-rim radii/radial velocities and the UV scroll rate.
@@ -845,6 +915,14 @@ pub struct AnmManager {
     pub transition_viewport_unknown_40: i32,
     pub transition_viewport_width2: i32,
     pub transition_viewport_height2: i32,
+    /// `AnmRenderManagerView::surfaces[32]`: primary render-target surfaces.
+    pub surfaces: Vec<Option<AnmSurface>>,
+    /// `secondarySurfaces[32]`: offscreen backups restored after device loss.
+    pub secondary_surfaces: Vec<Option<AnmSurface>>,
+    /// `surfaceData[32]`: raw staged image bytes awaiting `LoadSurface`.
+    pub surface_data: Vec<Option<Vec<u8>>>,
+    /// `surfaceInfo[32]`: surface dimensions published by load/capture.
+    pub surface_info: Vec<(u32, u32)>,
 }
 
 impl Default for AnmManager {
@@ -903,6 +981,10 @@ impl AnmManager {
             transition_viewport_unknown_40: 0,
             transition_viewport_width2: 0,
             transition_viewport_height2: 0,
+            surfaces: vec![None; 32],
+            secondary_surfaces: vec![None; 32],
+            surface_data: vec![None; 32],
+            surface_info: vec![(0, 0); 32],
         }
     }
 
@@ -1581,6 +1663,234 @@ impl AnmManager {
                 label: tex.label,
             },
         );
+        true
+    }
+
+    /// `AnmRenderManagerView::ReleaseSurface` (0x447F70): release the primary
+    /// surface, its offscreen backup and any still-staged file buffer.
+    pub fn release_surface(&mut self, surface_index: usize) -> bool {
+        if surface_index >= 32 {
+            return false;
+        }
+        let had = self.surfaces[surface_index].is_some()
+            || self.secondary_surfaces[surface_index].is_some()
+            || self.surface_data[surface_index].is_some();
+        self.surfaces[surface_index] = None;
+        self.secondary_surfaces[surface_index] = None;
+        self.surface_data[surface_index] = None;
+        had
+    }
+
+    /// `AnmRenderManagerView::PreloadSurface` (0x447EC0): stage raw image
+    /// bytes for a later `LoadSurface` call. File I/O is supplied by the
+    /// caller; releasing an existing primary surface happens first.
+    pub fn preload_surface(&mut self, surface_index: usize, bytes: Vec<u8>) -> bool {
+        if surface_index >= 32 {
+            return false;
+        }
+        if self.surfaces[surface_index].is_some() {
+            self.release_surface(surface_index);
+        }
+        self.surface_data[surface_index] = Some(bytes);
+        true
+    }
+
+    /// `AnmRenderManagerView::LoadSurface` (0x447C80): consume staged bytes
+    /// (or `resolve(path)`) as an image, publish `surfaceInfo` dimensions and
+    /// create identical primary plus offscreen backup surfaces.
+    pub fn load_surface(
+        &mut self,
+        surface_index: usize,
+        path: &str,
+        resolve: impl FnOnce(&str) -> Option<Vec<u8>>,
+    ) -> bool {
+        if surface_index >= 32 {
+            return false;
+        }
+        if self.surfaces[surface_index].is_some() {
+            self.release_surface(surface_index);
+        }
+        let Some(bytes) = self.surface_data[surface_index]
+            .take()
+            .or_else(|| resolve(path))
+        else {
+            return false;
+        };
+        let Ok(image) = image::load_from_memory(&bytes) else {
+            return false;
+        };
+        let rgba = image.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        if width == 0 || height == 0 {
+            return false;
+        }
+        let surface = AnmSurface {
+            width,
+            height,
+            rgba: rgba.into_raw(),
+        };
+        self.surface_info[surface_index] = (width, height);
+        self.secondary_surfaces[surface_index] = Some(surface.clone());
+        self.surfaces[surface_index] = Some(surface);
+        true
+    }
+
+    /// Restore a missing primary surface from its offscreen backup, as both
+    /// `CopySurfaceToBackbuffer` implementations do before `UpdateSurface`.
+    fn restore_primary_surface(&mut self, surface_index: usize) -> bool {
+        if surface_index >= 32 || self.secondary_surfaces[surface_index].is_none() {
+            return false;
+        }
+        if self.surfaces[surface_index].is_none() {
+            self.surfaces[surface_index] = self.secondary_surfaces[surface_index].clone();
+        }
+        self.surfaces[surface_index].is_some()
+    }
+
+    /// `AnmRenderManagerView::CopySurfaceToBackbuffer` (0x447FD0): update the
+    /// suffix `(left, top)..(width, height)` of a surface to a backbuffer
+    /// point, lazily restoring the primary surface from the backup.
+    pub fn copy_surface_to_backbuffer(
+        &mut self,
+        surface_index: usize,
+        left: i32,
+        top: i32,
+        x: i32,
+        y: i32,
+        backbuffer: &mut AnmSurface,
+    ) -> bool {
+        if !self.restore_primary_surface(surface_index) {
+            return false;
+        }
+        let Some(primary) = self.surfaces[surface_index].as_ref() else {
+            return false;
+        };
+        let width = primary.width as i32 - left;
+        let height = primary.height as i32 - top;
+        if width <= 0 || height <= 0 {
+            return false;
+        }
+        let dst_x = x;
+        let dst_y = y;
+        let src = primary.clone();
+        blit_surface_rect(
+            &mut backbuffer.rgba,
+            backbuffer.width,
+            backbuffer.height,
+            dst_x,
+            dst_y,
+            width,
+            height,
+            &src.rgba,
+            src.width,
+            src.height,
+            left,
+            top,
+            width,
+            height,
+        );
+        true
+    }
+
+    /// `AnmRenderManagerView::CopySurfaceToBackbuffer2` (0x448120): bounded
+    /// source rectangle variant of `CopySurfaceToBackbuffer`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn copy_surface_to_backbuffer2(
+        &mut self,
+        surface_index: usize,
+        destination_x: i32,
+        destination_y: i32,
+        source_x: i32,
+        source_y: i32,
+        width: i32,
+        height: i32,
+        backbuffer: &mut AnmSurface,
+    ) -> bool {
+        if !self.restore_primary_surface(surface_index) || width <= 0 || height <= 0 {
+            return false;
+        }
+        let Some(primary) = self.surfaces[surface_index].as_ref() else {
+            return false;
+        };
+        let src = primary.clone();
+        blit_surface_rect(
+            &mut backbuffer.rgba,
+            backbuffer.width,
+            backbuffer.height,
+            destination_x,
+            destination_y,
+            width,
+            height,
+            &src.rgba,
+            src.width,
+            src.height,
+            source_x,
+            source_y,
+            width,
+            height,
+        );
+        true
+    }
+
+    /// `AnmRenderManagerView::CaptureToSurface` (0x448450): copy one
+    /// backbuffer rectangle into a fresh primary surface of
+    /// `destination_width`×`destination_height` and mirror it into the
+    /// offscreen backup used after device loss.
+    #[allow(clippy::too_many_arguments)]
+    pub fn capture_to_surface(
+        &mut self,
+        surface_index: usize,
+        source_x: i32,
+        source_y: i32,
+        source_width: i32,
+        source_height: i32,
+        destination_x: i32,
+        destination_y: i32,
+        destination_width: i32,
+        destination_height: i32,
+        frame_width: u32,
+        frame_height: u32,
+        frame_rgba: &[u8],
+    ) -> bool {
+        if surface_index >= 32 {
+            return false;
+        }
+        if self.surfaces[surface_index].is_some() {
+            self.release_surface(surface_index);
+        }
+        if frame_width == 0
+            || frame_height == 0
+            || frame_rgba.len() < frame_width as usize * frame_height as usize * 4
+            || destination_width <= 0
+            || destination_height <= 0
+            || source_width <= 0
+            || source_height <= 0
+        {
+            return false;
+        }
+        let width = destination_width as u32;
+        let height = destination_height as u32;
+        self.surface_info[surface_index] = (width, height);
+        let mut primary = AnmSurface::new(width, height);
+        blit_surface_rect(
+            &mut primary.rgba,
+            primary.width,
+            primary.height,
+            destination_x,
+            destination_y,
+            destination_width,
+            destination_height,
+            frame_rgba,
+            frame_width,
+            frame_height,
+            source_x,
+            source_y,
+            source_width,
+            source_height,
+        );
+        let secondary = primary.clone();
+        self.surfaces[surface_index] = Some(primary);
+        self.secondary_surfaces[surface_index] = Some(secondary);
         true
     }
 
@@ -4496,6 +4806,119 @@ mod tests {
         }
         // Unrelated texture pixels stay untouched.
         assert_eq!(&data.rgba[0..4], &[0, 0, 0, 0]);
+    }
+
+    fn tiny_png_rgba() -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(2, 2, |x, y| {
+            image::Rgba([
+                (x * 100 + 1) as u8,
+                (y * 100 + 2) as u8,
+                77,
+                200,
+            ])
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encode png");
+        png.into_inner()
+    }
+
+    #[test]
+    fn surface_preload_load_release_and_backbuffer_restore_copy() {
+        let png = tiny_png_rgba();
+        let mut anm = AnmManager::new();
+        assert!(anm.preload_surface(0, png.clone()));
+        assert!(anm.surface_data[0].is_some());
+        assert!(anm.surfaces[0].is_none());
+        assert!(anm.load_surface(0, "unused.png", |_| None));
+        assert!(anm.surface_data[0].is_none());
+        assert_eq!(anm.surface_info[0], (2, 2));
+        let primary = anm.surfaces[0].clone().expect("primary surface");
+        let backup = anm.secondary_surfaces[0].clone().expect("backup surface");
+        assert_eq!(primary, backup);
+        assert_eq!(primary.width, 2);
+        assert_eq!(primary.height, 2);
+        assert_eq!(&primary.rgba[0..4], &[1, 2, 77, 200]);
+        assert_eq!(&primary.rgba[12..16], &[101, 102, 77, 200]);
+
+        // Synchronous load uses the resolver when no bytes were staged.
+        assert!(anm.load_surface(1, "file.png", |path| {
+            (path == "file.png").then(|| png.clone())
+        }));
+        assert!(anm.surfaces[1].is_some());
+        assert!(!anm.load_surface(2, "missing.png", |_| None));
+        assert!(anm.surfaces[2].is_none());
+
+        // CopySurfaceToBackbuffer restores a lost primary from the backup.
+        anm.surfaces[0] = None;
+        let mut backbuffer = AnmSurface::new(4, 4);
+        assert!(anm.copy_surface_to_backbuffer(0, 1, 1, 2, 1, &mut backbuffer));
+        assert!(anm.surfaces[0].is_some());
+        let dst = (1 * 4 + 2) * 4;
+        let src = (1 * 2 + 1) * 4;
+        assert_eq!(
+            &backbuffer.rgba[dst..dst + 4],
+            &anm.surfaces[0].as_ref().expect("restored").rgba[src..src + 4]
+        );
+        // Bounded variant copies a sub-rectangle to a selected point.
+        anm.surfaces[0] = None;
+        assert!(anm.copy_surface_to_backbuffer2(0, 0, 3, 0, 1, 2, 1, &mut backbuffer));
+        let dst = (3 * 4) * 4..(3 * 4 + 2) * 4;
+        let restored = &anm.surfaces[0].as_ref().expect("restored").rgba;
+        assert_eq!(&backbuffer.rgba[dst], &restored[8..16]);
+
+        assert!(anm.release_surface(0));
+        assert!(anm.surfaces[0].is_none());
+        assert!(anm.secondary_surfaces[0].is_none());
+        assert!(anm.surface_data[0].is_none());
+        assert!(!anm.release_surface(0));
+    }
+
+    #[test]
+    fn capture_to_surface_captures_backbuffer_rect_and_mirrors_backup() {
+        let mut anm = AnmManager::new();
+        let mut frame = vec![0u8; 4 * 4 * 4];
+        for y in 0..4usize {
+            for x in 0..4usize {
+                let o = (y * 4 + x) * 4;
+                frame[o..o + 4].copy_from_slice(&[(x * 20) as u8, (y * 30) as u8, 77, 255]);
+            }
+        }
+        assert!(anm.capture_to_surface(
+            8, 0, 0, 4, 3, 0, 0, 4, 3, 4, 4, &frame
+        ));
+        assert_eq!(anm.surface_info[8], (4, 3));
+        let primary = anm.surfaces[8].clone().expect("primary");
+        let backup = anm.secondary_surfaces[8].clone().expect("backup");
+        assert_eq!(primary, backup);
+        assert_eq!(primary.width, 4);
+        assert_eq!(primary.height, 3);
+        for y in 0..3usize {
+            for x in 0..4usize {
+                let o = (y * 4 + x) * 4;
+                assert_eq!(&primary.rgba[o..o + 4], &frame[o..o + 4]);
+            }
+        }
+
+        // A later capture releases the previous surface and replaces it.
+        let mut small = vec![0u8; 2 * 2 * 4];
+        for px in small.as_chunks_mut::<4>().0 {
+            px.copy_from_slice(&[9, 8, 7, 6]);
+        }
+        assert!(anm.capture_to_surface(
+            8, 0, 0, 2, 2, 0, 0, 2, 2, 2, 2, &small
+        ));
+        assert_eq!(anm.surface_info[8], (2, 2));
+        assert_eq!(anm.surfaces[8].as_ref().expect("surface").rgba, small);
+
+        // Failure releases any existing primary, as the target does before
+        // checking GetBackBuffer/render-target creation.
+        assert!(!anm.capture_to_surface(
+            8, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, &[]
+        ));
+        assert!(anm.surfaces[8].is_none());
+        assert!(anm.secondary_surfaces[8].is_none());
     }
     #[test]
     fn anm_rectangle_helpers_emit_untextured_colored_quads() {

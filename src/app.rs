@@ -1456,6 +1456,7 @@ impl Running {
                         self.anm.mark_loaded_vms_for_deletion(loaded);
                     }
                 }
+                self.anm.release_surface(0);
                 self.anm.update_primary();
                 self.anm.update_secondary();
             }
@@ -2423,29 +2424,49 @@ impl Running {
     /// draw-chain priority 47; updates the half-second FPS sampler and draws
     /// the small `%2.1ffps` readout at (590, 470) with 30/40 FPS colors.
     /// `MainServiceAnmScreenshots` after Present: service pending
-    /// `RequestCaptureRectangle` requests from the just-rendered frame. The
-    /// texture path copies the playfield rectangle into the capture ANM's
-    /// render-target texture (pause/result background); the surface-capture
-    /// path is consumed without a D3D surface table in the port.
+    /// `RequestCaptureRectangle` requests from the just-rendered frame. Texture
+    /// requests copy the playfield rectangle into the capture ANM's
+    /// render-target texture first; surface requests then capture the
+    /// transition viewport rectangle into the requested manager surface slot,
+    /// matching `MainServiceAnmScreenshots` order and unconditional
+    /// request-index consumption.
     fn service_anm_screenshots(&mut self) {
-        if self.anm.capture_anm_index >= 0 {
-            self.anm.capture_anm_index = -1;
-        }
-        if self.anm.capture_surface_index < 0 {
+        if self.anm.capture_surface_index < 0 && self.anm.capture_anm_index < 0 {
             return;
         }
         match self.gfx.read_frame() {
             Ok(img) => {
-                self.anm.service_capture_to_texture(
-                    &mut self.recorder,
-                    img.width(),
-                    img.height(),
-                    img.as_raw(),
-                );
+                if self.anm.capture_surface_index >= 0 {
+                    self.anm.service_capture_to_texture(
+                        &mut self.recorder,
+                        img.width(),
+                        img.height(),
+                        img.as_raw(),
+                    );
+                }
+                if self.anm.capture_anm_index >= 0 {
+                    let surface_index = self.anm.capture_anm_index as usize;
+                    self.anm.capture_to_surface(
+                        surface_index,
+                        self.anm.transition_viewport_unknown_2c,
+                        self.anm.transition_viewport_unknown_30,
+                        self.anm.transition_viewport_width,
+                        self.anm.transition_viewport_height,
+                        self.anm.transition_viewport_unknown_3c,
+                        self.anm.transition_viewport_unknown_40,
+                        self.anm.transition_viewport_width2,
+                        self.anm.transition_viewport_height2,
+                        img.width(),
+                        img.height(),
+                        img.as_raw(),
+                    );
+                    self.anm.capture_anm_index = -1;
+                }
             }
             Err(e) => {
                 log::warn!("capture frame: {e:#}");
                 self.anm.capture_surface_index = -1;
+                self.anm.capture_anm_index = -1;
             }
         }
     }
@@ -2509,7 +2530,8 @@ impl Running {
         self.recorder.clear_color = [0, 0, 0, 255];
         let capture_needed = self.settings.shot_frame.is_some()
             || self.snapshot_requested
-            || self.anm.capture_surface_index >= 0;
+            || self.anm.capture_surface_index >= 0
+            || self.anm.capture_anm_index >= 0;
         self.gfx.set_capture_needed(capture_needed);
         if self.ending.is_some() {
             self.recorder.clear(crate::out::drawlist::Rect::FULL, [0, 0, 0, 255]);

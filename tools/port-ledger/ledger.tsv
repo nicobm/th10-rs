@@ -1,5 +1,5 @@
 cxx_module	rust_targets	status	notes
-AnmManager	src/core/anm.rs;src/formats/anm.rs;src/render/gfx.rs	verified	ANM VM executor, script opcodes, sprite/texture loading, draw modes including exact 6/7 stage-fog photo blend and mode 8 D3D9 linear vertex fog, UV sampling
+AnmManager	src/core/anm.rs;src/formats/anm.rs;src/render/gfx.rs	verified	ANM VM executor, script opcodes, sprite/texture loading, draw modes including exact 6/7 stage-fog photo blend and mode 8 D3D9 linear vertex fog, 32-slot surface preload/load/release/capture/restore routes, UV sampling
 FrontEnd	src/core/frontend.rs;src/core/result.rs;src/core/ui_interrupts.rs	verified	Front-end menus, replay/score/practice/music screens, result and pause flows
 Enemy	src/core/enemy.rs	verified	Enemy manager, ECL dispatcher 0x100-0x1B4, motion, callbacks, drops
 Player	src/core/player.rs	verified	Movement, options, shots, collision, damage, death/respawn, auxiliary gauge

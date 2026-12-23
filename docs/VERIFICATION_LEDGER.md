@@ -110,13 +110,13 @@ cargo llvm-cov --all-targets --summary-only
 
 | Metric | Covered | Required | Coverage |
 | :--- | ---: | ---: | ---: |
-| Golden format / pipeline checks | 33 | 33 | 100.00% |
+| Golden format / pipeline checks | 35 | 35 | 100.00% |
 | Headless scenarios | 31 | 31 | 100.00% |
 | Live-asset scenarios | 14 | 14 | 100.00% |
 | All required scenarios | 45 | 45 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 309.
+Detected Rust `#[test]` functions: 311.
 
 ### Engineering guardrails
 
@@ -158,6 +158,8 @@ Guardrails passing: 3 / 3 (100.00%).
 | ANM render mode 7 per-corner photo blend | anm | `test:src/core/anm.rs::render_mode_7_photo_blends_each_fixed_quad_corner_by_distance` | covered | Fixed-quad world distances, float target fade, farColor with preserved alpha and no mixColor |
 | ANM render mode 8 linear vertex fog | anm | `test:src/core/anm.rs::render_mode_8_applies_per_vertex_linear_fog_when_enabled` | covered | Per-vertex eye-space fog factor, fog start/end/color publication and supervisor fog enable gate |
 | Stage camera globals publication | stage | `test:src/core/stage.rs::stage_update_publishes_camera_and_fog_to_anm_globals` | covered | Published camera position/fog alias sync to ANM background camera and photo blend |
+| ANM surface preload/load/restore | capture | `test:src/core/anm.rs::surface_preload_load_release_and_backbuffer_restore_copy` | covered | 32-slot surface table, staged image decode, release, lazy primary restore and backbuffer copies |
+| ANM capture to surface | rendering | `test:src/core/anm.rs::capture_to_surface_captures_backbuffer_rect_and_mirrors_backup` | covered | Frame rectangle capture into fresh primary surface plus offscreen backup copy |
 | ECL VM arithmetic and termination | ecl | `test:src/core/ecl.rs::arithmetic_and_terminate` | covered | Tagged stack arithmetic and terminate opcode |
 | Stage script camera fog and clear | stage | `test:src/core/stage.rs::stage_script_sets_camera_direction_fov_fog_and_clear_color` | covered | Stage opcodes updating camera/fog/clear color |
 | Stage early/late draw transition state | stage | `test:src/core/stage.rs::draw_early_late_transition_tint_clear_and_mix_state` | covered | Fog clear, tint/mix state, transition spawn and countdown |

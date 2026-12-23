@@ -78,7 +78,7 @@ cargo run --release --bin port-ledger -- --reference /path/to/N0zoM1z0/th10 --up
 
 | C++ module | Rust target(s) | Status | Functions | Bytes | Notes |
 | :--- | :--- | :--- | ---: | ---: | :--- |
-| `AnmManager` | `src/core/anm.rs`<br>`src/formats/anm.rs`<br>`src/render/gfx.rs` | verified | 136 | 43,334 | ANM VM executor, script opcodes, sprite/texture loading, draw modes including exact 6/7 stage-fog photo blend and mode 8 D3D9 linear vertex fog, UV sampling |
+| `AnmManager` | `src/core/anm.rs`<br>`src/formats/anm.rs`<br>`src/render/gfx.rs` | verified | 136 | 43,334 | ANM VM executor, script opcodes, sprite/texture loading, draw modes including exact 6/7 stage-fog photo blend and mode 8 D3D9 linear vertex fog, 32-slot surface preload/load/release/capture/restore routes, UV sampling |
 | `FrontEnd` | `src/core/frontend.rs`<br>`src/core/result.rs`<br>`src/core/ui_interrupts.rs` | verified | 66 | 43,077 | Front-end menus, replay/score/practice/music screens, result and pause flows |
 | `Enemy` | `src/core/enemy.rs` | verified | 69 | 31,350 | Enemy manager, ECL dispatcher 0x100-0x1B4, motion, callbacks, drops |
 | `Player` | `src/core/player.rs` | verified | 26 | 16,479 | Movement, options, shots, collision, damage, death/respawn, auxiliary gauge |

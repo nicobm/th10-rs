@@ -298,7 +298,16 @@ texture table entries and caches linear and point-filter bind groups.
   when `RequestCaptureRectangle` is pending: it reads the 640x480 frame and
   copies the playfield source rectangle into the destination crop of the
   capture ANM render-target texture, so the pause/result secondary VM displays
-  the captured playfield on the following frame (`MainServiceAnmScreenshots`).
+  the captured playfield on the following frame. `MainServiceAnmScreenshots`
+  services texture requests first and then surface requests
+  (`capture_anm_index`, including UI-transition surface index 8): the
+  transition viewport rectangle is captured into a fresh primary surface of
+  the manager's 32-slot surface table (`surfaces`, `secondary_surfaces`,
+  `surface_info`) and mirrored into its offscreen backup; `preload_surface`,
+  `load_surface`, `release_surface`, `capture_to_surface` and both
+  `copy_surface_to_backbuffer` routes follow the target lifecycle, including
+  lazy primary restoration from the backup and ending teardown releasing
+  surface 0.
 - `GUI_MSG_COMPLETE_STAGE` runs practice unlocks unless Extra difficulty 4;
   stage 6/7 award faith/power bonuses even in replay playback but only
   non-playback clears spawn the ending/result transition and increment the
