@@ -18,5 +18,5 @@
     { "label": "GitHub", "url": "https://github.com/nicobm/th10-rs" }
   ],
   "tags": ["rust", "touhou", "linux", "wayland", "vulkan", "source-port"],
-  "notes": "Pure safe Rust (Edition 2024) port of Touhou 10 v1.00a. Users must supply their own game files (th10.dat, optional thbgm.dat); the repository includes no assets. Initial milestone: platform/installer, formats (THA1/cipher/LZSS, ANM, SCPT/ECL, STD, SHT, scoreth10.dat, replay v5, cfg, thbgm), core RNG/fmath/input/chain/ANM VM/ECL VM/stage runtime, wgpu renderer and oxisound-pulse audio. Full FrontEnd/gameplay state machines are next."
+  "notes": "Pure safe Rust (Edition 2024) port of Touhou 10 v1.00a. Users must supply their own game files (th10.dat, optional thbgm.dat); the repository includes no assets. Boots into the translated front end and runs stage gameplay with players, enemies, bullets, items, bombs, lasers, HUD, dialogue, hints, endings, score entry, replay playback, pause/result menus, and BGM/SE; title/menu and demo polish remain in progress. See README.md and the generated ledgers for current coverage."
 }

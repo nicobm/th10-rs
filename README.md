@@ -34,12 +34,12 @@ Automated Verification Ledger captures use `cargo run --example verify_gameplay 
 
 ## Required Game Files
 
-No game data is included. Supply both files from your Japanese v1.00a copy:
+No game data is included. Supply `th10.dat` from your Japanese v1.00a copy; `thbgm.dat` is optional (the game runs without BGM, but music needs it):
 
 | File | Required | SHA-256 |
 | :--- | :--- | :--- |
 | `th10.dat` | Yes | `1fb1d0ffe34115f563f5feb43755c0feee2315b0ac2b32e2f9e84c81e9433bea` |
-| `thbgm.dat` | Yes | `f4924d62a0d5e7d7c876064cbee1d3e43fbd29a724c7c34f9e0d17516c2c22a4` |
+| `thbgm.dat` | Optional | `f4924d62a0d5e7d7c876064cbee1d3e43fbd29a724c7c34f9e0d17516c2c22a4` |
 
 `th10.exe` is never needed; `th10.cfg` and `scoreth10.dat` are created beside the data. The Chinese-patched `th10c.dat` is not supported.
 
@@ -48,7 +48,7 @@ No game data is included. Supply both files from your Japanese v1.00a copy:
 - **Rust only:** every source file, tool, test, generator, validator, and automation helper in this repository is written in Rust. No Python, shell scripts, C/C++, JavaScript/TypeScript, or other languages are permitted.
 - Rust 2024, `#![forbid(unsafe_code)]`; deterministic game core separate from I/O.
 - `winit` (Wayland-only) and `wgpu` 30 (Vulkan only) with an offscreen 640×480 renderer.
-- Pure-Rust `oxisound-pulse` audio streaming `thbgm.dat` and playing SE from `th10.dat`.
+- Pure-Rust `oxisound-pulse` audio streaming `thbgm.dat` (when present) and playing SE from `th10.dat`.
 - Pure-Rust `/dev/input/js*` gamepad reader and format parsers; `encoding_rs`, `image`, `hound`, `zip`.
 
 
