@@ -116,7 +116,7 @@ cargo llvm-cov --all-targets --summary-only
 | All required scenarios | 45 | 45 | 100.00% |
 | Engineering guardrails | 3 | 3 | 100.00% |
 
-Detected Rust `#[test]` functions: 315.
+Detected Rust `#[test]` functions: 316.
 
 ### Engineering guardrails
 

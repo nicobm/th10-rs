@@ -6,7 +6,7 @@
   "project": "th10-rs",
   "status": "in-progress",
   "targets": ["Linux"],
-  "approach": "Pure-Rust 2024 translation of N0zoM1z0/th10's exact C++ reconstruction of Touhou 10 v1.00a. Native 64-bit Linux, Wayland-only, wgpu Vulkan, safe Rust (#![forbid(unsafe_code)]), and pure-Rust oxisound-pulse audio.",
+  "approach": "Pure-Rust 2024 translation of N0zoM1z0/th10's exact C++ reconstruction of Touhou 10 v1.00a. Native 64-bit Linux, Wayland-only, wgpu Vulkan with OpenGL fallback, safe Rust (#![forbid(unsafe_code)]), and pure-Rust oxisound-pulse audio.",
   "original": {
     "region": "Japan",
     "revision": "1.00a"

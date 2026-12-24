@@ -8,7 +8,7 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
    │
    └─► app (winit Wayland loop, pacing, TH10_INPUT/TH10_SHOT)
           ├─► platform (keymap, padmap, CSD font) + joystick
-          ├─► render/gfx (wgpu Vulkan) ◄── out/drawlist::Recorder
+          ├─► render/gfx (wgpu Vulkan + OpenGL fallback) ◄── out/drawlist::Recorder
           ├─► audio/audio (oxisound-pulse)
           └─► core (no I/O, no GPU, no audio device)
                  frontend  game_manager  game_state  player  enemy  bullet  item
@@ -68,14 +68,14 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
    linear vertex-fog factors from eye-space depth and the renderer mixes RGB
    toward the fog colour after texture modulation while preserving alpha; the
    stage drawing sets a
-   `Scissor(PLAYFIELD)` draw command so the Vulkan renderer clips projected
+   `Scissor(PLAYFIELD)` draw command so the renderer clips projected
    stage quads to the 384×448 playfield. Draw-chain callbacks mirror
    `AnmDrawCallbacks.cpp`: layer 14 clears screen shake and layers 15/16/19
    switch to the full-screen 640×480 UI camera with the scissor cleared, so
    the `front.anm` frame/sidebar and HUD VMs are not clipped to the playfield.
    Without title assets the app falls back to a diagnostic text frame — and
    `Gfx::render` renders it into a 640×480 `Rgba8Unorm` frame texture, then
-   aspect-fits that texture onto the Vulkan swapchain with linear-clamped
+   aspect-fits that texture onto the swapchain with linear-clamped
    presentation scaling (`Linear` + `ClampToEdge`) and a whole-pixel rounded,
    centered 4:3 viewport, matching th08-rs and the original D3D9 fullscreen
    look without stair-step aliasing at non-integer window scales. ANM sprites

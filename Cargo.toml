@@ -87,7 +87,7 @@ oxisound-core = "0.2.1"
 oxisound-pulse = "0.2.1"
 sha2 = "0.10"
 thiserror = "2"
-wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "gles", "wgsl"] }
 winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita", "rwh_06"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
