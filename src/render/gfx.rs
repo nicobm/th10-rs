@@ -1,4 +1,5 @@
-//! `wgpu` 30 Vulkan renderer for 640×480 command lists.
+//! `wgpu` 30 renderer for 640×480 command lists: pure Vulkan by default or
+//! pure OpenGL/EGL with the `gl` feature.
 
 use std::fs;
 use std::path::PathBuf;
@@ -210,16 +211,22 @@ async fn request_device(adapter: &wgpu::Adapter) -> anyhow::Result<(wgpu::Device
         .await?)
 }
 
-fn forces_gl_backend(value: Option<&str>) -> bool {
-    value.is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "gl" | "zink"))
+/// `GameWindow::InitD3dRendering` backend selection replacement: each binary
+/// compiles exactly one graphics backend selected at build time by the
+/// mutually exclusive `vulkan` / `gl` Cargo features.
+#[cfg(all(feature = "vulkan", not(feature = "gl")))]
+fn backend_order() -> [wgpu::Backends; 1] {
+    [wgpu::Backends::VULKAN]
 }
 
-fn backend_order(force_gl: bool) -> [wgpu::Backends; 2] {
-    if force_gl {
-        [wgpu::Backends::GL, wgpu::Backends::VULKAN]
-    } else {
-        [wgpu::Backends::VULKAN, wgpu::Backends::GL]
-    }
+#[cfg(all(feature = "gl", not(feature = "vulkan")))]
+fn backend_order() -> [wgpu::Backends; 1] {
+    [wgpu::Backends::GL]
+}
+
+#[cfg(all(feature = "vulkan", feature = "gl"))]
+fn backend_order() -> [wgpu::Backends; 0] {
+    []
 }
 
 impl Gfx {
@@ -228,10 +235,9 @@ impl Gfx {
         display: winit::event_loop::OwnedDisplayHandle,
     ) -> anyhow::Result<Self> {
         let size = window.inner_size();
-        let force_gl = forces_gl_backend(std::env::var("TH10_BACKEND").ok().as_deref());
         let mut chosen = None;
         let mut errors = Vec::new();
-        for backend in backend_order(force_gl) {
+        for backend in backend_order() {
             let mut desc =
                 wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display.clone()));
             desc.backends = backend;
@@ -1048,20 +1054,16 @@ impl Renderer for Gfx {
 mod tests {
     use super::*;
 
+    #[cfg(all(feature = "vulkan", not(feature = "gl")))]
     #[test]
-    fn backend_order_prefers_vulkan_and_honors_gl_override() {
-        assert!(forces_gl_backend(Some("gl")));
-        assert!(forces_gl_backend(Some("ZINK")));
-        assert!(!forces_gl_backend(Some("vulkan")));
-        assert!(!forces_gl_backend(None));
-        assert_eq!(
-            backend_order(false),
-            [wgpu::Backends::VULKAN, wgpu::Backends::GL]
-        );
-        assert_eq!(
-            backend_order(true),
-            [wgpu::Backends::GL, wgpu::Backends::VULKAN]
-        );
+    fn backend_order_is_vulkan_only() {
+        assert_eq!(backend_order(), [wgpu::Backends::VULKAN]);
+    }
+
+    #[cfg(all(feature = "gl", not(feature = "vulkan")))]
+    #[test]
+    fn backend_order_is_gl_only() {
+        assert_eq!(backend_order(), [wgpu::Backends::GL]);
     }
 
     fn quad(uv0: [f32; 2], uv1: [f32; 2]) -> [Vertex; 4] {

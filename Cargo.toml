@@ -70,6 +70,19 @@ needless_question_mark = "allow"
 manual_range_contains = "allow"
 useless_conversion = "allow"
 
+[features]
+default = ["vulkan"]
+
+# Shared native platform (Wayland window/input via winit + runtime-loaded wgpu).
+platform = ["dep:winit", "dep:wgpu"]
+
+# Pure Vulkan renderer (default): no OpenGL/EGL crates are compiled.
+vulkan = ["platform", "wgpu/vulkan"]
+
+# Pure OpenGL/EGL fallback: no Vulkan backend is compiled.
+# Build with `--no-default-features --features gl` on hosts without Vulkan.
+gl = ["platform", "wgpu/gles"]
+
 [dependencies]
 anyhow = "1.0.104"
 ab_glyph = "0.2.32"
@@ -87,8 +100,12 @@ oxisound-core = "0.2.1"
 oxisound-pulse = "0.2.1"
 sha2 = "0.10"
 thiserror = "2"
-wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "gles", "wgsl"] }
-winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita", "rwh_06"] }
+wgpu = { version = "30", optional = true, default-features = false, features = [
+    "std",
+    "parking_lot",
+    "wgsl",
+] }
+winit = { version = "0.30", optional = true, default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita", "rwh_06"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.dev]

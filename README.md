@@ -1,6 +1,6 @@
 # th10-rs _(th10)_
 
-Pure-Rust Wayland/Vulkan translation (TH10 v1.00a) of 東方風神録　～ Mountain of Faith.
+Pure-Rust Wayland/Vulkan/OpenGL translation (TH10 v1.00a) of 東方風神録　～ Mountain of Faith.
 
 Direct Wayland, Linux-only, pure safe Rust reimplementation of **東方風神録　～ Mountain of Faith.** (TH10 v1.00a), translated from [N0zoM1z0/th10](https://github.com/N0zoM1z0/th10) and built like [th06-rs](https://github.com/nicobm/th06-rs), [th07-rs](https://github.com/nicobm/th07-rs), and [th08-rs](https://github.com/nicobm/th08-rs). No `unsafe`, no X11, no SDL, no C/C++ game code, no launcher UI. The repository is `th10-rs`; the Cargo package and binary are `th10`.
 
@@ -8,15 +8,22 @@ The game boots into the translated front end and runs stage gameplay with player
 
 ## Install
 
-Dependencies: Rust with Edition 2024 support + a C linker, a Wayland session, Vulkan (or OpenGL/Mesa Zink fallback), and PipeWire/PulseAudio. No C audio/input development libraries are required.
+Dependencies: Rust with Edition 2024 support + a C linker, a Wayland session, Vulkan or OpenGL/EGL (Mesa Zink), and PipeWire/PulseAudio. No C audio/input development libraries are required. The build is either pure Vulkan or pure OpenGL/EGL, never both:
 
 ```bash
+# Pure Vulkan (default):
 cargo build --release
+
+# Pure OpenGL/EGL without Vulkan:
+cargo build --release --no-default-features --features gl
+
 cargo run --release -- install "/path/to/touhou10_folder_or_archive.zip"
 th10
 ```
 
-`--release` is recommended for playable performance.
+The two Cargo features `vulkan` and `gl` are mutually exclusive; enabling both fails at compile time, so `cargo build --release --features gl` (which would keep `vulkan` active through the default features) is rejected. The default `vulkan` build does not compile `glow` or `khronos-egl`, and the `gl` build does not compile the `wgpu` Vulkan backend (`ash`).
+
+At build time `build.rs` checks for a Vulkan loader and ICD JSON on the host and warns with the exact pure-GL command when the default Vulkan-only build is requested on a machine without Vulkan. Cargo resolves features before `build.rs` runs, so `build.rs` cannot switch automatically from `vulkan` to `gl`; it only detects and warns. That is why the two build commands above are explicit. `--release` is recommended for playable performance.
 
 ## Usage
 
@@ -28,7 +35,7 @@ th10 --version    # th10 v1.0.0 (commit <short-hash>)
 
 `--version` (also `-V` / `version`) prints the SemVer version from `Cargo.toml` and the embedded short git commit without requiring assets or a display.
 
-Controls: `WASD`/arrows move, `Z`/`J` shot/confirm, `X`/`K` bomb/cancel, `Shift`/`L` focus, `I`/`Ctrl` skip, `Enter` accept, `Esc` pause/back, `F11` fullscreen. Plug-and-play Xbox-layout gamepad: `A` shot/confirm, `B` bomb/cancel, `RB` focus, `X` skip, `Start` pause/menu. Useful flags: `TH10_BACKEND=gl` (force OpenGL/Zink), `TH10_NO_AUDIO=1`, `TH10_NO_GAMEPAD=1`, `TH10_FONT`, `TH10_DIR`.
+Controls: `WASD`/arrows move, `Z`/`J` shot/confirm, `X`/`K` bomb/cancel, `Shift`/`L` focus, `I`/`Ctrl` skip, `Enter` accept, `Esc` pause/back, `F11` fullscreen. Plug-and-play Xbox-layout gamepad: `A` shot/confirm, `B` bomb/cancel, `RB` focus, `X` skip, `Start` pause/menu. The graphics backend is fixed at build time (pure Vulkan or pure OpenGL/EGL). Useful flags: `TH10_NO_AUDIO=1`, `TH10_NO_GAMEPAD=1`, `TH10_FONT`, `TH10_DIR`.
 
 Automated Verification Ledger captures use `cargo run --example verify_gameplay -- /path/to/th10_assets`. Harness-only flags set by that tool are `TH10_HEADLESS=1` (hidden Wayland window, no fullscreen), `TH10_FAST_FRAMES=1` (60 Hz logic without wall-clock wait, swapchain presentation skipped and capture rendered offscreen), `TH10_FAST_BOOT=1`, `TH10_DUMP_FRAME=<png>`, `TH10_DUMP_AT_FRAME=<frame>`, `TH10_EXIT_AFTER_FRAMES=<frame>`, `TH10_SCRIPT_KEYS=<ranges>`, `TH10_INVULN=1` (long boss-flow capture only), `TH10_SE_LOG=1` (live audio-path diagnostics) and `TH10_VERIFY_ENDING=1` (direct ending playback capture only). Do **not** set these for normal play, manual debugging or interactive playtests; launch `th10` normally so the visible fullscreen Wayland window and normal input remain unchanged.
 
@@ -47,7 +54,7 @@ No game data is included. Supply `th10.dat` from your Japanese v1.00a copy; `thb
 
 - **Rust only:** every source file, tool, test, generator, validator, and automation helper in this repository is written in Rust. No Python, shell scripts, C/C++, JavaScript/TypeScript, or other languages are permitted.
 - Rust 2024, `#![forbid(unsafe_code)]`; deterministic game core separate from I/O.
-- `winit` (Wayland-only) and `wgpu` 30 (Vulkan with OpenGL/Zink fallback) with an offscreen 640×480 renderer.
+- `winit` (Wayland-only) and `wgpu` 30 (pure Vulkan default via `wgpu/vulkan`, or pure OpenGL/EGL via `--no-default-features --features gl` with `wgpu/gles`; the two features are mutually exclusive) with an offscreen 640×480 renderer.
 - Pure-Rust `oxisound-pulse` audio streaming `thbgm.dat` (when present) and playing SE from `th10.dat`.
 - Pure-Rust `/dev/input/js*` gamepad reader and format parsers; `encoding_rs`, `image`, `hound`, `zip`.
 
