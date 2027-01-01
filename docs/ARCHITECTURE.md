@@ -7,7 +7,7 @@ layout of `th06-rs`, `th07-rs` and `th08-rs`.
 bin/th10 ──► installer / startup / sources ──► formats (pure byte parsers)
    │
    └─► app (winit Wayland loop, pacing, TH10_INPUT/TH10_SHOT)
-          ├─► platform (keymap, padmap, CSD font) + joystick
+          ├─► platform (keymap, padmap) + joystick
           ├─► render/gfx (wgpu pure Vulkan or pure OpenGL/EGL) ◄── out/drawlist::Recorder
           ├─► audio/audio (oxisound-pulse)
           └─► core (no I/O, no GPU, no audio device)

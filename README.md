@@ -23,7 +23,7 @@ th10
 
 The two Cargo features `vulkan` and `gl` are mutually exclusive; enabling both fails at compile time, so `cargo build --release --features gl` (which would keep `vulkan` active through the default features) is rejected. The default `vulkan` build does not compile `glow` or `khronos-egl`, and the `gl` build does not compile the `wgpu` Vulkan backend (`ash`).
 
-At build time `build.rs` checks for a Vulkan loader and ICD JSON on the host and warns with the exact pure-GL command when the default Vulkan-only build is requested on a machine without Vulkan. Cargo resolves features before `build.rs` runs, so `build.rs` cannot switch automatically from `vulkan` to `gl`; it only detects and warns. That is why the two build commands above are explicit. `--release` is recommended for playable performance.
+At build time `build.rs` uses pure Rust: `gix` reads the git commit/dirty state and direct filesystem/`/etc/ld.so.conf` probing checks for a Vulkan loader and ICD JSON on the host, warning with the exact pure-GL command when the default Vulkan-only build is requested on a machine without Vulkan. It never spawns `git`, `ldconfig` or other external tools. Cargo resolves features before `build.rs` runs, so `build.rs` cannot switch automatically from `vulkan` to `gl`; it only detects and warns. That is why the two build commands above are explicit. `--release` is recommended for playable performance.
 
 ## Usage
 
@@ -54,9 +54,13 @@ No game data is included. Supply `th10.dat` from your Japanese v1.00a copy; `thb
 
 - **Rust only:** every source file, tool, test, generator, validator, and automation helper in this repository is written in Rust. No Python, shell scripts, C/C++, JavaScript/TypeScript, or other languages are permitted.
 - Rust 2024, `#![forbid(unsafe_code)]`; deterministic game core separate from I/O.
-- `winit` (Wayland-only) and `wgpu` 30 (pure Vulkan default via `wgpu/vulkan`, or pure OpenGL/EGL via `--no-default-features --features gl` with `wgpu/gles`; the two features are mutually exclusive) with an offscreen 640×480 renderer.
+- `winit` (Wayland-only, without `sctk-adwaita`/fontconfig/`fc-match` client-side decorations) and `wgpu` 30 (pure Vulkan default via `wgpu/vulkan`, or pure OpenGL/EGL via `--no-default-features --features gl` with `wgpu/gles`; the two features are mutually exclusive) with an offscreen 640×480 renderer.
 - Pure-Rust `oxisound-pulse` audio streaming `thbgm.dat` (when present) and playing SE from `th10.dat`.
 - Pure-Rust `/dev/input/js*` gamepad reader and format parsers; `encoding_rs`, `image`, `hound`, `zip`.
+
+### Runtime dependency audit
+
+The repository and its build scripts are 100% safe Rust with no vendored crates, and no external commands are spawned by the game or build script. The binary links only the standard Linux runtime (`libc`, `libm`, `libgcc_s`, `ld-linux`), but the current Wayland window/input path and GPU renderer dynamically load `libwayland-client`, `libxkbcommon` and `libvulkan` (or `libEGL`/`libwayland-egl` with the `gl` feature). See [docs/PURE_RUST_AUDIT.md](docs/PURE_RUST_AUDIT.md) for the before/after audit and [docs/RUNTIME_REDUCTION_PLAN.md](docs/RUNTIME_REDUCTION_PLAN.md) for the separate high-effort plan to remove those libraries (CPU RGBA renderer, `wl_shm` presentation, raw keycode input).
 
 
 ## Translation Ledger

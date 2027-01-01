@@ -1,7 +1,5 @@
-//! Platform services: Wayland keyboard state, Linux joystick polling and CSD
-//! font configuration.
+//! Platform services: Wayland keyboard state and Linux joystick polling.
 
-pub mod csd_font;
 #[cfg(feature = "platform")]
 pub mod keymap;
 pub mod main;

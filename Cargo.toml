@@ -105,8 +105,12 @@ wgpu = { version = "30", optional = true, default-features = false, features = [
     "parking_lot",
     "wgsl",
 ] }
-winit = { version = "0.30", optional = true, default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita", "rwh_06"] }
+winit = { version = "0.30", optional = true, default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+# Build-time git identity without spawning external processes.
+gix = { version = "0.90", default-features = false, features = ["status", "sha1"] }
 
 [profile.dev]
 debug = "line-tables-only"

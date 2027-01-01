@@ -11,19 +11,6 @@ fn is_zip(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
 }
 
-fn reexec_with_fontconfig(path: PathBuf, args: &[String]) {
-    use std::os::unix::process::CommandExt;
-    let Ok(exe) = std::env::current_exe() else {
-        eprintln!("warning: could not locate this executable for FONTCONFIG_FILE");
-        return;
-    };
-    let err = std::process::Command::new(exe)
-        .args(args)
-        .env("FONTCONFIG_FILE", path)
-        .exec();
-    eprintln!("warning: could not re-exec with FONTCONFIG_FILE: {err}");
-}
-
 fn fail(message: impl std::fmt::Display) -> ExitCode {
     eprintln!("Error: {message}");
     ExitCode::FAILURE
@@ -120,10 +107,6 @@ fn main() -> ExitCode {
         }
     };
     let _ = std::fs::create_dir_all(dir.join("replay"));
-
-    if let Some(path) = th10::platform::csd_font::configure(th10::app::WINDOW_TITLE) {
-        reexec_with_fontconfig(path, &raw_args);
-    }
 
     let logger = env_logger::Builder::from_default_env().build();
     let max = logger.filter();
