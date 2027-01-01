@@ -30,10 +30,10 @@ At build time `build.rs` uses pure Rust: `gix` reads the git commit/dirty state 
 ```bash
 th10
 th10 --assets /path/to/th10_folder
-th10 --version    # th10 v1.0.0 (commit <short-hash>)
+th10 --version    # th10 (commit <short-hash>)
 ```
 
-`--version` (also `-V` / `version`) prints the SemVer version from `Cargo.toml` and the embedded short git commit without requiring assets or a display.
+`--version` (also `-V` / `version`) prints the embedded short git commit without requiring assets or a display.
 
 Controls: `WASD`/arrows move, `Z`/`J` shot/confirm, `X`/`K` bomb/cancel, `Shift`/`L` focus, `I`/`Ctrl` skip, `Enter` accept, `Esc` pause/back, `F11` fullscreen. Plug-and-play Xbox-layout gamepad: `A` shot/confirm, `B` bomb/cancel, `RB` focus, `X` skip, `Start` pause/menu. The graphics backend is fixed at build time (pure Vulkan or pure OpenGL/EGL). Useful flags: `TH10_NO_AUDIO=1`, `TH10_NO_GAMEPAD=1`, `TH10_FONT`, `TH10_DIR`.
 

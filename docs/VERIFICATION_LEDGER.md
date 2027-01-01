@@ -169,7 +169,7 @@ Guardrails passing: 3 / 3 (100.00%).
 | Startup version archive lookup | startup | `test:src/startup.rs::startup_version_loads_archive_and_exact_version_name` | covered | th10.dat and th10_0100a.ver startup loader path |
 | ZWave streaming wave buffer model | audio | `test:src/audio/zwave.rs::streaming_factory_sets_notifications_and_handles_playback` | covered | DirectSound buffer notifications, streaming fill/silence/loop progress and reset |
 | Windows Shell Link .lnk local path | config | `test:src/platform/main.rs::running_instance_shutdown_checks_and_config_dialog` | covered | ShellLink LinkInfo local base path resolution used by ResolveShortcut startup title chain |
-| CLI version identity | cli | `test:tools/cli.rs::version_reports_package_and_commit_without_assets` | covered | --version/-V report package version and embedded git commit without assets |
+| CLI version identity | cli | `test:tools/cli.rs::version_reports_commit_without_assets` | covered | --version/-V report embedded git commit without assets |
 
 ### Required scenario coverage
 

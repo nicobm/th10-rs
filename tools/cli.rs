@@ -92,7 +92,7 @@ fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
 }
 
 #[test]
-fn version_reports_package_and_commit_without_assets() {
+fn version_reports_commit_without_assets() {
     let cwd = std::env::temp_dir().join(format!("th10_cli_version_{}", std::process::id()));
     std::fs::create_dir_all(&cwd).expect("create temp dir");
     for args in [&["--version"][..], &["-V"][..], &["version"][..]] {
@@ -109,7 +109,7 @@ fn version_reports_package_and_commit_without_assets() {
         );
         let text = stdout(&output);
         assert_eq!(text.trim_end(), th10::version::label());
-        assert!(text.contains(th10::version::VERSION));
+        assert!(text.starts_with("th10 (commit "));
         assert!(text.contains(th10::version::GIT_COMMIT));
     }
     let _ = std::fs::remove_dir_all(&cwd);
@@ -132,12 +132,12 @@ fn help_and_version_without_home_or_display() {
     let help = sb.command().arg("--help").output().expect("unexpected unwrap");
     let help = String::from_utf8_lossy(&help.stdout);
     assert!(help.contains("th10 --version"));
-    assert!(help.contains("Show version and build commit"));
+    assert!(help.contains("Show build commit"));
     for flag in ["--version", "-V", "version"] {
         let out = sb.command().arg(flag).output().expect("unexpected unwrap");
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert_eq!(stdout.trim(), th10::version::label(), "flag {flag}");
-        assert!(stdout.contains(th10::version::VERSION));
+        assert!(stdout.starts_with("th10 (commit "));
         assert!(stdout.contains(th10::version::GIT_COMMIT));
     }
     assert!(!sb.installed_data().exists());
