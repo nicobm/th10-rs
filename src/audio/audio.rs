@@ -62,6 +62,43 @@ const OUT_RATE: u32 = 44100;
 const CHANNELS: usize = 2;
 const CHUNK_FRAMES: usize = 512;
 
+const AUDIO_DEBUG_HISTORY_LIMIT: usize = 96;
+static AUDIO_DEBUG_HISTORY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static AUDIO_STATUS: Mutex<Option<Result<String, String>>> = Mutex::new(None);
+
+fn push_audio_history(history: &mut Vec<String>, line: String) {
+    if history.len() >= AUDIO_DEBUG_HISTORY_LIMIT {
+        history.remove(0);
+    }
+    history.push(line);
+}
+
+/// Records an audio diagnostic line for the startup failure report and, when
+/// `TH10_AUDIO_DEBUG` is set, also prints it to `stderr`.
+pub(crate) fn audio_debug(args: std::fmt::Arguments<'_>) {
+    let line = args.to_string();
+    push_audio_history(&mut lock(&AUDIO_DEBUG_HISTORY), line.clone());
+    if std::env::var_os("TH10_AUDIO_DEBUG").is_some() {
+        eprintln!("[audio] {line}");
+    }
+}
+
+/// Returns the recent audio diagnostic history (oldest first, bounded).
+pub(crate) fn recent_audio_debug() -> Vec<String> {
+    lock(&AUDIO_DEBUG_HISTORY).clone()
+}
+
+fn set_audio_status(status: Result<String, String>) {
+    *lock(&AUDIO_STATUS) = Some(status);
+}
+
+/// Result of opening the real-time audio stream, for startup diagnostics.
+pub fn audio_status() -> Result<String, String> {
+    lock(&AUDIO_STATUS)
+        .clone()
+        .unwrap_or_else(|| Err("audio backend not initialized".to_owned()))
+}
+
 #[derive(Clone)]
 struct Wave {
     samples: Vec<[f32; 2]>,
@@ -299,6 +336,9 @@ fn open_stream(mixer: Arc<Mutex<Mixer>>, lost: Arc<AtomicBool>) -> anyhow::Resul
                             std::thread::sleep(std::time::Duration::from_millis(4));
                         }
                         Err(e) => {
+                            audio_debug(format_args!(
+                                "audio stream write failed; thread exiting: {e}"
+                            ));
                             log::warn!("audio error: {e}");
                             lost.store(true, Ordering::Relaxed);
                             break 'audio;
@@ -326,6 +366,7 @@ fn open_stream(mixer: Arc<Mutex<Mixer>>, lost: Arc<AtomicBool>) -> anyhow::Resul
             // during graceful shutdown.
             std::mem::forget(device);
         })?;
+    audio_debug(format_args!("Pulse/PipeWire output stream opened"));
     log::info!("audio: oxisound-pulse {OUT_RATE} Hz × {CHANNELS}");
     Ok(Box::new(PulseStream {
         stop,
@@ -376,11 +417,30 @@ impl Audio {
         }
         self.started = true;
         if self.no_audio {
+            set_audio_status(Err("disabled by TH10_NO_AUDIO".to_owned()));
+            audio_debug(format_args!("audio disabled by TH10_NO_AUDIO"));
+            self.load_bgm_table();
             return;
         }
+        let runtime_dir =
+            std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "<unset>".to_owned());
+        audio_debug(format_args!(
+            "opening default Pulse/PipeWire sink (XDG_RUNTIME_DIR={runtime_dir})"
+        ));
         match open_stream(self.mixer.clone(), self.lost.clone()) {
-            Ok(s) => self.stream = Some(s),
-            Err(e) => log::warn!("audio disabled: {e:#}"),
+            Ok(s) => {
+                self.stream = Some(s);
+                set_audio_status(Ok(
+                    "PipeWire/PulseAudio via oxisound-pulse (44.1 kHz stereo)".to_owned(),
+                ));
+                audio_debug(format_args!("audio thread started"));
+            }
+            Err(e) => {
+                let message = format!("Pulse/PipeWire open failed: {e:#}");
+                set_audio_status(Err(message.clone()));
+                audio_debug(format_args!("{message}"));
+                log::warn!("audio disabled: {e:#}");
+            }
         }
         self.load_se();
         self.load_bgm_table();
@@ -403,8 +463,16 @@ impl Audio {
                     .and_then(|b| parse_wav(&b))
                     .map(Arc::new);
                 let w = match w {
-                    Ok(w) => Some(w),
+                    Ok(w) => {
+                        audio_debug(format_args!(
+                            "sfx decoded {name}: frames={} rate={}",
+                            w.samples.len(),
+                            w.rate
+                        ));
+                        Some(w)
+                    }
                     Err(e) => {
+                        audio_debug(format_args!("sfx decode failed {name}: {e:#}"));
                         log::warn!("{name}: {e:#}");
                         None
                     }
@@ -417,6 +485,11 @@ impl Audio {
                 ..Voice::default()
             });
         }
+        audio_debug(format_args!(
+            "load_se: decoded {} of {} SFX files",
+            voices.iter().filter(|v| v.wave.is_some()).count(),
+            SOUND_FILE_NAMES.len()
+        ));
         lock(&self.mixer).voices = voices;
     }
 
@@ -432,8 +505,18 @@ impl Audio {
             .or_else(|| self.source.read_disk("thbgm.fmt"));
         if let Some(fmt) = fmt {
             self.tracks = parse_fmt(&fmt);
+            audio_debug(format_args!(
+                "load_bgm_table: thbgm.fmt loaded {} tracks",
+                self.tracks.len()
+            ));
+        } else {
+            audio_debug(format_args!("load_bgm_table: thbgm.fmt not found"));
         }
         if let Some(data) = self.source.read_disk("thbgm.dat") {
+            audio_debug(format_args!(
+                "load_bgm_table: thbgm.dat loaded {} bytes",
+                data.len()
+            ));
             self.bgm_data = Some(Arc::new(data));
         }
     }
@@ -444,21 +527,32 @@ impl Audio {
         self.ensure_started();
         let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
         let Some(track) = self.tracks.iter().find(|t| t.name == base).cloned() else {
+            audio_debug(format_args!("play_bgm: {base} not in thbgm.fmt"));
             return;
         };
         self.play_track(&track);
     }
 
     pub fn play_track(&mut self, track: &Track) {
+        audio_debug(format_args!(
+            "play_bgm: {} offset={} length={}",
+            track.name, track.start_offset, track.total_length
+        ));
         if self.no_audio {
             return;
         }
         let Some(data) = &self.bgm_data else {
+            audio_debug(format_args!("play_bgm: thbgm.dat not loaded"));
             return;
         };
         let start = track.start_offset as usize;
         let len = track.total_length as usize;
         let Some(slice) = data.get(start..start + len) else {
+            audio_debug(format_args!(
+                "play_bgm: {} range {start}..{} outside thbgm.dat",
+                track.name,
+                start.saturating_add(len)
+            ));
             return;
         };
         let mut samples = Vec::with_capacity(len / 4);
@@ -490,16 +584,19 @@ impl Audio {
     }
 
     pub fn stop_bgm(&mut self) {
+        audio_debug(format_args!("stop_bgm"));
         lock(&self.mixer).stopped = true;
     }
 
     pub fn pause_bgm(&mut self, paused: bool) {
+        audio_debug(format_args!("pause_bgm paused={paused}"));
         lock(&self.mixer).stopped = paused;
     }
 
     /// `CSound::FadeOut` / `SOUND_COMMAND_FADE_BGM`: start a 60 Hz linear
     /// fade-out over `seconds` seconds; `ServiceBgmFades` advances it.
     pub fn fade_bgm(&mut self, seconds: f32) {
+        audio_debug(format_args!("fade_bgm {seconds}s"));
         let frames = (seconds * 60.0) as i32;
         let mut m = lock(&self.mixer);
         if m.music.is_some() {
@@ -518,6 +615,7 @@ impl Audio {
     }
 
     pub fn release_bgm(&mut self) {
+        audio_debug(format_args!("release_bgm"));
         let mut m = lock(&self.mixer);
         m.music = None;
         m.bgm_fade = None;
@@ -656,11 +754,37 @@ impl Audio {
     pub fn track_names(&self) -> Vec<String> {
         self.tracks.iter().map(|t| t.name.clone()).collect()
     }
+
+    pub fn bgm_track_count(&self) -> usize {
+        self.tracks.len()
+    }
+
+    pub fn sfx_clip_count(&self) -> usize {
+        lock(&self.mixer)
+            .voices
+            .iter()
+            .filter(|voice| voice.wave.is_some())
+            .count()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_history_is_bounded() {
+        let mut history = Vec::new();
+        for i in 0..(AUDIO_DEBUG_HISTORY_LIMIT + 12) {
+            push_audio_history(&mut history, format!("line {i}"));
+        }
+        assert_eq!(history.len(), AUDIO_DEBUG_HISTORY_LIMIT);
+        assert_eq!(history[0], "line 12");
+        assert_eq!(
+            history[AUDIO_DEBUG_HISTORY_LIMIT - 1],
+            format!("line {}", AUDIO_DEBUG_HISTORY_LIMIT + 11)
+        );
+    }
 
     #[test]
     fn wav_parse_and_mix() {

@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use wgpu::util::DeviceExt;
 
@@ -229,6 +229,41 @@ fn backend_order() -> [wgpu::Backends; 0] {
     []
 }
 
+/// Human-readable graphics backend selected at compile time.
+#[cfg(all(feature = "vulkan", not(feature = "gl")))]
+pub const VIDEO_BACKEND_NAME: &str = "Vulkan (wgpu)";
+
+/// Human-readable graphics backend selected at compile time.
+#[cfg(all(feature = "gl", not(feature = "vulkan")))]
+pub const VIDEO_BACKEND_NAME: &str = "OpenGL/EGL (wgpu)";
+
+/// Human-readable graphics backend selected at compile time.
+#[cfg(not(any(feature = "vulkan", feature = "gl")))]
+pub const VIDEO_BACKEND_NAME: &str = "none";
+
+static VIDEO_ADAPTER_INFO: OnceLock<String> = OnceLock::new();
+static VIDEO_INIT_ERROR: OnceLock<String> = OnceLock::new();
+
+/// Adapter details reported by wgpu after the renderer initializes.
+#[must_use]
+pub fn video_adapter_info() -> Option<&'static str> {
+    VIDEO_ADAPTER_INFO.get().map(String::as_str)
+}
+
+/// Renderer initialization error, if wgpu backend selection failed.
+#[must_use]
+pub fn video_init_error() -> Option<&'static str> {
+    VIDEO_INIT_ERROR.get().map(String::as_str)
+}
+
+fn record_adapter_info(adapter: &wgpu::Adapter) {
+    let info = adapter.get_info();
+    let _ = VIDEO_ADAPTER_INFO.set(format!(
+        "{} ({:?}, driver: {})",
+        info.name, info.backend, info.driver
+    ));
+}
+
 impl Gfx {
     pub async fn new(
         window: Arc<winit::window::Window>,
@@ -266,9 +301,12 @@ impl Gfx {
             break;
         }
         let (instance, surface, adapter) = chosen.ok_or_else(|| {
-            anyhow::anyhow!("no usable GPU backend: {}", errors.join("; "))
+            let message = format!("no usable GPU backend: {}", errors.join("; "));
+            let _ = VIDEO_INIT_ERROR.set(message.clone());
+            anyhow::anyhow!(message)
         })?;
         let info = adapter.get_info();
+        record_adapter_info(&adapter);
         log::info!(
             "adapter: {} ({:?}, {:?})",
             info.name,

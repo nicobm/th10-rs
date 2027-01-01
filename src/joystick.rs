@@ -252,6 +252,12 @@ fn disabled() -> bool {
 }
 
 impl Joystick {
+    /// Number of verified gamepads currently opened by the hotplug monitor.
+    #[must_use]
+    pub fn connected_count(&self) -> usize {
+        usize::from(self.dev.is_some())
+    }
+
     pub fn new() -> Self {
         if disabled() {
             return Self::default();
