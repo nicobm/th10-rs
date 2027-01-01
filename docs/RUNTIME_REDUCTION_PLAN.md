@@ -2,8 +2,7 @@
 
 Goal: a single pure-Rust safe binary whose only ELF dependencies are the
 standard Linux/Rust runtime (`libc`, `libm`, `libgcc_s`, `ld-linux`) and whose
-runtime uses no `libwayland-client`, `libxkbcommon`, `libvulkan`, `libEGL` or
-GPU driver. This is deliberately **not** part of the low/medium cleanup change:
+runtime uses no `libwayland-client`, `libxkbcommon`, `libvulkan` or GPU driver. This is deliberately **not** part of the low/medium cleanup change:
 it replaces the windowing, input and rendering architecture.
 
 ## 1. CPU renderer to RGBA framebuffer
@@ -20,8 +19,7 @@ it replaces the windowing, input and rendering architecture.
   software at window scale. Keep `TH10_SHOT` / `TH10_DUMP_FRAME` reading the
   same RGBA buffer.
 - Remove `wgpu`, `wgpu-core`, `wgpu-hal`, `wgpu-types`, `naga`, `ash`,
-  `gpu-allocator`, `khronos-egl`, `glow` and the `vulkan`/`gl` Cargo features
-  and everything they pull in.
+  `gpu-allocator` and the `vulkan` Cargo feature and everything they pull in.
 - Risk/effort: high. Needs pixel-parity tests for blend/fog/filtering and a
   performance check for 60 Hz at 640×480 (the game's draw lists are modest).
 
@@ -65,8 +63,8 @@ it replaces the windowing, input and rendering architecture.
    against the existing `wgpu` captures.
 2. Switch presentation to the `wayland-backend` `rs` + `wl_shm` path behind a
    temporary feature; remove `winit` and `xkbcommon-dl` after parity.
-3. Delete `vulkan`/`gl` features, `wgpu`/`ash`/`khronos-egl`/`glow` and the
-   `libloading`/`dlib` graph; remove `cc`/`pkg-config` build dependencies once
+3. Delete the `vulkan` feature, `wgpu`/`ash` and the `libloading`/`dlib`
+   graph; remove `cc`/`pkg-config` build dependencies once
    `wayland-backend` no longer selects the system backend.
 4. Confirm `cargo tree -e all -i cc` and `-i pkg-config` are empty and
    `ldd target/release/th10` lists only the standard runtime.

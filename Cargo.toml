@@ -76,12 +76,8 @@ default = ["vulkan"]
 # Shared native platform (Wayland window/input via winit + runtime-loaded wgpu).
 platform = ["dep:winit", "dep:wgpu"]
 
-# Pure Vulkan renderer (default): no OpenGL/EGL crates are compiled.
+# Pure Vulkan renderer: this port only supports Vulkan.
 vulkan = ["platform", "wgpu/vulkan"]
-
-# Pure OpenGL/EGL fallback: no Vulkan backend is compiled.
-# Build with `--no-default-features --features gl` on hosts without Vulkan.
-gl = ["platform", "wgpu/gles"]
 
 [dependencies]
 anyhow = "1.0.104"

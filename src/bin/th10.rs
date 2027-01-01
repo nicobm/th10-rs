@@ -129,8 +129,7 @@ fn main() -> ExitCode {
     {
         let _ = (source, settings);
         eprintln!(
-            "th10 was built without the `platform` feature; rebuild with default features \
-             or `--no-default-features --features gl`"
+            "th10 was built without the `platform` feature; rebuild with default features"
         );
         ExitCode::from(2)
     }

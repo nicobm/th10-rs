@@ -1,7 +1,5 @@
 //! End-to-end headless Wayland verifier for th10-rs using real TH10 assets.
-//! It tests the single backend compiled into the binary: pure Vulkan by
-//! default, or pure OpenGL/EGL when built with
-//! `--no-default-features --features gl`.
+//! It tests the Vulkan backend compiled into the binary.
 //!
 //! Usage:
 //!     cargo run --example verify_gameplay -- /path/to/th10_assets

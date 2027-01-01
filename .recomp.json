@@ -6,7 +6,7 @@
   "project": "th10-rs",
   "status": "in-progress",
   "targets": ["Linux"],
-  "approach": "Pure-Rust 2024 translation of N0zoM1z0/th10's exact C++ reconstruction of Touhou 10 v1.00a. Native 64-bit Linux, Wayland-only, wgpu pure Vulkan or pure OpenGL/EGL (compile-time feature), safe Rust (#![forbid(unsafe_code)]), and pure-Rust oxisound-pulse audio.",
+  "approach": "Pure-Rust 2024 translation of N0zoM1z0/th10's exact C++ reconstruction of Touhou 10 v1.00a. Native 64-bit Linux, Wayland-only, wgpu with the Vulkan backend, safe Rust (#![forbid(unsafe_code)]), and pure-Rust oxisound-pulse audio.",
   "original": {
     "region": "Japan",
     "revision": "1.00a"
@@ -18,5 +18,5 @@
     { "label": "GitHub", "url": "https://github.com/nicobm/th10-rs" }
   ],
   "tags": ["rust", "touhou", "linux", "wayland", "vulkan", "source-port"],
-  "notes": "Pure safe Rust (Edition 2024) port of Touhou 10 v1.00a. Users must supply their own game files (th10.dat, optional thbgm.dat); the repository includes no assets. Boots into the translated front end and runs stage gameplay with players, enemies, bullets, items, bombs, lasers, HUD, dialogue, hints, endings, score entry, replay playback, pause/result menus, and BGM/SE; title/menu and demo polish remain in progress. Repository code and build scripts are 100% safe Rust with no external processes; the current runtime dynamically loads system libwayland-client, libxkbcommon and Vulkan (or EGL with the gl feature), documented in docs/PURE_RUST_AUDIT.md with a high-effort removal plan. See README.md and the generated ledgers for current coverage."
+  "notes": "Pure safe Rust (Edition 2024) port of Touhou 10 v1.00a. Users must supply their own game files (th10.dat, optional thbgm.dat); the repository includes no assets. Boots into the translated front end and runs stage gameplay with players, enemies, bullets, items, bombs, lasers, HUD, dialogue, hints, endings, score entry, replay playback, pause/result menus, and BGM/SE; title/menu and demo polish remain in progress. Repository code and build scripts are 100% safe Rust with no external processes; the current runtime dynamically loads system libwayland-client, libxkbcommon and Vulkan, documented in docs/PURE_RUST_AUDIT.md with a high-effort removal plan. See README.md and the generated ledgers for current coverage."
 }

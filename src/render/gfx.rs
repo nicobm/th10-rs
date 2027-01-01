@@ -1,5 +1,4 @@
-//! `wgpu` 30 renderer for 640×480 command lists: pure Vulkan by default or
-//! pure OpenGL/EGL with the `gl` feature.
+//! `wgpu` 30 renderer for 640×480 command lists using Vulkan.
 
 use std::fs;
 use std::path::PathBuf;
@@ -211,35 +210,14 @@ async fn request_device(adapter: &wgpu::Adapter) -> anyhow::Result<(wgpu::Device
         .await?)
 }
 
-/// `GameWindow::InitD3dRendering` backend selection replacement: each binary
-/// compiles exactly one graphics backend selected at build time by the
-/// mutually exclusive `vulkan` / `gl` Cargo features.
-#[cfg(all(feature = "vulkan", not(feature = "gl")))]
+/// `GameWindow::InitD3dRendering` backend selection replacement: this port
+/// renders exclusively through Vulkan.
 fn backend_order() -> [wgpu::Backends; 1] {
     [wgpu::Backends::VULKAN]
 }
 
-#[cfg(all(feature = "gl", not(feature = "vulkan")))]
-fn backend_order() -> [wgpu::Backends; 1] {
-    [wgpu::Backends::GL]
-}
-
-#[cfg(all(feature = "vulkan", feature = "gl"))]
-fn backend_order() -> [wgpu::Backends; 0] {
-    []
-}
-
-/// Human-readable graphics backend selected at compile time.
-#[cfg(all(feature = "vulkan", not(feature = "gl")))]
+/// Human-readable graphics backend.
 pub const VIDEO_BACKEND_NAME: &str = "Vulkan (wgpu)";
-
-/// Human-readable graphics backend selected at compile time.
-#[cfg(all(feature = "gl", not(feature = "vulkan")))]
-pub const VIDEO_BACKEND_NAME: &str = "OpenGL/EGL (wgpu)";
-
-/// Human-readable graphics backend selected at compile time.
-#[cfg(not(any(feature = "vulkan", feature = "gl")))]
-pub const VIDEO_BACKEND_NAME: &str = "none";
 
 static VIDEO_ADAPTER_INFO: OnceLock<String> = OnceLock::new();
 static VIDEO_INIT_ERROR: OnceLock<String> = OnceLock::new();
@@ -1092,16 +1070,9 @@ impl Renderer for Gfx {
 mod tests {
     use super::*;
 
-    #[cfg(all(feature = "vulkan", not(feature = "gl")))]
     #[test]
     fn backend_order_is_vulkan_only() {
         assert_eq!(backend_order(), [wgpu::Backends::VULKAN]);
-    }
-
-    #[cfg(all(feature = "gl", not(feature = "vulkan")))]
-    #[test]
-    fn backend_order_is_gl_only() {
-        assert_eq!(backend_order(), [wgpu::Backends::GL]);
     }
 
     fn quad(uv0: [f32; 2], uv1: [f32; 2]) -> [Vertex; 4] {

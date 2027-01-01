@@ -8,7 +8,7 @@ bin/th10 ──► installer / startup / sources ──► formats (pure byte pa
    │
    └─► app (winit Wayland loop, pacing, TH10_INPUT/TH10_SHOT)
           ├─► platform (keymap, padmap) + joystick
-          ├─► render/gfx (wgpu pure Vulkan or pure OpenGL/EGL) ◄── out/drawlist::Recorder
+          ├─► render/gfx (wgpu Vulkan) ◄── out/drawlist::Recorder
           ├─► audio/audio (oxisound-pulse)
           └─► core (no I/O, no GPU, no audio device)
                  frontend  game_manager  game_state  player  enemy  bullet  item

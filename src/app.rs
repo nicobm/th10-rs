@@ -1,5 +1,5 @@
-//! Window and frame loop on winit (Wayland-only), wgpu (pure Vulkan by default
-//! or pure OpenGL/EGL with the `gl` feature) and oxisound-pulse audio.
+//! Window and frame loop on winit (Wayland-only), wgpu (Vulkan) and
+//! oxisound-pulse audio.
 //!
 //! Direct startup resolves the game folder, loads `th10.cfg`,
 //! `scoreth10.dat`, the `th10.dat` archive and the ANM resources (`title.anm`,
@@ -2859,7 +2859,7 @@ impl Running {
             self.recorder.draw_text(
                 210.0,
                 205.0,
-                "Pure-Rust Wayland/Vulkan/OpenGL port (v1.00a)",
+                "Pure-Rust Wayland/Vulkan port (v1.00a)",
                 [180, 220, 255, 255],
                 1.0,
             );

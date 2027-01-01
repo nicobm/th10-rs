@@ -1,5 +1,5 @@
-//! wgpu renderer executing `out::drawlist::Recorder` command lists (pure
-//! Vulkan by default or pure OpenGL/EGL with the `gl` feature).
+//! wgpu renderer executing `out::drawlist::Recorder` command lists using
+//! Vulkan.
 
 #[cfg(feature = "platform")]
 pub mod gfx;
